@@ -1,5 +1,14 @@
 use crate::{AppData, Id, MAX_NAME_CHARS, Player, RuleError};
 
+/// The trimmed `name`, which must not be empty or too long.
+pub(crate) fn required_name(name: &str) -> Result<String, RuleError> {
+    let name = name.trim();
+    if !(1..=MAX_NAME_CHARS).contains(&name.chars().count()) {
+        return Err(RuleError::BadName);
+    }
+    Ok(name.to_string())
+}
+
 impl AppData {
     pub(crate) fn add_player(&mut self, id: Id, name: &str) -> Result<(), RuleError> {
         if self.players.iter().any(|player| player.id == id) {
@@ -40,10 +49,7 @@ impl AppData {
     /// The trimmed `name`, if it is valid and no player other than `id` has it,
     /// ignoring case.
     fn free_name(&self, id: Id, name: &str) -> Result<String, RuleError> {
-        let name = name.trim();
-        if !(1..=MAX_NAME_CHARS).contains(&name.chars().count()) {
-            return Err(RuleError::BadName);
-        }
+        let name = required_name(name)?;
         let lower = name.to_lowercase();
         if self
             .players
@@ -52,7 +58,7 @@ impl AppData {
         {
             return Err(RuleError::NameTaken);
         }
-        Ok(name.to_string())
+        Ok(name)
     }
 
     fn has_history(&self, id: Id) -> bool {

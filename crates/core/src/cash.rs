@@ -411,7 +411,7 @@ impl AppData {
         Ok(())
     }
 
-    fn check_tourney(&self, tourney: Option<Id>) -> Result<(), RuleError> {
+    pub(crate) fn check_tourney(&self, tourney: Option<Id>) -> Result<(), RuleError> {
         match tourney {
             Some(id) if !self.cash_tourneys.iter().any(|other| other.id == id) => {
                 Err(RuleError::NotFound)

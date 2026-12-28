@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppData, Cents, Elimination, Entrant, Id, Level, MAX_BUY_IN, MAX_LEVEL_MINUTES, MAX_LEVELS,
-    MAX_NAME_CHARS, MAX_STARTING_CHIPS, Payout, PayoutList, RuleError, Stage, Timer,
+    MAX_STARTING_CHIPS, Payout, PayoutList, RuleError, Stage, Timer, players::required_name,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -209,15 +209,6 @@ fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// The trimmed name of an event.
-fn event_name(name: &str) -> Result<String, RuleError> {
-    let name = name.trim();
-    if !(1..=MAX_NAME_CHARS).contains(&name.chars().count()) {
-        return Err(RuleError::BadName);
-    }
-    Ok(name.to_string())
-}
-
 fn check_levels(levels: &[Level]) -> Result<(), RuleError> {
     let valid = |level: &Level| {
         level.small >= 1
@@ -288,7 +279,7 @@ impl AppData {
 
     /// A checked event that has not started.
     fn set_up(&mut self, id: Id, setup: EliminationSetup) -> Result<Elimination, RuleError> {
-        let name = event_name(&setup.name)?;
+        let name = required_name(&setup.name)?;
         self.player_mut(setup.bank)?;
         let mut entrants: Vec<Entrant> = Vec::new();
         for player in setup.players {
@@ -336,7 +327,7 @@ impl AppData {
         name: &str,
     ) -> Result<(), RuleError> {
         let event = self.event_mut(id)?;
-        event.name = event_name(name)?;
+        event.name = required_name(name)?;
         event.date = date;
         Ok(())
     }

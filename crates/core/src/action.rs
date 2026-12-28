@@ -95,6 +95,18 @@ pub enum Action {
     DeleteCashGame {
         game: Id,
     },
+    CreateCashTourney {
+        id: Id,
+        name: String,
+    },
+    RenameCashTourney {
+        id: Id,
+        name: String,
+    },
+    /// Its games are kept.
+    DeleteCashTourney {
+        id: Id,
+    },
     CreateElimination {
         id: Id,
         setup: EliminationSetup,
@@ -225,6 +237,9 @@ impl AppData {
                 next.set_payout_paid(game, player, paid)?;
             }
             Action::DeleteCashGame { game } => next.delete_cash_game(game)?,
+            Action::CreateCashTourney { id, name } => next.create_cash_tourney(id, &name)?,
+            Action::RenameCashTourney { id, name } => next.rename_cash_tourney(id, &name)?,
+            Action::DeleteCashTourney { id } => next.delete_cash_tourney(id)?,
             Action::CreateElimination { id, setup } => next.create_elimination(id, setup)?,
             Action::EditElimination { id, setup } => next.edit_elimination(id, setup)?,
             Action::EditEliminationDetails { id, date, name } => {
