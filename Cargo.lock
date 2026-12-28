@@ -4384,6 +4384,7 @@ name = "ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures-channel",
  "leptos",
  "leptos_router",
  "poker-core",

@@ -2,7 +2,7 @@
 // double taps. Give the names of cases to run only those.
 import assert from "node:assert/strict";
 
-import { changeSaves, closeApp, doubleTap, openApp } from "./device.mjs";
+import { changeSaves, closeApp, disconnect, doubleTap, openApp } from "./device.mjs";
 
 const SLOW = 2_000;
 const { device, page } = await openApp({ fresh: true });
@@ -182,6 +182,6 @@ try {
   await closeApp({ device, page });
   console.log("sheets: passed");
 } catch (error) {
-  await device.close();
+  await disconnect(device);
   throw error;
 }

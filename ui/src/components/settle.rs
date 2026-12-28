@@ -28,7 +28,8 @@ pub fn view_changed() {
 
 /// Whether the press behind `event` began at least `wait` after the last change.
 pub fn has_settled(event: &MouseEvent, wait: Duration) -> bool {
-    // A click made by a key or a screen reader has no press before it.
+    // A click made by a key has no press before it. Nor may one made by a script.
+    // A screen reader's click does: Chromium sends a `pointerdown` first.
     let at = if event.detail() == 0 {
         now()
     } else {

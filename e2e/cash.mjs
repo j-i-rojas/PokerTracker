@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import {
   changeSaves,
   closeApp,
+  disconnect,
   doubleTap,
   forceStop,
   keyboardIsOpen,
@@ -56,7 +57,7 @@ async function buyIns() {
 
 async function restart() {
   await forceStop(device);
-  await device.close();
+  await disconnect(device);
   ({ device, page } = await openApp({ fresh: false }));
 }
 
@@ -566,6 +567,31 @@ const cases = {
     assert.equal(await page.getByRole("alert").count(), 0);
   },
 
+  async reopenWhileTicking() {
+    const each = [0, 0, 0, 2];
+    const seats = { Ana: [TEN], Beto: [TEN], Caro: [TEN] };
+    await startGame({ seats, counts: { Ana: each, Beto: each, Caro: each } });
+    await send({ CloseCashGame: { game: (await game()).id } });
+    await page.reload();
+    await heading("Ana pays out");
+    await button("Reopen game").waitFor();
+    await changeSaves(page, { delay: 1_500 });
+    await page.waitForTimeout(SETTLE);
+    await page.evaluate(() => {
+      for (const row of document.querySelectorAll("label.tick")) row.click();
+    });
+    await button("Reopen game").click();
+    // Twice, but it counts once.
+    await doubleTap(page, inSheet("Reopen game"), { gap: 100 });
+    await heading("Friday night");
+    const { closed, seats: after } = await game();
+    assert.equal(closed, false);
+    assert.deepEqual(after.map((seat) => seat.paid), [null, TEN, TEN], "no tick is lost");
+    const sent = await page.evaluate(() => window.saves.map((save) => Object.keys(save)[0]));
+    assert.deepEqual(sent, ["SetPayoutPaid", "SetPayoutPaid", "ReopenCashGame"]);
+    assert.equal(await page.getByRole("alert").count(), 0);
+  },
+
   async bankThatDoesNotPlay() {
     await startGame({
       name: "Pizza night",
@@ -663,6 +689,6 @@ try {
   await closeApp({ device, page });
   console.log("cash: passed");
 } catch (error) {
-  await device.close();
+  await disconnect(device);
   throw error;
 }

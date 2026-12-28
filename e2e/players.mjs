@@ -2,7 +2,7 @@
 // there after the app is killed.
 import assert from "node:assert/strict";
 
-import { closeApp, forceStop, openApp } from "./device.mjs";
+import { closeApp, disconnect, forceStop, openApp } from "./device.mjs";
 
 let { device, page } = await openApp({ fresh: true });
 
@@ -67,7 +67,7 @@ try {
   await see("€20,000");
 
   await forceStop(device);
-  await device.close();
+  await disconnect(device);
   ({ device, page } = await openApp({ fresh: false }));
 
   await goTo("Settings");
@@ -83,6 +83,6 @@ try {
   await closeApp({ device, page });
   console.log("players: passed");
 } catch (error) {
-  await device.close();
+  await disconnect(device);
   throw error;
 }

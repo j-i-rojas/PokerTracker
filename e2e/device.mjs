@@ -5,6 +5,9 @@ import { _android } from "playwright-core";
 const PACKAGE = "io.pokertracker.mobile";
 const AVD = "poker_beta";
 const TIMEOUT = 15_000;
+/** For each step of stopping and opening the app, which have no limit of their
+    own. Generous, since a busy emulator is slow. */
+const STEP_LIMIT = 60_000;
 /** The app ignores presses for 300 ms after a screen or sheet opens or closes,
     and the button of a confirmation for 500. */
 const LOOK = 550;
@@ -14,32 +17,37 @@ const LOOK = 550;
  * `page`. `fresh` erases the app's data first. Finish with `closeApp`.
  */
 export async function openApp({ fresh }) {
-  const device = await findEmulator();
-  await shell(device, `am force-stop ${PACKAGE}`);
+  const device = await inTime("find the emulator", findEmulator());
+  await forceStop(device);
   if (fresh) {
-    const result = await shell(device, `pm clear ${PACKAGE}`);
+    const result = await inTime("erase the app's data", shell(device, `pm clear ${PACKAGE}`));
     if (result !== "Success") {
       throw new Error(`Could not clear the app's data. Is it installed? ${result}`);
     }
   }
-  await shell(device, `am start -W -n ${PACKAGE}/.MainActivity`);
+  await inTime("start the app", shell(device, `am start -W -n ${PACKAGE}/.MainActivity`));
   // By process, because the page of a killed one can still be listed.
-  const pid = await shell(device, `pidof ${PACKAGE}`);
+  const pid = await inTime("find the app's process", shell(device, `pidof ${PACKAGE}`));
   const socketName = `webview_devtools_remote_${pid}`;
-  const webView = await device.webView({ socketName }, { timeout: TIMEOUT });
-  const page = await webView.page();
+  const page = await inTime(
+    "connect to the app's page",
+    device.webView({ socketName }, { timeout: TIMEOUT }).then((webView) => webView.page()),
+  );
   page.setDefaultTimeout(TIMEOUT);
   page.on("pageerror", (error) => {
     console.error("The page threw an error:", error);
     process.exit(1);
   });
   // By default Playwright makes every page think the phone is in light mode.
-  await page.emulateMedia({
-    colorScheme: null,
-    contrast: null,
-    forcedColors: null,
-    reducedMotion: null,
-  });
+  await inTime(
+    "set up the app's page",
+    page.emulateMedia({
+      colorScheme: null,
+      contrast: null,
+      forcedColors: null,
+      reducedMotion: null,
+    }),
+  );
   tapLikeAPerson(page);
   return { device, page };
 }
@@ -65,7 +73,7 @@ function tapLikeAPerson(page) {
 /** Disconnects, after leaving late page errors the time to show up. */
 export async function closeApp({ device, page }) {
   await page.waitForTimeout(300);
-  await device.close();
+  await disconnect(device);
 }
 
 /**
@@ -110,7 +118,28 @@ export async function doubleTap(page, locator, { gap = 120, across = 0.5 } = {})
 
 /** Kills the app, as Android or the user might. */
 export async function forceStop(device) {
-  await shell(device, `am force-stop ${PACKAGE}`);
+  await inTime("stop the app", shell(device, `am force-stop ${PACKAGE}`));
+}
+
+/** Closes the connection to `device`, which must be opened again to go on. */
+export async function disconnect(device) {
+  await inTime("disconnect from the emulator", device.close());
+}
+
+/**
+ * Waits for a `step`, and ends the script as failed if it takes too long. It
+ * doesn't throw: what hangs would keep the script from ending.
+ */
+async function inTime(what, step) {
+  const limit = setTimeout(() => {
+    console.error(`Could not ${what} within ${STEP_LIMIT / 1000} seconds. Is the emulator stuck?`);
+    process.exit(1);
+  }, STEP_LIMIT);
+  try {
+    return await step;
+  } finally {
+    clearTimeout(limit);
+  }
 }
 
 /** Whether the keyboard is open. */

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 chrono = { version = "0.4", default-features = false }
+futures-channel = "0.3"
 leptos = { version = "0.8", features = ["csr"] }
 leptos_router = "0.8"
 poker-core = { path = "../crates/core" }

@@ -1,17 +1,25 @@
 use std::collections::VecDeque;
 
+use futures_channel::oneshot;
 use leptos::{prelude::*, task::spawn_local};
 use poker_core::{Action, AppData, Cents, CommandError, Id, RuleError, format_money};
 
 use crate::backend;
 
+/// Takes the result of a saved change to whoever waits for it.
+type Done = oneshot::Sender<Result<(), CommandError>>;
+
 /// What every screen shares. Get it with `expect_context::<AppState>()`.
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub data: RwSignal<AppData>,
-    saving: RwSignal<bool>,
-    /// Changes that wait for the one being saved, oldest first.
-    waiting: StoredValue<VecDeque<Action>>,
+    /// A change that `save` was asked for is saving or waiting.
+    saving: StoredValue<bool>,
+    /// Changes that wait for the one being saved, oldest first. Each may have
+    /// someone waiting for its result.
+    queue: StoredValue<VecDeque<(Action, Option<Done>)>>,
+    /// The changes of `queue` are being saved.
+    queue_runs: StoredValue<bool>,
     /// Why the last action of the screen failed, or that of a sheet that is
     /// already closed. `Screen` shows it. Opening a screen or a sheet clears it.
     pub error: RwSignal<Option<CommandError>>,
@@ -21,8 +29,9 @@ impl AppState {
     pub fn new(data: AppData) -> Self {
         Self {
             data: RwSignal::new(data),
-            saving: RwSignal::new(false),
-            waiting: StoredValue::default(),
+            saving: StoredValue::new(false),
+            queue: StoredValue::default(),
+            queue_runs: StoredValue::new(false),
             error: RwSignal::new(None),
         }
     }
@@ -39,21 +48,20 @@ impl AppState {
         saved
     }
 
-    /// Saves a change and shows the new data. Does nothing and returns `None`
-    /// while another change is saving, so a double tap counts once.
+    /// Saves a change and shows the new data, after any ticks still being
+    /// saved. Does nothing and returns `None` while another change like this
+    /// one is saving or waiting, so a double tap counts once.
     pub async fn save(&self, action: Action) -> Option<Result<(), CommandError>> {
-        if self.saving.get_untracked() {
+        if self.saving.get_value() {
             return None;
         }
-        self.saving.set(true);
-        let result = backend::apply(action).await;
-        let result = result.map(|data| self.data.set(data));
-        if self.waiting.with_value(VecDeque::is_empty) {
-            self.saving.set(false);
-        } else {
-            spawn_local(self.save_waiting());
-        }
-        Some(result)
+        self.saving.set_value(true);
+        let (done, result) = oneshot::channel();
+        self.add_to_queue(action, Some(done));
+        // The queue always answers.
+        let result = result.await.ok();
+        self.saving.set_value(false);
+        result
     }
 
     /// Saves a change made on a screen after those already being saved, so that
@@ -61,24 +69,37 @@ impl AppState {
     /// tap must be harmless, since both count. If one fails, `error` says why
     /// until the user makes another change, and the rest are still saved.
     pub fn save_in_turn(self, action: Action) {
-        self.waiting
-            .update_value(|waiting| waiting.push_back(action));
-        if !self.saving.get_untracked() {
-            self.saving.set(true);
+        if !self.queue_runs.get_value() {
             self.error.set(None);
-            spawn_local(self.save_waiting());
+        }
+        self.add_to_queue(action, None);
+    }
+
+    fn add_to_queue(self, action: Action, done: Option<Done>) {
+        self.queue
+            .update_value(|queue| queue.push_back((action, done)));
+        if !self.queue_runs.get_value() {
+            self.queue_runs.set_value(true);
+            spawn_local(self.save_queue());
         }
     }
 
-    async fn save_waiting(self) {
-        let next = || self.waiting.try_update_value(VecDeque::pop_front).flatten();
-        while let Some(action) = next() {
-            match backend::apply(action).await {
-                Ok(data) => self.data.set(data),
-                Err(error) => self.error.set(Some(error)),
+    async fn save_queue(self) {
+        let next = || self.queue.try_update_value(VecDeque::pop_front).flatten();
+        while let Some((action, done)) = next() {
+            let result = backend::apply(action).await;
+            let result = result.map(|data| self.data.set(data));
+            match done {
+                // Only fails if nobody waits any more, and `save` always does.
+                Some(done) => drop(done.send(result)),
+                None => {
+                    if let Err(error) = result {
+                        self.error.set(Some(error));
+                    }
+                }
             }
         }
-        self.saving.set(false);
+        self.queue_runs.set_value(false);
     }
 
     /// Shows why a change made on a screen was not even sent.
