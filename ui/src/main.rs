@@ -23,7 +23,7 @@ fn App() -> impl IntoView {
                 // Opened text is shown as it is, `true` means saved, and
                 // anything else (cancelled, shared) shows nothing.
                 Ok(value) if value.as_bool() == Some(true) => text::SAVED.into(),
-                Ok(value) => value.as_string().unwrap_or_default(),
+                Ok(value) => shorten(value.as_string().unwrap_or_default()),
                 Err(error) => describe(error),
             });
         });
@@ -37,12 +37,22 @@ fn App() -> impl IntoView {
     }
 }
 
+// A file can be 20 MB, far too much to lay out on the page.
+fn shorten(opened: String) -> String {
+    if opened.len() > 1000 {
+        format!("{}: {}", text::LONG_TEXT, opened.len())
+    } else {
+        opened
+    }
+}
+
 fn describe(error: JsValue) -> String {
     let detail = error.as_string().unwrap_or_else(|| format!("{error:?}"));
     match detail.as_str() {
         "too_large" => text::FILE_TOO_LARGE.into(),
         "not_text" => text::FILE_NOT_TEXT.into(),
         "nothing_saved" => text::NOTHING_SAVED.into(),
+        "not_saved" => text::FILE_NOT_SAVED.into(),
         _ => format!("{}: {detail}", text::FILE_FAILED),
     }
 }
