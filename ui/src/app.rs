@@ -9,7 +9,7 @@ use web_sys::ScrollLogicalPosition;
 
 use crate::{
     backend,
-    components::{Empty, Screen, Section, scroll_to},
+    components::{Empty, Screen, Section, ignore_double_taps, scroll_to},
     screens::{
         CashGame, CashSetup, CountEveryone, CountPlayer, EditCashGame, Games, Players, Settings,
     },
@@ -20,6 +20,7 @@ use crate::{
 #[component]
 pub fn App() -> impl IntoView {
     window_event_listener(ev::resize, |_| show_focused_field());
+    ignore_double_taps();
 
     let loaded = RwSignal::new(None);
     spawn_local(async move { loaded.set(Some(backend::load().await)) });

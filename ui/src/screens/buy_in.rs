@@ -5,7 +5,7 @@ use poker_core::{
 use uuid::Uuid;
 
 use crate::{
-    components::{Actions, Button, ButtonKind, DOUBLE_TAP, MoneyInput, Sheet, SheetHandle},
+    components::{Actions, Button, ButtonKind, MoneyInput, Sheet, SheetHandle},
     state::AppState,
     text,
 };
@@ -74,7 +74,7 @@ pub fn BuyInSheet(
                 {move || good.get().map(|amount| text::hand_over(&amount))}
             </p>
             <Actions>
-                <Button wait=DOUBLE_TAP>
+                <Button>
                     {move || good.get().map_or(text::ADD_MONEY.into(), |amount| text::add_amount(&amount))}
                 </Button>
             </Actions>

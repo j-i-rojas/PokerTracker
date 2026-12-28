@@ -16,8 +16,11 @@ pub struct CashSummary {
     pub counted: Cents,
     /// `in_bank - counted`
     pub difference: Cents,
-    /// Every player with a buy-in has been counted.
-    pub all_counted: bool,
+    /// The players still to be counted, in seat order: those with a buy-in and
+    /// no count.
+    pub uncounted: Vec<Id>,
+    /// Someone has bought in, so the chips can't change.
+    pub chips_locked: bool,
     /// The game is open and closing it would succeed.
     pub can_close: bool,
     /// One per seat, in seat order.
@@ -126,7 +129,8 @@ pub fn cash_summary(game: &CashGame) -> CashSummary {
         in_bank,
         counted,
         difference: in_bank - counted,
-        all_counted: all_counted(game),
+        uncounted: uncounted(game).collect(),
+        chips_locked: has_buy_ins(game),
         can_close: !game.closed && check_closable(game).is_ok(),
         rows,
     }
@@ -176,10 +180,11 @@ fn has_buy_ins(game: &CashGame) -> bool {
     game.seats.iter().any(|seat| !seat.buy_ins.is_empty())
 }
 
-fn all_counted(game: &CashGame) -> bool {
+fn uncounted(game: &CashGame) -> impl Iterator<Item = Id> {
     game.seats
         .iter()
-        .all(|seat| seat.buy_ins.is_empty() || seat.count.is_some())
+        .filter(|seat| !seat.buy_ins.is_empty() && seat.count.is_none())
+        .map(|seat| seat.player)
 }
 
 /// The closing rules: why `game` can't be closed yet, if so.
@@ -187,7 +192,7 @@ pub fn check_closable(game: &CashGame) -> Result<(), RuleError> {
     if !has_buy_ins(game) {
         return Err(RuleError::NoBuyIns);
     }
-    if !all_counted(game) {
+    if uncounted(game).next().is_some() {
         return Err(RuleError::NotEveryoneCounted);
     }
     let difference = in_bank(game) - counted(game);
@@ -289,26 +294,21 @@ impl AppData {
         Ok(())
     }
 
-    pub(crate) fn set_usual_buy_in(&mut self, game: Id, amount: Cents) -> Result<(), RuleError> {
-        let game = self.open_game_mut(game)?;
-        check_buy_in(&game.chip_set, amount)?;
-        game.usual_buy_in = amount;
-        Ok(())
-    }
-
-    pub(crate) fn set_chip_set(
+    pub(crate) fn set_chips_and_buy_in(
         &mut self,
         game: Id,
         chip_set: Vec<ChipKind>,
+        usual_buy_in: Cents,
     ) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
+        let chip_set = take_chip_set(chip_set)?;
         // Without buy-ins there are no counts that depend on the chips either.
-        if has_buy_ins(game) {
+        if has_buy_ins(game) && chip_set != game.chip_set {
             return Err(RuleError::ChipSetLocked);
         }
-        let chip_set = take_chip_set(chip_set)?;
-        check_buy_in(&chip_set, game.usual_buy_in)?;
+        check_buy_in(&chip_set, usual_buy_in)?;
         game.chip_set = chip_set;
+        game.usual_buy_in = usual_buy_in;
         Ok(())
     }
 

@@ -49,13 +49,12 @@ pub enum Action {
         game: Id,
         bank: Id,
     },
-    SetUsualBuyIn {
-        game: Id,
-        amount: Cents,
-    },
-    SetChipSet {
+    /// Both at once, since each must fit the other. After a buy-in the chips
+    /// must be the ones the game has.
+    SetChipsAndBuyIn {
         game: Id,
         chip_set: Vec<ChipKind>,
+        usual_buy_in: Cents,
     },
     AddSeat {
         game: Id,
@@ -208,8 +207,11 @@ impl AppData {
                 tourney,
             } => next.edit_cash_game(id, date, &name, tourney)?,
             Action::SetCashBank { game, bank } => next.set_cash_bank(game, bank)?,
-            Action::SetUsualBuyIn { game, amount } => next.set_usual_buy_in(game, amount)?,
-            Action::SetChipSet { game, chip_set } => next.set_chip_set(game, chip_set)?,
+            Action::SetChipsAndBuyIn {
+                game,
+                chip_set,
+                usual_buy_in,
+            } => next.set_chips_and_buy_in(game, chip_set, usual_buy_in)?,
             Action::AddSeat { game, player } => next.add_cash_seat(game, player)?,
             Action::RemoveSeat { game, player } => next.remove_cash_seat(game, player)?,
             Action::AddBuyIn {

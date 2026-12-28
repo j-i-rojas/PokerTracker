@@ -6,9 +6,8 @@ use super::{players::AddPlayerSheet, shared::use_replace};
 use crate::{
     clock,
     components::{
-        Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipStack, DOUBLE_TAP, DateInput,
-        MoneyInput, PlayerSelect, Row, Screen, ScreenHandle, Section, TextInput, TickRow,
-        read_chips,
+        Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipStack, DateInput, MoneyInput,
+        PlayerSelect, Row, Screen, ScreenHandle, Section, TextInput, TickRow, read_chips,
     },
     state::AppState,
     text,
@@ -157,7 +156,7 @@ pub fn CashSetup() -> impl IntoView {
                 <ChipEditor chips />
             </Show>
             <Actions>
-                <Button wait=DOUBLE_TAP on_click=start>
+                <Button on_click=start>
                     {text::START_GAME}
                 </Button>
             </Actions>

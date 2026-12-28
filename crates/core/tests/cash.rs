@@ -222,17 +222,11 @@ fn set_bank(bank: u128) -> Action {
     }
 }
 
-fn set_usual_buy_in(amount: Cents) -> Action {
-    Action::SetUsualBuyIn {
-        game: id(GAME),
-        amount,
-    }
-}
-
-fn set_chip_set(chip_set: Vec<ChipKind>) -> Action {
-    Action::SetChipSet {
+fn set_chips_and_buy_in(chip_set: Vec<ChipKind>, usual_buy_in: Cents) -> Action {
+    Action::SetChipsAndBuyIn {
         game: id(GAME),
         chip_set,
+        usual_buy_in,
     }
 }
 
@@ -460,41 +454,57 @@ fn a_new_game_follows_the_settings_rules_for_chips_and_buy_in() {
 }
 
 #[test]
-fn changes_the_usual_buy_in() {
-    let mut t = friday();
-    t.apply(set_usual_buy_in(20_000)).unwrap();
-    assert_eq!(t.game().usual_buy_in, 20_000);
-    t.refused(set_usual_buy_in(0), RuleError::BadAmount);
-    t.refused(set_usual_buy_in(1_000_000_000_001), RuleError::BadAmount);
-    t.refused(set_usual_buy_in(15_000), RuleError::NotAChipMultiple);
+fn changes_the_chips_and_usual_buy_in_together() {
+    let mut t = table(NewGame::default());
+    // $300 chips don't fit the old $10,000, nor $900 the old chips of $500.
+    let chips = vec![chip(" Green ", 30_000), chip("Gold", 60_000)];
+    t.apply(set_chips_and_buy_in(chips, 90_000)).unwrap();
+    assert_eq!(
+        t.game().chip_set,
+        [chip("Green", 30_000), chip("Gold", 60_000)]
+    );
+    assert_eq!(t.game().usual_buy_in, 90_000);
+
+    let white = |value| chip("White", value);
+    for (chips, usual_buy_in, error) in [
+        (vec![], BUY_IN, RuleError::BadChipSet),
+        (
+            vec![white(200), white(500)],
+            BUY_IN,
+            RuleError::ChipValuesNotMultiples,
+        ),
+        (vec![white(300_000)], BUY_IN, RuleError::NotAChipMultiple),
+        (vec![white(100)], 0, RuleError::BadAmount),
+        (vec![white(100)], 1_000_000_000_100, RuleError::BadAmount),
+    ] {
+        t.refused(set_chips_and_buy_in(chips, usual_buy_in), error);
+    }
 }
 
 #[test]
-fn changes_the_chip_set_before_the_first_buy_in() {
+fn a_buy_in_locks_the_chips_but_not_the_usual_buy_in() {
     let mut t = table(NewGame::default());
-    t.apply(set_chip_set(vec![chip(" Green ", 500_000)]))
-        .unwrap();
-    assert_eq!(t.game().chip_set, [chip("Green", 500_000)]);
-    t.refused(set_chip_set(vec![]), RuleError::BadChipSet);
+    assert!(!cash_summary(t.game()).chips_locked);
+    let buy_in = t.buy_in(BETO, BUY_IN);
+    assert!(cash_summary(t.game()).chips_locked);
+
+    let usual = t.game().chip_set.clone();
+    let other = vec![chip("White", 10_000)];
     t.refused(
-        set_chip_set(vec![chip("A", 200), chip("B", 500)]),
-        RuleError::ChipValuesNotMultiples,
+        set_chips_and_buy_in(other.clone(), BUY_IN),
+        RuleError::ChipSetLocked,
     );
-    // The usual buy-in of $10,000 is not a multiple of $3,000.
+    t.apply(set_chips_and_buy_in(usual.clone(), 20_000))
+        .unwrap();
+    assert_eq!(t.game().usual_buy_in, 20_000);
     t.refused(
-        set_chip_set(vec![chip("A", 300_000)]),
+        set_chips_and_buy_in(usual, 15_000),
         RuleError::NotAChipMultiple,
     );
-}
 
-#[test]
-fn the_chip_set_is_locked_by_a_buy_in() {
-    let mut t = table(NewGame::default());
-    let buy_in = t.buy_in(BETO, BUY_IN);
-    let chips = vec![chip("White", 10_000)];
-    t.refused(set_chip_set(chips.clone()), RuleError::ChipSetLocked);
     t.apply(delete_buy_in(buy_in)).unwrap();
-    t.apply(set_chip_set(chips)).unwrap();
+    assert!(!cash_summary(t.game()).chips_locked);
+    t.apply(set_chips_and_buy_in(other, BUY_IN)).unwrap();
 }
 
 #[test]
@@ -646,13 +656,14 @@ fn closing_needs_everyone_counted_then_a_matching_total() {
     // The chips don't match either, but the missing counts come first.
     t.refused(close(), RuleError::NotEveryoneCounted);
     let s = cash_summary(t.game());
-    assert!(!s.all_counted && !s.can_close);
+    assert_eq!(s.uncounted, [id(BETO), id(CARO), id(DANI)]);
+    assert!(!s.can_close);
 
     t.count("Beto", [0; 4]);
     t.count("Caro", [0; 4]);
     t.count("Dani", [0, 0, 0, 10]);
     let s = cash_summary(t.game());
-    assert!(s.all_counted && !s.can_close);
+    assert!(s.uncounted.is_empty() && !s.can_close);
     assert_eq!((s.counted, s.difference), (5_500_000, -500_000));
     t.refused(
         close(),
@@ -679,7 +690,9 @@ fn summarizes_every_seat_in_order() {
             in_bank: 5_000_000,
             counted: 2_600_000,
             difference: 2_400_000,
-            all_counted: false,
+            // Eva has nothing to count.
+            uncounted: vec![id(ANA), id(BETO), id(DANI)],
+            chips_locked: true,
             can_close: false,
             rows: vec![
                 row(ANA, 1_000_000, None, None),
@@ -701,7 +714,7 @@ fn a_seat_without_buy_ins_does_not_block_closing() {
     t.count("Caro", [0, 0, 0, 6]);
     t.count("Dani", [0, 0, 0, 2]);
     let s = cash_summary(t.game());
-    assert!(s.all_counted && s.can_close);
+    assert!(s.uncounted.is_empty() && s.can_close);
     t.close().unwrap();
     // Closing again is refused, so a closed game cannot be closed.
     assert!(!cash_summary(t.game()).can_close);
@@ -713,8 +726,7 @@ fn actions_for_open_games_are_refused_on_closed_ones() {
     let rebuy = t.seat(BETO).buy_ins[1].id.as_u128();
     for action in [
         set_bank(BETO),
-        set_usual_buy_in(BUY_IN),
-        set_chip_set(Settings::default().chip_set),
+        set_chips_and_buy_in(Settings::default().chip_set, BUY_IN),
         add_seat(EVA),
         remove_seat(ANA),
         add_buy_in(ANA, 1, BUY_IN),
@@ -745,13 +757,10 @@ fn actions_on_an_unknown_game_are_not_found() {
     let player = id(ANA);
     for action in [
         Action::SetCashBank { game, bank: player },
-        Action::SetUsualBuyIn {
-            game,
-            amount: BUY_IN,
-        },
-        Action::SetChipSet {
+        Action::SetChipsAndBuyIn {
             game,
             chip_set: Settings::default().chip_set,
+            usual_buy_in: BUY_IN,
         },
         Action::AddSeat { game, player },
         Action::RemoveSeat { game, player },

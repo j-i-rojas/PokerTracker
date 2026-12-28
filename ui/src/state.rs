@@ -1,4 +1,6 @@
-use leptos::prelude::*;
+use std::collections::VecDeque;
+
+use leptos::{prelude::*, task::spawn_local};
 use poker_core::{Action, AppData, Cents, CommandError, Id, RuleError, format_money};
 
 use crate::backend;
@@ -7,7 +9,9 @@ use crate::backend;
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub data: RwSignal<AppData>,
-    pub saving: RwSignal<bool>,
+    saving: RwSignal<bool>,
+    /// Changes that wait for the one being saved, oldest first.
+    waiting: StoredValue<VecDeque<Action>>,
     /// Why the last action of the screen failed, or that of a sheet that is
     /// already closed. `Screen` shows it. Opening a screen or a sheet clears it.
     pub error: RwSignal<Option<CommandError>>,
@@ -18,6 +22,7 @@ impl AppState {
         Self {
             data: RwSignal::new(data),
             saving: RwSignal::new(false),
+            waiting: StoredValue::default(),
             error: RwSignal::new(None),
         }
     }
@@ -42,8 +47,38 @@ impl AppState {
         }
         self.saving.set(true);
         let result = backend::apply(action).await;
+        let result = result.map(|data| self.data.set(data));
+        if self.waiting.with_value(VecDeque::is_empty) {
+            self.saving.set(false);
+        } else {
+            spawn_local(self.save_waiting());
+        }
+        Some(result)
+    }
+
+    /// Saves a change made on a screen after those already being saved, so that
+    /// none is lost however quickly they come. For ticks and the like: a double
+    /// tap must be harmless, since both count. If one fails, `error` says why
+    /// until the user makes another change, and the rest are still saved.
+    pub fn save_in_turn(self, action: Action) {
+        self.waiting
+            .update_value(|waiting| waiting.push_back(action));
+        if !self.saving.get_untracked() {
+            self.saving.set(true);
+            self.error.set(None);
+            spawn_local(self.save_waiting());
+        }
+    }
+
+    async fn save_waiting(self) {
+        let next = || self.waiting.try_update_value(VecDeque::pop_front).flatten();
+        while let Some(action) = next() {
+            match backend::apply(action).await {
+                Ok(data) => self.data.set(data),
+                Err(error) => self.error.set(Some(error)),
+            }
+        }
         self.saving.set(false);
-        Some(result.map(|data| self.data.set(data)))
     }
 
     /// Shows why a change made on a screen was not even sent.

@@ -5,6 +5,9 @@ import { _android } from "playwright-core";
 const PACKAGE = "io.pokertracker.mobile";
 const AVD = "poker_beta";
 const TIMEOUT = 15_000;
+/** The app ignores presses for 300 ms after a screen or sheet opens or closes,
+    and the button of a confirmation for 500. */
+const LOOK = 550;
 
 /**
  * Starts the app again and returns Playwright's Android `device` and the app's
@@ -37,7 +40,26 @@ export async function openApp({ fresh }) {
     forcedColors: null,
     reducedMotion: null,
   });
+  tapLikeAPerson(page);
   return { device, page };
+}
+
+/**
+ * Makes `click` and `check` take the moment a person needs to see what they tap.
+ * For anything faster there are `doubleTap` and clicks from inside the page.
+ */
+function tapLikeAPerson(page) {
+  const locator = Object.getPrototypeOf(page.locator("body"));
+  if (locator.isPatient) return;
+  locator.isPatient = true;
+  for (const name of ["click", "check", "uncheck"]) {
+    const act = locator[name];
+    locator[name] = async function (...args) {
+      await this.waitFor();
+      await new Promise((resolve) => setTimeout(resolve, LOOK));
+      return act.apply(this, args);
+    };
+  }
 }
 
 /** Disconnects, after leaving late page errors the time to show up. */
@@ -47,24 +69,27 @@ export async function closeApp({ device, page }) {
 }
 
 /**
- * Makes every save take `delay` ms more, and fail with `error` (a
- * `CommandError`) if given. Only in this page, until it is loaded again.
+ * Makes every save take `delay` ms more, and the next `failures` fail with
+ * `error` (a `CommandError`) if given. Only in this page, until it is loaded
+ * again. The actions sent from now on are listed in the page's `window.saves`.
  */
-export async function changeSaves(page, { delay = 0, error }) {
+export async function changeSaves(page, { delay = 0, error, failures = 1_000 }) {
   await page.evaluate(
-    ([delay, error]) => {
+    ([delay, error, failures]) => {
       window.realInvoke ??= window.__TAURI__.core.invoke;
+      window.saves = [];
       const invoke = async (command, args) => {
         if (command === "apply") {
+          window.saves.push(args.action);
           await new Promise((resolve) => setTimeout(resolve, delay));
-          if (error) throw error;
+          if (error && failures-- > 0) throw error;
         }
         return window.realInvoke(command, args);
       };
       const value = { core: { invoke } };
       Object.defineProperty(window, "__TAURI__", { configurable: true, value });
     },
-    [delay, error],
+    [delay, error, failures],
   );
 }
 
@@ -73,6 +98,8 @@ export async function changeSaves(page, { delay = 0, error }) {
  * `across` is how far along the element: 0 is its left edge and 1 its right.
  */
 export async function doubleTap(page, locator, { gap = 120, across = 0.5 } = {}) {
+  await locator.waitFor();
+  await new Promise((resolve) => setTimeout(resolve, LOOK));
   await locator.scrollIntoViewIfNeeded();
   const box = await locator.boundingBox();
   const spot = [box.x + box.width * across, box.y + box.height / 2];

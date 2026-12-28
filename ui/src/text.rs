@@ -76,8 +76,8 @@ pub const CHIPS: &str = "Chips";
 pub const CHIPS_UNREADABLE: &str = "Some values need fixing";
 pub const START_GAME: &str = "Start game";
 pub const EDIT_GAME: &str = "Edit game";
-pub const SAVE_CHIPS: &str = "Save chips";
-pub const CHIPS_SAVED: &str = "Chips saved.";
+pub const SAVE_CHANGES: &str = "Save changes";
+pub const CHANGES_SAVED: &str = "Changes saved.";
 pub const DELETE_GAME: &str = "Delete game";
 pub const DELETE_GAME_HELP: &str =
     "Its buy-ins, counts and results are erased. This can't be undone.";

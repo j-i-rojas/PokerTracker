@@ -1087,7 +1087,7 @@ const TOURNEY_IDS: u128 = 200;
 const EVENT_IDS: u128 = 300;
 const BUY_IN_IDS: u128 = 1_000;
 
-const KINDS: usize = 37;
+const KINDS: usize = 36;
 
 /// Which variant `action` is. A new one fails to compile here, so that the
 /// generator gets it too.
@@ -1102,8 +1102,8 @@ fn kind(action: &Action) -> usize {
         CreateCashGame { .. } => 5,
         EditCashGame { .. } => 6,
         SetCashBank { .. } => 7,
-        SetUsualBuyIn { .. } => 8,
-        SetChipSet { .. } => 9,
+        SetChipsAndBuyIn { .. } => 8,
+        DeleteElimination { .. } => 9,
         AddSeat { .. } => 10,
         RemoveSeat { .. } => 11,
         AddBuyIn { .. } => 12,
@@ -1130,7 +1130,6 @@ fn kind(action: &Action) -> usize {
         CloseElimination { .. } => 33,
         ReopenElimination { .. } => 34,
         SetPrizePaid { .. } => 35,
-        DeleteElimination { .. } => 36,
     }
 }
 
@@ -1138,7 +1137,7 @@ fn kind(action: &Action) -> usize {
 fn weight(kind: usize) -> usize {
     match kind {
         // Deletions are rare, so that games and events live long enough.
-        18 | 21 | 36 => 1,
+        9 | 18 | 21 => 1,
         3 => 3,
         // Steps towards closing are common.
         12 | 14 | 25 | 27 => 30,
@@ -1287,13 +1286,14 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             tourney: maybe_tourney,
         },
         7 => SetCashBank { game, bank: player },
-        8 => SetUsualBuyIn {
+        8 => SetChipsAndBuyIn {
             game,
-            amount: random.amount(),
-        },
-        9 => SetChipSet {
-            game,
-            chip_set: random.chip_set(),
+            // Often its own chips, the only ones allowed after a buy-in.
+            chip_set: match found {
+                Some(game) if random.one_in(2) => game.chip_set.clone(),
+                _ => random.chip_set(),
+            },
+            usual_buy_in: random.amount(),
         },
         10 => AddSeat { game, player },
         11 => RemoveSeat { game, player: seat },
@@ -1372,7 +1372,7 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             player: entrant,
             paid: !random.one_in(4),
         },
-        36 => DeleteElimination {
+        9 => DeleteElimination {
             event: random.id(EVENT_IDS, EVENTS),
         },
         _ => unreachable!("no kind {kind}"),

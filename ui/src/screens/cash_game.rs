@@ -11,8 +11,8 @@ use super::{
 use crate::{
     clock,
     components::{
-        Actions, Big, Button, ButtonKind, Card, ChipStack, Confirm, DOUBLE_TAP, Empty, Row, Screen,
-        Section, Sheet, SheetHandle,
+        Actions, Big, Button, ButtonKind, Card, ChipStack, Confirm, Empty, Row, Screen, Section,
+        Sheet, SheetHandle,
     },
     state::AppState,
     text,
@@ -180,13 +180,11 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
             <Actions>
                 <Button
                     kind=ButtonKind::Plain
-                    wait=DOUBLE_TAP
                     on_click=move |_| open.set(Some(Open::AddPlayer))
                 >
                     {text::ADD_PLAYER}
                 </Button>
                 <Button
-                    wait=DOUBLE_TAP
                     on_click=move |_| navigate(&format!("/cash/{id}/count"), Default::default())
                 >
                     {text::COUNT_CHIPS}
@@ -301,7 +299,6 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
                 <Actions>
                     <Button
                         kind=ButtonKind::Plain
-                        wait=DOUBLE_TAP
                         on_click=move |_| sheet.save(Action::RemoveSeat { game: id, player })
                     >
                         {text::REMOVE_FROM_GAME}
@@ -314,7 +311,7 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             return view! {
                 <p class="help">{text::CASH_OUT_HELP}</p>
                 <Actions>
-                    <Button wait=DOUBLE_TAP on_click=count>
+                    <Button on_click=count>
                         {text::CASH_OUT}
                     </Button>
                 </Actions>
@@ -333,7 +330,7 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
                 <Button kind=ButtonKind::Plain on_click=clear>
                     {text::CLEAR_COUNT}
                 </Button>
-                <Button wait=DOUBLE_TAP on_click=count>
+                <Button on_click=count>
                     {text::CHANGE_COUNT}
                 </Button>
             </Actions>

@@ -12,8 +12,9 @@ import {
   openApp,
 } from "./device.mjs";
 
-const SLOW = 600;
-/** Buttons that record or close something ignore taps for a moment at first. */
+const HOME = "http://tauri.localhost/";
+const SLOW = 1_000;
+/** Presses are ignored for a moment after something opens or closes. */
 const SETTLE = 400;
 /** Dates of this year are shown without it. */
 const YEAR = new Date().getFullYear();
@@ -30,12 +31,6 @@ const amount = () => sheet().getByLabel("Money received");
 const chips = (color) => page.getByLabel(`${color} chips`);
 const field = (label) => page.getByLabel(label, { exact: true });
 const money = (cents) => `$${(cents / 100).toLocaleString("en-US")}`;
-
-async function press(target) {
-  await target.waitFor();
-  await page.waitForTimeout(SETTLE);
-  await target.click();
-}
 
 const load = () =>
   page.evaluate(() => (window.realInvoke ?? window.__TAURI__.core.invoke)("load"));
@@ -69,7 +64,7 @@ async function restart() {
 async function addMoney(name, typed, shown = "$10,000") {
   await button(`Add money for ${name}`).click();
   if (typed) await amount().fill(typed);
-  await press(inSheet(`Add ${shown}`));
+  await inSheet(`Add ${shown}`).click();
   await noSheet();
 }
 
@@ -78,7 +73,7 @@ async function count(name, counts) {
   await link(new RegExp(`^${name}`)).click();
   await heading(`${name}'s chips`);
   for (const [color, number] of Object.entries(counts)) await chips(color).fill(String(number));
-  await press(button("Save count"));
+  await button("Save count").click();
   await heading("Count the chips");
 }
 
@@ -107,9 +102,17 @@ async function startGame({ name = "Friday night", bank = "Ana", seats, counts = 
   for (const [name, count] of Object.entries(counts)) {
     await send({ SetCount: { game, player: id(name), counts: count } });
   }
-  await page.reload();
+  await page.goto(HOME);
   await link(new RegExp(name)).click();
   await heading(name);
+}
+
+/** Adds players until there are twelve. Returns all their names. */
+async function seatMany() {
+  for (const name of ["Eva", "Fede", "Gabi", "Hugo", "Ines", "Juan", "Kari", "Lola"]) {
+    await send({ AddPlayer: { id: randomUUID(), name } });
+  }
+  return (await load()).players.map((player) => player.name);
 }
 
 const TEN = 1_000_000;
@@ -118,7 +121,7 @@ const ALL_IN = { Ana: [TEN], Beto: [TEN, TEN], Caro: [TEN], Dani: [TEN] };
 /** Every case starts on Games, with Ana, Beto, Caro and Dani and no games. */
 const cases = {
   async friday() {
-    await press(button("New game"));
+    await button("New game").click();
     await heading("New cash game");
     const today = await page.evaluate(() => {
       const now = new Date();
@@ -142,23 +145,23 @@ const cases = {
     await page.getByRole("checkbox", { name: "Eva" }).uncheck();
 
     // The bank is required.
-    await press(button("Start game"));
+    await button("Start game").click();
     await see("Choose who holds the money.");
     await field("Bank").selectOption({ label: "Ana" });
     assert.equal(await page.getByText("Choose who holds the money.").count(), 0);
-    await press(button("Start game"));
+    await button("Start game").click();
     await heading("Friday night");
     await see("Ana is the bank");
 
     // Dani arrives late.
-    await press(button("Add player"));
+    await button("Add player").click();
     await inSheet("Dani").click();
     await noSheet();
 
     await button("Add money for Ana").click();
     await amount().fill("10.000");
     await sheet().getByText("Hand over chips worth $10,000").waitFor();
-    await press(inSheet("Add $10,000"));
+    await inSheet("Add $10,000").click();
     await noSheet();
     for (const name of ["Beto", "Caro", "Dani"]) await addMoney(name);
     await see("$40,000");
@@ -179,7 +182,7 @@ const cases = {
     await see("$50,000");
     assert.deepEqual(await buyIns(), ALL_IN);
 
-    await press(button("Count chips"));
+    await button("Count chips").click();
     await see("$50,000 is in the bank");
     await see("Not finished");
     assert.ok(await button("Close game").isDisabled());
@@ -200,16 +203,16 @@ const cases = {
     await chips("Red").fill("1.5");
     await see("Whole numbers only");
     assert.equal(await chips("Red").getAttribute("aria-invalid"), "true");
-    await press(button("Save count"));
+    await button("Save count").click();
     await page.getByRole("alert").waitFor();
     await chips("Red").fill("6");
     // The keyboard's "next" key.
     await chips("Red").press("Enter");
     assert.ok(await chips("Blue").evaluate((field) => field === document.activeElement));
     await see("$12,000");
-    await press(button("Save count"));
+    await button("Save count").click();
     await see("All $50,000 match");
-    await press(button("Close game"));
+    await button("Close game").click();
 
     await heading("Ana pays out");
     await see("Friday night, 25 Dec");
@@ -222,14 +225,13 @@ const cases = {
     await see("$26,000 of $38,000 sent");
 
     // Reopen and close: Caro is still ticked.
-    await press(button("Reopen game"));
+    await button("Reopen game").click();
     await sheet().getByText("leaves the results").waitFor();
-    await page.waitForTimeout(600);
     await inSheet("Reopen game").click();
     await see("Ana is the bank");
     await see("$10,000 in, counted $26,000");
-    await press(button("Count chips"));
-    await press(button("Close game"));
+    await button("Count chips").click();
+    await button("Close game").click();
     await see("$26,000 of $38,000 sent");
     assert.ok(await page.getByRole("checkbox", { name: /Caro/ }).isChecked());
     assert.ok(!(await page.getByRole("checkbox", { name: /Dani/ }).isChecked()));
@@ -262,6 +264,7 @@ const cases = {
         document.querySelector("dialog .actions button").click();
       }, wait);
     for (const wait of [0, 100, 200, 250]) {
+      await page.waitForTimeout(SETTLE);
       await addTwice(wait);
       await page.waitForTimeout(200);
       await sheet().waitFor();
@@ -269,9 +272,49 @@ const cases = {
       await noSheet();
     }
     assert.deepEqual(await buyIns(), ALL_IN, "nothing recorded");
+    await page.waitForTimeout(SETTLE);
     await addTwice(350);
     await noSheet();
     assert.equal((await buyIns()).Beto.length, 3, "a second tap that is meant counts");
+  },
+
+  async doubleTapOnEveryRow() {
+    const names = await seatMany();
+    for (const height of [840, 740, 640]) {
+      await page.setViewportSize({ width: await page.evaluate(() => innerWidth), height });
+      await startGame({ seats: Object.fromEntries(names.map((name) => [name, []])) });
+      for (const name of names) {
+        await doubleTap(page, button(`Add money for ${name}`), { gap: 150 });
+        await sheet().waitFor();
+        await page.waitForTimeout(SETTLE);
+        const about = `${name}, ${height}px high`;
+        assert.equal(await amount().inputValue(), "10,000", about);
+        assert.ok(!(await amount().evaluate((f) => f === document.activeElement)), about);
+        await inSheet("Add $10,000").click();
+        await noSheet();
+      }
+      const expected = Object.fromEntries(names.map((name) => [name, [TEN]]));
+      assert.deepEqual(await buyIns(), expected, `${height}px high`);
+      await send({ DeleteCashGame: { game: (await game()).id } });
+    }
+  },
+
+  async doubleTapOnAddPlayer() {
+    const names = await seatMany();
+    // The rest is on the list, over the rows of those who play.
+    const seated = names.slice(0, 7);
+    await startGame({ seats: Object.fromEntries(seated.map((name) => [name, []])) });
+    for (const [at, name] of names.slice(7).entries()) {
+      await doubleTap(page, button("Add player"), { gap: 150 });
+      await page.waitForTimeout(SETTLE);
+      await inSheet("New player").waitFor();
+      assert.equal(await sheet().getByLabel("Name").count(), 0, "not the form");
+      await doubleTap(page, inSheet(name), { gap: 150, across: 0.2 });
+      await noSheet();
+      await page.waitForTimeout(SETTLE);
+      assert.equal(await sheet().count(), 0, `nothing opens after ${name}`);
+      assert.equal((await game()).seats.length, seated.length + at + 1);
+    }
   },
 
   async doubleTapOnConfirm() {
@@ -280,7 +323,6 @@ const cases = {
       await changeSaves(page, { delay });
       const before = (await buyIns())[name].length;
       await button(`Add money for ${name}`).click();
-      await page.waitForTimeout(SETTLE);
       // On the right, where "Count chips" is once the sheet has closed.
       await doubleTap(page, inSheet("Add $10,000"), { gap, across: 0.75 });
       await noSheet();
@@ -296,7 +338,7 @@ const cases = {
     await changeSaves(page, { error: { Storage: "disk_full" } });
     await button("Add money for Ana").click();
     await amount().fill("7000");
-    await press(inSheet("Add $7,000"));
+    await inSheet("Add $7,000").click();
     await sheet().getByText("The phone is full").waitFor();
     assert.equal(await amount().inputValue(), "7000", "what was typed stays");
     await changeSaves(page, {});
@@ -318,10 +360,10 @@ const cases = {
     await page.keyboard.type("150");
     assert.equal(await amount().inputValue(), "150");
     await sheet().getByText("Must be a multiple of $100, the smallest chip.").waitFor();
-    await press(inSheet("Add money"));
+    await inSheet("Add money").click();
     await sheet().getByRole("alert").waitFor();
     await amount().fill("");
-    await press(inSheet("Add money"));
+    await inSheet("Add money").click();
     await page.waitForTimeout(300);
     assert.equal(await amount().getAttribute("aria-invalid"), "true");
     assert.deepEqual(await buyIns(), { Ana: [] });
@@ -339,7 +381,6 @@ const cases = {
     await startGame({ seats: ALL_IN });
     await button("Beto $20,000 in, 1 rebuy").click();
     // A double tap must not save an empty count on the next screen.
-    await page.waitForTimeout(SETTLE);
     await doubleTap(page, inSheet("Cash out"));
     await heading("Beto's chips");
     await page.waitForTimeout(SETTLE);
@@ -355,10 +396,9 @@ const cases = {
     // No rebuy until the count is cleared. Then it goes on to the rebuy.
     await button("Add money for Beto").click();
     await sheet().getByRole("heading", { name: "Beto is already counted" }).waitFor();
-    await page.waitForTimeout(600);
     await inSheet("Clear count").click();
     await sheet().getByRole("heading", { name: "Beto adds money" }).waitFor();
-    await press(inSheet("Add $10,000"));
+    await inSheet("Add $10,000").click();
     await noSheet();
     await see("$30,000 in, 2 rebuys");
     assert.equal((await game()).seats[1].count, null);
@@ -369,7 +409,6 @@ const cases = {
     await button("Dani $10,000 in, counted $5,000").click();
     assert.equal(await sheet().getByRole("button", { name: /^Delete/ }).count(), 0);
     await inSheet("Clear count").click();
-    await page.waitForTimeout(600);
     await inSheet("Clear count").click();
     await noSheet();
     assert.equal((await game()).seats[3].count, null);
@@ -381,14 +420,13 @@ const cases = {
     assert.equal(await inSheet("Remove from game").count(), 0);
     await sheet().getByRole("button", { name: /^Delete \$10,000/ }).click();
     await sheet().getByRole("heading", { name: "Delete $10,000 from Dani?" }).waitFor();
-    await page.waitForTimeout(600);
     await inSheet("Delete buy-in").click();
     await noSheet();
     await see("$40,000");
     assert.deepEqual((await buyIns()).Dani, []);
 
     await button("Dani No money in yet").click();
-    await press(inSheet("Remove from game"));
+    await inSheet("Remove from game").click();
     await noSheet();
     assert.deepEqual(Object.keys(await buyIns()), ["Ana", "Beto", "Caro"]);
   },
@@ -397,18 +435,16 @@ const cases = {
     // Everyone but Dani is counted, and Dani's count will make it match.
     const counts = { Ana: [0, 0, 2, 2], Beto: [0, 0, 0, 0], Caro: [0, 0, 1, 5] };
     await startGame({ seats: ALL_IN, counts });
-    await press(button("Count chips"));
+    await button("Count chips").click();
     await link(/^Dani/).click();
     await chips("Blue").fill("2");
     await chips("Black").fill("2");
-    await page.waitForTimeout(SETTLE);
     await doubleTap(page, button("Save count"));
     await see("All $50,000 match");
     await page.waitForTimeout(SETTLE);
     assert.equal((await game()).closed, false);
     await page.goBack();
     await heading("Friday night");
-    await page.waitForTimeout(SETTLE);
     await doubleTap(page, button("Count chips"));
     await page.waitForTimeout(SETTLE);
     assert.equal((await game()).closed, false);
@@ -421,16 +457,113 @@ const cases = {
 
   async leavingDuringASave() {
     await startGame({ seats: ALL_IN });
-    await press(button("Count chips"));
+    await button("Count chips").click();
     await link(/^Dani/).click();
     await chips("Black").fill("2");
     await changeSaves(page, { delay: SLOW });
-    await press(button("Save count"));
+    await button("Save count").click();
     await page.goBack();
     await heading("Count the chips");
     await page.waitForTimeout(SLOW + 300);
     await heading("Count the chips");
     await see("$10,000 counted so far.", false);
+  },
+
+  async nextToCount() {
+    // Low enough for the list not to fit.
+    await page.setViewportSize({ width: await page.evaluate(() => innerWidth), height: 640 });
+    const names = await seatMany();
+    await startGame({ seats: Object.fromEntries(names.map((name) => [name, [TEN]])) });
+    const player = Object.fromEntries((await load()).players.map(({ id, name }) => [name, id]));
+    const { id } = await game();
+    const setCount = (name) =>
+      send({ SetCount: { game: id, player: player[name], counts: [0, 0, 0, 2] } });
+    const inView = (locator) =>
+      locator.evaluate((element) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        return top >= 0 && bottom <= document.querySelector(".actions").getBoundingClientRect().top;
+      });
+    const isTyping = () => page.evaluate(() => document.activeElement.matches("input"));
+
+    await button("Count chips").click();
+    await count(names[8], { Black: 2 });
+    await page.waitForTimeout(SETTLE);
+    assert.ok(await inView(link(new RegExp(`^${names[9]}`))), "the next one");
+    assert.equal(await isTyping(), false);
+    assert.equal(await keyboardIsOpen(device), false);
+
+    // After the last one, back to those skipped before.
+    for (const name of [...names.slice(1, 8), names[9], names[10]]) await setCount(name);
+    await page.reload();
+    await count(names[11], { Black: 2 });
+    await page.waitForTimeout(SETTLE);
+    assert.ok(await inView(link(new RegExp(`^${names[0]}`))), "the first one");
+    await count(names[0], { Black: 2 });
+    await page.waitForTimeout(SETTLE);
+    assert.ok(await inView(page.getByText("All $120,000 match")), "the result");
+    assert.equal(await isTyping(), false);
+  },
+
+  async tooMuch() {
+    const counts = { Ana: [0, 0, 2, 2], Beto: [0, 0, 0, 0], Caro: [0, 0, 1, 5] };
+    await startGame({ seats: ALL_IN, counts: { ...counts, Dani: [10, 6, 4, 1] } });
+    await button("Count chips").click();
+    await see("$1,000 too much");
+    await see("$51,000 counted.");
+    await see("Recount before closing.");
+    assert.ok(await button("Close game").isDisabled());
+  },
+
+  async nobodyBoughtIn() {
+    await startGame({ seats: { Ana: [], Beto: [] } });
+    await button("Count chips").click();
+    await see("Nobody has bought in yet.");
+    assert.equal(await page.getByText(/still to count|counted so far|Not finished/).count(), 0);
+    assert.ok(await button("Close game").isDisabled());
+  },
+
+  async quickTicks() {
+    const each = [0, 0, 0, 2];
+    const seats = { Ana: [TEN], Beto: [TEN], Caro: [TEN], Dani: [TEN] };
+    await startGame({ seats, counts: { Ana: each, Beto: each, Caro: each, Dani: each } });
+    await send({ CloseCashGame: { game: (await game()).id } });
+    await page.reload();
+    await heading("Ana pays out");
+    const box = (name) => page.getByRole("checkbox", { name: new RegExp(name) });
+    const paid = async () => (await game()).seats.map((seat) => seat.paid !== null);
+    const tick = (...names) =>
+      page.evaluate(async (names) => {
+        const rows = [...document.querySelectorAll("label.tick")];
+        for (const name of names) {
+          rows.find((row) => row.textContent.includes(name)).click();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }, names);
+
+    await changeSaves(page, { delay: SLOW });
+    await page.waitForTimeout(SETTLE);
+    await tick("Dani", "Beto", "Caro");
+    assert.equal(await box("Dani").isChecked(), false, "not before it is saved");
+    await see("$30,000 of $30,000 sent");
+    assert.deepEqual(await paid(), [false, true, true, true]);
+    const { players } = await load();
+    const sent = await page.evaluate(() => window.saves.map((save) => save.SetPayoutPaid.player));
+    assert.deepEqual(
+      sent.map((id) => players.find((player) => player.id === id).name),
+      ["Dani", "Beto", "Caro"],
+    );
+
+    // One that fails takes nothing with it, and says so to the end.
+    await changeSaves(page, { delay: SLOW, error: { Storage: "disk_full" }, failures: 1 });
+    await tick("Beto", "Caro");
+    await see("$20,000 of $30,000 sent");
+    await page.waitForTimeout(SETTLE);
+    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    assert.ok(await box("Beto").isChecked(), "still as saved");
+    assert.deepEqual(await paid(), [false, true, false, true]);
+    await tick("Beto");
+    await see("$10,000 of $30,000 sent");
+    assert.equal(await page.getByRole("alert").count(), 0);
   },
 
   async bankThatDoesNotPlay() {
@@ -440,8 +573,8 @@ const cases = {
       seats: { Beto: [TEN], Caro: [TEN] },
       counts: { Beto: [0, 0, 0, 0], Caro: [0, 0, 0, 4] },
     });
-    await press(button("Count chips"));
-    await press(button("Close game"));
+    await button("Count chips").click();
+    await button("Close game").click();
     await heading("Ana pays out");
     await see("$0 of $20,000 sent");
     assert.equal(await page.getByText("Ana keeps").count(), 0);
@@ -461,24 +594,32 @@ const cases = {
     await sheet().getByLabel("Bank").selectOption({ label: "Caro" });
     await inSheet("Save").click();
     await noSheet();
-    await button("Usual buy-in $10,000").click();
-    await sheet().getByLabel("Usual buy-in").fill("5000");
-    await inSheet("Save").click();
-    await noSheet();
-    await page.getByLabel("White value").fill("500");
+    // Neither the new chips nor the new buy-in would do without the other.
+    const values = { White: 300, Red: 600, Blue: 900, Black: 1500 };
+    for (const [color, value] of Object.entries(values)) {
+      await page.getByLabel(`${color} value`).fill(String(value));
+    }
     await see("Not saved yet.");
-    await press(button("Save chips"));
-    await see("Chips saved.");
+    await button("Save changes").click();
+    await page.getByRole("alert").getByText("multiple of the smallest chip").waitFor();
+    assert.equal((await game()).chip_set[0].value, 10_000, "nothing saved by halves");
+    await field("Usual buy-in").fill("900");
+    await button("Save changes").click();
+    await see("Changes saved.");
     await page.goBack();
     await heading("24 Dec");
     await see("Caro is the bank");
-    await addMoney("Ana", undefined, "$5,000");
+    await addMoney("Ana", undefined, "$900");
     const saved = await game();
     assert.equal(saved.name, null);
-    assert.equal(saved.chip_set[0].value, 50_000);
+    assert.equal(saved.chip_set[0].value, 30_000);
     await button("Edit").click();
     await see("Chip values can't change once someone has bought in. Delete the buy-ins first.");
-    assert.equal(await button("Save chips").count(), 0);
+    assert.equal(await page.getByLabel("White value").count(), 0);
+    await field("Usual buy-in").fill("1200");
+    await button("Save changes").click();
+    await see("Changes saved.");
+    assert.equal((await game()).usual_buy_in, 120_000);
   },
 
   async deleteGame() {
@@ -486,12 +627,12 @@ const cases = {
     await button("Edit").click();
     await button("Delete game").click();
     await sheet().getByRole("heading", { name: "Delete Friday night?" }).waitFor();
-    await page.waitForTimeout(600);
     await inSheet("Delete game").click();
     await heading("Games");
     await see("No games yet");
     assert.equal((await load()).cash_games.length, 0);
     // An address without a game, as only a fault could lead to.
+    await page.waitForTimeout(SETTLE);
     await page.evaluate(() => {
       const away = document.createElement("a");
       away.href = "/cash/00000000-0000-0000-0000-000000000000";
@@ -500,7 +641,7 @@ const cases = {
       away.remove();
     });
     await see("This game isn't here");
-    await press(button("Go to Games"));
+    await button("Go to Games").click();
     await heading("Games");
   },
 };
@@ -514,7 +655,7 @@ try {
     for (const name of ["Ana", "Beto", "Caro", "Dani"]) {
       await send({ AddPlayer: { id: randomUUID(), name } });
     }
-    await page.goto("http://tauri.localhost/");
+    await page.goto(HOME);
     await heading("Games");
     await cases[name]();
     console.log(`cash: ${name} passed`);

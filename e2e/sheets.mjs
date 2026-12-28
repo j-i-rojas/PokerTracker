@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { changeSaves, closeApp, doubleTap, openApp } from "./device.mjs";
 
-const SLOW = 600;
+const SLOW = 2_000;
 const { device, page } = await openApp({ fresh: true });
 
 const sheet = () => page.getByRole("dialog");
@@ -78,7 +78,6 @@ const cases = {
 
   async doubleTapOnDelete() {
     await button("Edit Ana").click();
-    await page.waitForTimeout(400);
     // On the right, because that is where the confirm button appears.
     await doubleTap(page, inSheet("Delete player"), { across: 0.75 });
     await page.waitForTimeout(700);
@@ -153,6 +152,8 @@ const cases = {
       await page.evaluate(async (wait) => {
         const named = (selector, name) =>
           [...document.querySelectorAll(selector)].find((el) => el.textContent === name);
+        // Clicks are ignored for a moment after the screen opens.
+        await new Promise((resolve) => setTimeout(resolve, 400));
         await new Promise(requestAnimationFrame);
         named("button", "Save settings").click();
         await new Promise((resolve) => setTimeout(resolve, wait));

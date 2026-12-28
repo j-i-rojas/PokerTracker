@@ -1,22 +1,33 @@
+use std::cell::Cell;
+
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 use poker_core::{
-    Action, CashGame, CashRow, Cents, ChipKind, Id, RuleError, Seat, cash_summary, check_closable,
-    chips_value, parse_count,
+    Action, CashGame, CashRow, CashSummary, Cents, ChipKind, Id, RuleError, Seat, cash_summary,
+    check_closable, chips_value, parse_count,
 };
+use web_sys::ScrollLogicalPosition;
 
 use super::shared::{NotHere, go_back, use_replace, with_game};
 use crate::{
     components::{
-        Actions, Big, Button, Card, CardColor, ChipIcon, CountInput, DOUBLE_TAP, LinkRow, Row,
-        Screen, ScreenHandle, Section,
+        Actions, Big, Button, Card, CardColor, ChipIcon, CountInput, LinkRow, Row, Screen,
+        ScreenHandle, Section, scroll_to,
     },
     state::AppState,
     text,
 };
 
+/// The card with the difference, in the page.
+const RESULT: &str = "result";
+
 /// In the address of `CountPlayer` when it was not opened from the overview.
 pub const FROM_GAME: &str = "from=game";
+
+thread_local! {
+    /// The player whose count was just saved, for the overview that opens next.
+    static JUST_COUNTED: Cell<Option<Id>> = const { Cell::new(None) };
+}
 
 /// Who is counted, and whether it all matches.
 #[component]
@@ -34,10 +45,14 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
 
     let rows = move || {
         let summary = summary.read();
-        let game = game.read();
-        let row = |(row, seat): (&CashRow, &Seat)| {
+        let row = |row: &CashRow| {
             let name = state.player_name(row.player);
-            if seat.buy_ins.is_empty() {
+            let about = if row.payout.is_some() {
+                text::COUNTED
+            } else if summary.uncounted.contains(&row.player) {
+                text::NOT_COUNTED
+            } else {
+                // Nothing to count.
                 return view! {
                     <Row>
                         <div>
@@ -47,25 +62,26 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
                     </Row>
                 }
                 .into_any();
-            }
+            };
             let payout = row.payout;
             let value = move || payout.map(|payout| view! { <b>{money(payout)}</b> });
-            let state = match payout {
-                Some(_) => text::COUNTED,
-                None => text::NOT_COUNTED,
-            };
             view! {
-                <LinkRow href=format!("/cash/{id}/count/{}", row.player) end=value>
+                <LinkRow
+                    attr:id=row.player.to_string()
+                    href=format!("/cash/{id}/count/{}", row.player)
+                    end=value
+                >
                     <span>
                         <b>{name}</b>
-                        <small>{state}</small>
+                        <small>{about}</small>
                     </span>
                 </LinkRow>
             }
             .into_any()
         };
-        // Both are in seat order.
-        summary.rows.iter().zip(&game.seats).map(row).collect_view()
+        // A card without rows would be a stray line.
+        let rows = summary.rows.iter().map(row).collect_view();
+        (!summary.rows.is_empty()).then(|| view! { <Card>{rows}</Card> })
     };
 
     let result = move || {
@@ -82,23 +98,32 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
                 text::difference(difference, &state.currency()),
                 text::counted(&counted),
             ),
-            Err(_) => {
-                let waiting = |seat: &&Seat| !seat.buy_ins.is_empty() && seat.count.is_none();
-                let players = game.read().seats.iter().filter(waiting).count();
-                (
-                    CardColor::Plain,
-                    text::NOT_FINISHED.into(),
-                    text::still_to_count(players, &counted),
-                )
-            }
+            // `why_not` says it all.
+            Err(RuleError::NoBuyIns) => return None,
+            Err(_) => (
+                CardColor::Plain,
+                text::NOT_FINISHED.into(),
+                text::still_to_count(summary.uncounted.len(), &counted),
+            ),
         };
-        view! {
+        Some(view! {
             <Card color pad=true>
                 <Big text=figure />
                 <p class="sub">{about}</p>
             </Card>
-        }
+        })
     };
+
+    if let Some(counted) = JUST_COUNTED.take() {
+        let next = next_to_count(&summary.read_untracked(), counted);
+        let id = next.map_or(RESULT.into(), |player| player.to_string());
+        // Once it is on the page, and `Screen` has scrolled to the top.
+        request_animation_frame(move || {
+            if let Some(element) = document().get_element_by_id(&id) {
+                scroll_to(&element, ScrollLogicalPosition::Center);
+            }
+        });
+    }
 
     let why_not = Signal::derive(move || {
         let error = check_closable(&game.read()).err()?;
@@ -113,11 +138,12 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
             title=text::COUNT_THE_CHIPS
             subtitle=Signal::derive(move || text::is_in_the_bank(&money(summary.read().in_bank)))
         >
-            <Card>{rows}</Card>
-            <div aria-live="polite">{result}</div>
+            {rows}
+            <div id=RESULT aria-live="polite">
+                {result}
+            </div>
             <Actions status=why_not>
                 <Button
-                    wait=DOUBLE_TAP
                     disabled=Signal::derive(move || !summary.read().can_close)
                     on_click=close
                 >
@@ -126,6 +152,14 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
             </Actions>
         </Screen>
     }
+}
+
+/// The next player to count after `counted`, around the table.
+fn next_to_count(summary: &CashSummary, counted: Id) -> Option<Id> {
+    let at = summary.rows.iter().position(|row| row.player == counted)?;
+    let (before, after) = summary.rows.split_at(at);
+    let mut players = after.iter().chain(before).map(|row| row.player);
+    players.find(|player| summary.uncounted.contains(player))
 }
 
 /// How many chips of each color one player has.
@@ -211,6 +245,7 @@ fn PlayerChips(game: Memo<CashGame>, player: Id) -> impl IntoView {
             };
             let replace = replace.clone();
             screen.save_then(action, move || {
+                JUST_COUNTED.set(Some(player));
                 if from_game {
                     replace(&format!("/cash/{id}/count"));
                 } else {
@@ -234,10 +269,41 @@ fn PlayerChips(game: Memo<CashGame>, player: Id) -> impl IntoView {
                 </Card>
             </div>
             <Actions>
-                <Button wait=DOUBLE_TAP on_click=save>
+                <Button on_click=save>
                     {text::SAVE_COUNT}
                 </Button>
             </Actions>
         </Screen>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_to_count_goes_around_the_table() {
+        let [ana, beto, caro, dani] = [1, 2, 3, 4].map(Id::from_u128);
+        let row = |player| CashRow {
+            player,
+            total_in: 100,
+            payout: None,
+            net: None,
+        };
+        let next = |counted, uncounted: &[Id]| {
+            let summary = CashSummary {
+                in_bank: 400,
+                counted: 0,
+                difference: 400,
+                uncounted: uncounted.to_vec(),
+                chips_locked: true,
+                can_close: false,
+                rows: [ana, beto, caro, dani].map(row).to_vec(),
+            };
+            next_to_count(&summary, counted)
+        };
+        assert_eq!(next(beto, &[ana, dani]), Some(dani));
+        assert_eq!(next(dani, &[beto, caro]), Some(beto));
+        assert_eq!(next(ana, &[]), None);
     }
 }

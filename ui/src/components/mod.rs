@@ -21,6 +21,6 @@ pub use chip_icon::{ChipIcon, ChipStack};
 pub use fields::{CountInput, DateInput, MoneyInput, PlayerSelect, TextInput};
 pub use form::{Actions, scroll_to};
 pub use screen::{Screen, ScreenHandle, Section};
-pub use settle::DOUBLE_TAP;
+pub use settle::ignore_double_taps;
 pub use sheet::{Confirm, Sheet, SheetHandle};
 pub use tick_row::TickRow;

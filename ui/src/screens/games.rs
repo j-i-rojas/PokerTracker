@@ -7,9 +7,7 @@ use poker_core::{AppData, CashGame, EventRef, Scope, cash_summary, format_signed
 use super::shared::game_title;
 use crate::{
     clock,
-    components::{
-        Actions, Big, Button, Card, ChipStack, DOUBLE_TAP, Empty, LinkRow, Screen, Section,
-    },
+    components::{Actions, Big, Button, Card, ChipStack, Empty, LinkRow, Screen, Section},
     state::AppState,
     text,
 };
@@ -47,7 +45,6 @@ pub fn Games() -> impl IntoView {
             {list}
             <Actions>
                 <Button
-                    wait=DOUBLE_TAP
                     on_click=move |_| navigate("/games/new", Default::default())
                 >
                     {text::NEW_GAME}

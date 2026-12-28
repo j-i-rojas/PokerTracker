@@ -7,8 +7,8 @@ use poker_core::{
 use super::shared::title_and_day;
 use crate::{
     components::{
-        Actions, Amount, Button, ButtonKind, Card, Confirm, DOUBLE_TAP, Row, RowColor, Screen,
-        ScreenHandle, Section, SheetHandle, TickRow,
+        Actions, Amount, Button, ButtonKind, Card, Confirm, Row, RowColor, Screen, Section,
+        SheetHandle, TickRow,
     },
     state::AppState,
     text,
@@ -18,14 +18,13 @@ use crate::{
 #[component]
 pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let screen = ScreenHandle::new();
     let navigate = use_navigate();
     let reopening = RwSignal::new(false);
     let id = game.read_untracked().id;
     let bank = Signal::derive(move || state.player_name(game.read().bank));
     let payouts = Memo::new(move |_| cash_payouts(&game.read()));
     let pay = move |(player, paid)| {
-        screen.save(Action::SetPayoutPaid {
+        state.save_in_turn(Action::SetPayoutPaid {
             game: id,
             player,
             paid,
@@ -84,7 +83,6 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
             <Actions>
                 <Button
                     kind=ButtonKind::Plain
-                    wait=DOUBLE_TAP
                     on_click=move |_| reopening.set(true)
                 >
                     {text::REOPEN_GAME}

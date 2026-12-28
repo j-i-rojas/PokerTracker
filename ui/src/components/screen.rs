@@ -45,13 +45,9 @@ impl ScreenHandle {
         }
     }
 
-    /// Saves a change. If it fails, the screen shows why.
-    pub fn save(self, action: Action) {
-        self.save_then(action, || ());
-    }
-
     /// Saves a change and then does `then`, unless the screen is gone. So it
-    /// may use the screen's own signals, and navigate.
+    /// may use the screen's own signals, and navigate. If it fails, the screen
+    /// shows why.
     pub fn save_then(self, action: Action, then: impl FnOnce() + 'static) {
         spawn_local(async move {
             if self.state.run(action).await && !self.alive.is_disposed() {

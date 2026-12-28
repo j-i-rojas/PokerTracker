@@ -6,7 +6,7 @@ use poker_core::{AppData, CashGame, Id};
 
 use crate::{
     clock,
-    components::{Actions, Button, DOUBLE_TAP, Empty, Screen, Section},
+    components::{Actions, Button, Empty, Screen, Section},
     state::AppState,
     text,
 };
@@ -76,7 +76,7 @@ pub fn NotHere() -> impl IntoView {
         <Screen section=Section::Cash title=text::GAMES>
             <Empty title=text::NOT_HERE>{text::NOT_HERE_HELP}</Empty>
             <Actions>
-                <Button wait=DOUBLE_TAP on_click=move |_| replace("/games")>
+                <Button on_click=move |_| replace("/games")>
                     {text::GO_TO_GAMES}
                 </Button>
             </Actions>
