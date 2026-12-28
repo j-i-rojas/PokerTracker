@@ -13,3 +13,5 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# Used from Rust only, so its JavaScript commands are left out.
+tauri-plugin-android-fs = { version = "31.0.1", default-features = false }
