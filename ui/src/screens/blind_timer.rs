@@ -8,7 +8,7 @@ use web_sys::{HtmlElement, ResizeObserver};
 use super::elimination_list::still_in;
 use crate::{
     clock,
-    components::{Button, ButtonKind, ScreenHandle},
+    components::{Button, ButtonKind, ScreenHandle, view_changed},
     screen_lock, sound, text,
 };
 
@@ -75,11 +75,36 @@ pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoVi
         (timer, level)
     });
 
+    // Nothing in this card should move what is below it, whatever the level: see
+    // `Reserved`. This is in case something does, since time asks nobody.
+    Effect::new(move |before: Option<()>| {
+        at.read();
+        if before.is_some() {
+            view_changed();
+        }
+    });
+
     let level = move |at: usize| levels.read().get(at).cloned();
     let blinds = move || level(at.get()).map(|level| text::blinds_now(&level));
     let next = move || match level(at.get() + 1) {
         Some(level) => text::blinds_next(&level),
         None => text::LAST_LEVEL.into(),
+    };
+    // All that the card will ever say, to keep room for it.
+    let level_names = move || (1..=levels.read().len()).map(text::level).collect();
+    let all_still_in = move || {
+        let players = event.read().entrants.len();
+        (0..=players).map(|n| text::still_in(n, players)).collect()
+    };
+    let all_blinds = move || levels.read().iter().map(text::blinds_now).collect();
+    let all_next = move || {
+        let next = levels
+            .read()
+            .iter()
+            .skip(1)
+            .map(text::blinds_next)
+            .collect();
+        [next, vec![text::LAST_LEVEL.into()]].concat()
     };
     let announcement =
         move || level(at.get()).map(|level| text::level_starts(at.get_untracked() + 1, &level));
@@ -94,18 +119,26 @@ pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoVi
         <div class="card pad timer">
             <div class="ends">
                 <span>
-                    <b>{move || text::level(at.get() + 1)}</b>
-                    {move || {
-                        (!is_running.get())
-                            .then(|| view! { " " <span class="tag">{text::PAUSED}</span> })
-                    }}
+                    <b>
+                        <Reserved all=level_names>{move || text::level(at.get() + 1)}</Reserved>
+                    </b>
+                    " "
+                    <span class="tag" class:unused=is_running data-text=text::PAUSED>
+                        {move || (!is_running.get()).then_some(text::PAUSED)}
+                    </span>
                 </span>
-                <span aria-live="polite">{move || still_in(&event.read())}</span>
+                <span aria-live="polite">
+                    <Reserved all=all_still_in>{move || still_in(&event.read())}</Reserved>
+                </span>
             </div>
             <Clock time widest />
             <div class="ends blinds">
-                <b>{blinds}</b>
-                <span>{next}</span>
+                <b>
+                    <Reserved all=all_blinds>{blinds}</Reserved>
+                </b>
+                <span>
+                    <Reserved all=all_next>{next}</Reserved>
+                </span>
             </div>
             <p class="unseen" role="status">
                 {announcement}
@@ -129,6 +162,23 @@ pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoVi
                 </Button>
             </div>
         </div>
+    }
+}
+
+/// `children`, in room enough for the largest of `all` that can take their place,
+/// at any width and text size. So a change moves nothing around it. The others
+/// are laid out in the same place, unseen, also by screen readers.
+#[component]
+fn Reserved(#[prop(into)] all: Signal<Vec<String>>, children: Children) -> impl IntoView {
+    let unseen = move || {
+        let one = |text| view! { <span class="unused" data-text=text></span> };
+        all.get().into_iter().map(one).collect_view()
+    };
+    view! {
+        <span class="reserved">
+            <span>{children()}</span>
+            {unseen}
+        </span>
     }
 }
 
@@ -203,5 +253,7 @@ fn fit_text(place: &HtmlElement, sample: &HtmlElement) {
     if (fits - now).abs() >= 1.0 {
         // Only fails for something that is no size.
         let _ = style.set_property("font-size", &format!("{fits}px"));
+        // It moves what is below it, such as when the phone is turned.
+        view_changed();
     }
 }

@@ -17,7 +17,7 @@ const LOOK = 550;
  * `page`. `fresh` erases the app's data first. Finish with `closeApp`.
  */
 export async function openApp({ fresh }) {
-  const device = await inTime("find the emulator", findEmulator());
+  let device = await inTime("find the emulator", findEmulator());
   await forceStop(device);
   if (fresh) {
     const result = await inTime("erase the app's data", shell(device, `pm clear ${PACKAGE}`));
@@ -29,10 +29,17 @@ export async function openApp({ fresh }) {
   // By process, because the page of a killed one can still be listed.
   const pid = await inTime("find the app's process", shell(device, `pidof ${PACKAGE}`));
   const socketName = `webview_devtools_remote_${pid}`;
-  const page = await inTime(
-    "connect to the app's page",
-    device.webView({ socketName }, { timeout: TIMEOUT }).then((webView) => webView.page()),
-  );
+  // Now and then Playwright never gets the page of an app that runs fine, and
+  // its own time limit doesn't end that. A new connection to the emulator does.
+  const findPage = async () => (await device.webView({ socketName }, { timeout: 0 })).page();
+  let page = await Promise.race([findPage(), wait(TIMEOUT)]);
+  if (!page) {
+    console.warn("Connecting to the app's page again.");
+    // Not waited for, since it can hang too.
+    device.close().catch(() => {});
+    device = await inTime("find the emulator again", findEmulator());
+    page = await inTime("connect to the app's page", findPage());
+  }
   page.setDefaultTimeout(TIMEOUT);
   page.on("pageerror", (error) => {
     console.error("The page threw an error:", error);
@@ -69,6 +76,8 @@ function tapLikeAPerson(page) {
     };
   }
 }
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Disconnects, after leaving late page errors the time to show up. */
 export async function closeApp({ device, page }) {

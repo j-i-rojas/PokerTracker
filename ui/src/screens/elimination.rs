@@ -191,10 +191,16 @@ fn Playing(event: Memo<Event>) -> impl IntoView {
     let open = RwSignal::new(None::<EventSheet>);
 
     // Knocking out and undoing move the rows, and the timer's own buttons take
-    // each other's place. A second tap must not press what is there by then.
+    // each other's place. On a page scrolled to its end, a shorter reason for a
+    // failed save also moves them. A tap meant for what was there before must
+    // not press what is there by then.
     let moved = Memo::new(move |_| {
         let event = event.read();
-        (event.knocked_out.clone(), event.timer.clone())
+        (
+            event.knocked_out.clone(),
+            event.timer.clone(),
+            state.error.get(),
+        )
     });
     Effect::new(move |before: Option<()>| {
         // Read, because only tracking a memo doesn't make it follow anything.

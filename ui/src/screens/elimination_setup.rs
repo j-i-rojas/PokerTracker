@@ -13,8 +13,9 @@ use super::{
 use crate::{
     clock,
     components::{
-        Actions, Button, Card, DateInput, LevelDraft, LevelEditor, MoneyInput, NumberInput, Screen,
-        ScreenHandle, Section, Select, SplitEditor, TextInput, read_levels, read_split, type_split,
+        Actions, Button, ButtonKind, Card, DateInput, LevelDraft, LevelEditor, MoneyInput,
+        NumberInput, Screen, ScreenHandle, Section, Select, SplitEditor, TextInput, read_levels,
+        read_split, type_split, view_changed,
     },
     state::AppState,
     text,
@@ -92,10 +93,10 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
     let chips = RwSignal::new(setup.starting_chips.to_string());
     let levels = RwSignal::new(setup.levels.iter().map(LevelDraft::new).collect::<Vec<_>>());
     let levels_open = RwSignal::new(false);
-    // Once someone edits the split it stays as it is. Until then it depends on
-    // how many play.
-    let is_default = setup.split == default_split(setup.players.len());
-    let own_split = RwSignal::new((!is_default).then(|| type_split(&setup.split)));
+    // In a new event the split depends on how many play, until someone edits it.
+    // A saved one only changes by hand.
+    let own_split = RwSignal::new((!is_new).then(|| type_split(&setup.split)));
+    let saved_players = (!is_new).then_some(setup.players.len());
     let entrants = setup.players.clone();
     let playing = RwSignal::new(setup.players);
 
@@ -106,6 +107,28 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
         let own = own_split.get();
         own.unwrap_or_else(|| type_split(&default_split(player_count.get())))
     });
+    // For a saved event with more or fewer players now, the usual split for them.
+    let usual_split = Memo::new(move |_| {
+        let players = player_count.get();
+        let changed = saved_players.is_some_and(|saved| saved != players) && players > 0;
+        let usual = default_split(players);
+        (changed && *split.read() != type_split(&usual)).then_some(usual)
+    });
+    let use_usual_split = move || {
+        usual_split.get().map(|usual| {
+            let label = text::use_split(&usual);
+            let take = move |_| {
+                own_split.set(Some(type_split(&usual)));
+                // This button goes away, and what is around it moves.
+                view_changed();
+            };
+            view! {
+                <Button kind=ButtonKind::Plain on_click=take>
+                    {label}
+                </Button>
+            }
+        })
+    };
     let bank_problem = Signal::derive(move || {
         (bank_refused.get() && bank.read().is_none()).then(|| text::BANK_MISSING.to_string())
     });
@@ -201,6 +224,7 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
                 on_change=move |split| own_split.set(Some(split))
                 players=player_count
             />
+            {use_usual_split}
             <Actions>
                 <Button on_click=save>{save_text}</Button>
             </Actions>

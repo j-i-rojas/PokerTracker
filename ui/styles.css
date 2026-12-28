@@ -811,9 +811,24 @@ button.open small {
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
-/* Room for "Paused", so that the clock doesn't move for it. */
-.timer > .ends:first-child {
-  min-height: 1.7em;
+/* All the texts that can be in one place, over each other, so that the largest
+   sets its size. Only one is seen. */
+.reserved {
+  display: inline-grid;
+}
+.reserved > span {
+  grid-area: 1 / 1;
+}
+.unused {
+  visibility: hidden;
+}
+.unused::before {
+  content: attr(data-text);
+}
+/* In its corner also when it needs a line of its own. */
+.timer > .ends > :last-child {
+  margin-left: auto;
+  text-align: right;
 }
 /* The time stays in sight over a long list, at the very top: what is above it
    would show between the two. */

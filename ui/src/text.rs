@@ -437,6 +437,16 @@ pub fn split_total(total: u64) -> String {
     }
 }
 
+fn shares(split: &[u8]) -> String {
+    let split: Vec<String> = split.iter().map(u8::to_string).collect();
+    split.join(" / ")
+}
+
+/// Offers another split.
+pub fn use_split(split: &[u8]) -> String {
+    format!("Use {}", shares(split))
+}
+
 fn places_and_people(places: usize, players: usize) -> String {
     let places = match places {
         1 => "1 place".into(),
@@ -551,8 +561,7 @@ pub fn wins(name: &str) -> String {
 }
 
 pub fn pot_and_split(pot: &str, split: &[u8]) -> String {
-    let split: Vec<String> = split.iter().map(u8::to_string).collect();
-    format!("{pot} pot, split {}", split.join(" / "))
+    format!("{pot} pot, split {}", shares(split))
 }
 
 pub fn earnings_after(buy_in: &str) -> String {

@@ -72,9 +72,13 @@ async function until(what, check) {
 
 /** Waits until the rows of the card at `at` are `expected`. */
 async function seeRows(at, expected) {
-  const same = async () => JSON.stringify(await rows(at)) === JSON.stringify(expected);
-  await until("", same).catch(() => {});
-  assert.deepEqual(await rows(at), expected);
+  let shown;
+  for (let tries = 0; tries < 50; tries++) {
+    shown = await rows(at);
+    if (JSON.stringify(shown) === JSON.stringify(expected)) return;
+    await page.waitForTimeout(100);
+  }
+  assert.deepEqual(shown, expected);
 }
 
 /** The seconds the timer shows. */
@@ -139,6 +143,70 @@ const tones = () => page.evaluate(() => window.tones.length);
 const levels = (count, minutes = 15) =>
   Array.from({ length: count }, (_, i) => ({ small: 25 * (i + 1), big: 50 * (i + 1), minutes }));
 
+const withBlinds = (smalls) => smalls.map((small) => ({ small, big: 2 * small, minutes: 15 }));
+/** The ones a new event has. */
+const DEFAULT_LEVELS = withBlinds([25, 50, 100, 150, 200, 300, 500, 1_000]);
+
+/**
+ * Starts the app again on a phone `width` wide (in the page's pixels) with this
+ * text size, does `test`, and puts the phone back as it was.
+ */
+async function onPhone({ width, text = 1 }, test) {
+  const shell = async (command) => (await device.shell(command)).toString().trim();
+  const [, pixels] = /Physical size: (\d+)x/.exec(await shell("wm size"));
+  const override = /Override density: (\d+)/.exec(await shell("wm density"))?.[1];
+  const size = await shell("settings get system font_scale");
+  const reopen = async (density, text) => {
+    // First, or the app would start its screen again for each change.
+    await forceStop(device);
+    await shell(`wm density ${density}`);
+    await shell(`settings put system font_scale ${text}`);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await disconnect(device);
+    ({ device, page } = await openApp({ fresh: false }));
+    await heading("Games");
+  };
+  await reopen(Math.round((pixels * 160) / width), text);
+  try {
+    const shown = await page.evaluate(() => screen.width);
+    assert.ok(Math.abs(shown - width) <= 1, `${shown} wide instead of ${width}, text ${text}`);
+    await test();
+  } finally {
+    await reopen(override ?? "reset", size === "null" ? 1 : size);
+  }
+}
+
+/**
+ * A point of a button, to press it later without looking again. `down` is how
+ * far from its top: 0 is its upper edge and 1 its lower one.
+ */
+async function spot(locator, down = 0.5) {
+  const { x, y, width, height } = await locator.boundingBox();
+  return [x + width / 2, y + height * down];
+}
+
+/** How far down the list of players starts, on a page that isn't scrolled. */
+const listTop = () =>
+  page.evaluate(() => {
+    document.querySelector("main").scrollTo(0, 0);
+    return document.querySelectorAll(".table > .card")[1].getBoundingClientRect().top;
+  });
+
+/** Who is out, first out first. */
+async function out() {
+  const { players, eliminations } = await load();
+  const { knocked_out } = eliminations.find((event) => event.stage === "Running");
+  return knocked_out.map((id) => players.find((player) => player.id === id).name);
+}
+
+/** Resolves in the page's first frame that shows this. */
+const once = (test, arg) => page.waitForFunction(test, arg, { polling: "raf" });
+const levelShown = (number) =>
+  once(
+    (start) => document.querySelector("main [role=status].unseen").innerText.startsWith(start),
+    `Level ${number},`,
+  );
+
 /**
  * Makes an event without the screens, and gives its ID. `out` are knocked out,
  * first out first.
@@ -150,6 +218,7 @@ async function makeEvent({
   bank = "Ana",
   minutes = 15,
   count = 4,
+  blinds = levels(count, minutes),
   split = [50, 30, 20],
   paid = players,
   started = true,
@@ -166,7 +235,7 @@ async function makeEvent({
     players: players.map(id),
     buy_in: TEN,
     starting_chips: 5_000,
-    levels: levels(count, minutes),
+    levels: blinds,
     split,
   };
   await send({ CreateElimination: { id: event, setup } });
@@ -438,6 +507,51 @@ const cases = {
     assert.deepEqual((await event()).split, [60, 40]);
   },
 
+  async splitKeepsWhatWasChosen() {
+    const shares = () =>
+      page.getByLabel(/place, %$/).evaluateAll((all) => all.map((input) => input.value));
+    const usual = button("Use 50 / 30 / 20");
+    // Chosen on purpose, though it is also the usual one for two.
+    await newEvent();
+    await field("Name").fill("Christmas");
+    await field("Bank").selectOption({ label: "Ana" });
+    for (const name of ["Ana", "Beto"]) await box(name).check();
+    await field("1st place, %").fill("90");
+    await field("1st place, %").fill("100");
+    await box("Caro").check();
+    assert.deepEqual(await shares(), ["100"]);
+    await box("Caro").uncheck();
+    await button("Create tourney").click();
+    await heading("Christmas");
+
+    // A saved one never changes by itself.
+    await button("Edit").click();
+    await heading("Edit tourney");
+    assert.equal(await usual.count(), 0);
+    await box("Caro").check();
+    assert.deepEqual(await shares(), ["100"]);
+    await usual.waitFor();
+    await box("Caro").uncheck();
+    await usual.waitFor({ state: "detached" });
+    await box("Caro").check();
+    await button("Save changes").click();
+    await see("$10,000 each, 0 of 3 paid");
+    assert.deepEqual((await event()).split, [100]);
+
+    await button("Edit").click();
+    await heading("Edit tourney");
+    assert.equal(await usual.count(), 0, "as many players as were saved");
+    await box("Dani").check();
+    // One tap takes it, and a second one presses nothing else.
+    await usual.scrollIntoViewIfNeeded();
+    await doubleTap(page, usual);
+    await usual.waitFor({ state: "detached" });
+    assert.deepEqual(await shares(), ["50", "30", "20"]);
+    await button("Save changes").click();
+    await see("$10,000 each, 0 of 4 paid");
+    assert.deepEqual((await event()).split, [50, 30, 20]);
+  },
+
   async doubleTapOnKnockOut() {
     await makeEvent({ started: false });
     await openEvent();
@@ -446,11 +560,6 @@ const cases = {
     await see("6 of 6 still in");
     await settle();
     await button("Pause timer").waitFor();
-    const out = async () => {
-      const { knocked_out } = await event();
-      const { players } = await load();
-      return knocked_out.map((id) => players.find((player) => player.id === id).name);
-    };
     // The next player moves up under the finger.
     await doubleTap(page, button("Knock out Ana"));
     await see("5 of 6 still in");
@@ -476,6 +585,113 @@ const cases = {
     await changeSaves(page, {});
     await doubleTap(page, button("Knock out Beto"), { gap: 900 });
     await until("two more", async () => (await out()).length === 4);
+  },
+
+  // Only at level 7 do the default blinds need a second line at this width.
+  async tapAsTheLevelChanges() {
+    const event = await makeEvent({ blinds: DEFAULT_LEVELS });
+    await onPhone({ width: 360 }, async () => {
+      // Its edge nearest to the one the list would move under the finger.
+      for (const [level, edge] of [[6, 0.05], [7, 0.95]]) {
+        await send({ SetLevel: { event, level: level - 1 } });
+        await openEvent();
+        await see(`Level ${level}`);
+        await settle();
+        await moveClock(((await clock()) - 2) * 1_000);
+        const beto = await spot(button("Knock out Beto"), edge);
+        await levelShown(level + 1);
+        await page.mouse.click(...beto);
+        await settle();
+        assert.deepEqual(await out(), [], `from level ${level}: too soon to have looked`);
+        await page.waitForTimeout(200);
+        await page.mouse.click(...beto);
+        await see("5 of 6 still in");
+        assert.deepEqual(await out(), ["Beto"], `from level ${level}: the list has not moved`);
+        await button("Undo").click();
+        await see("6 of 6 still in");
+      }
+    });
+  },
+
+  async listKeepsStill() {
+    const more = ["Gabi", "Hugo", "Ines", "Juan", "Kike", "Lola"];
+    for (const name of more) await send({ AddPlayer: { id: randomUUID(), name } });
+    const LARGE = withBlinds([5, 1_000, 250_000, 1_000_000, 100_000_000, 2_000_000_000]);
+    for (let [phone, blinds] of [
+      [{ width: 360 }, DEFAULT_LEVELS],
+      [{ width: 411 }, DEFAULT_LEVELS],
+      [{ width: 360 }, LARGE],
+      [{ width: 411, text: 1.3 }, DEFAULT_LEVELS],
+      [{ width: 360, text: 1.3 }, LARGE],
+      [{ width: 360, text: 2 }, LARGE],
+    ]) {
+      // The first level goes from three digits of minutes to two.
+      blinds = blinds.map((level, at) => (at === 0 ? { ...level, minutes: 101 } : level));
+      const event = await makeEvent({ players: [...SIX, ...more], blinds });
+      await onPhone(phone, async () => {
+        await openEvent();
+        await see("Level 1");
+        await settle();
+        const tops = { opened: await listTop() };
+        await moveClock(5 * MINUTE);
+        await until("two digits", async () => (await clock()) < 6_000);
+        tops["two digits"] = await listTop();
+        for (let level = 2; level <= blinds.length; level++) {
+          await moveClock((101 + 15 * (level - 2) + 1) * MINUTE);
+          await levelShown(level);
+          tops[`level ${level}`] = await listTop();
+        }
+        await moveClock(1_000 * MINUTE);
+        await until("time is up", async () => (await clock()) === 0);
+        tops["time is up"] = await listTop();
+        await button("Pause timer").click();
+        await see("Paused");
+        tops.paused = await listTop();
+        for (const name of ["Ana", "Beto", "Caro"]) await knockOut(name);
+        await see("9 of 12 still in");
+        tops["one digit still in"] = await listTop();
+        const still = Object.fromEntries(Object.keys(tops).map((when) => [when, tops.opened]));
+        assert.deepEqual(tops, still, JSON.stringify(phone));
+      });
+      await send({ DeleteElimination: { event } });
+    }
+  },
+
+  // What else can move the list: a tick of another event that fails late, and
+  // a failed save whose reason is shorter than the one before.
+  async tapAsMessagesComeAndGo() {
+    const more = ["Gabi", "Hugo", "Ines", "Juan", "Kike", "Lola"];
+    for (const name of more) await send({ AddPlayer: { id: randomUUID(), name } });
+    await makeEvent({ name: "Easter", started: false });
+    await makeEvent({ players: [...SIX, ...more] });
+    await openEvent("Easter");
+    await changeSaves(page, { delay: 4_000, error: FULL, failures: 1 });
+    await box(/^Beto/).click();
+    await page.goBack();
+    await link(/^Christmas/).click();
+    await see("Level 1");
+    await settle();
+    const caro = await spot(button("Knock out Caro"));
+    assert.equal(await notice().count(), 0, "not failed yet");
+    await once(() => document.querySelector(".notice"));
+    await page.mouse.click(...caro);
+    await settle();
+    assert.deepEqual(await out(), []);
+    await button("Dismiss message").click();
+    await settle();
+
+    await changeSaves(page, { error: { Storage: "damaged" }, failures: 1 });
+    await knockOut("Ana");
+    await page.getByRole("alert").getByText("Ask for help", { exact: false }).waitFor();
+    await page.evaluate(() => document.querySelector("main").scrollTo(0, 1e6));
+    await settle();
+    await changeSaves(page, { delay: 500, error: { Rule: "NotFound" }, failures: 1 });
+    const [juan, pause] = [await spot(button("Knock out Juan")), await spot(button("Pause timer"))];
+    await page.mouse.click(...pause);
+    await once(() => document.querySelector(".note").innerText.startsWith("This is no longer here"));
+    await page.mouse.click(...juan);
+    await page.waitForTimeout(2_000);
+    assert.deepEqual(await out(), []);
   },
 
   async levels() {
@@ -806,6 +1022,7 @@ const cases = {
         },
       });
     }
+    await send({ CreateCashTourney: { id: randomUUID(), name: "Summer" } });
     await page.goto(HOME);
     await heading("Games");
     const cards = async () => {
@@ -821,10 +1038,11 @@ const cases = {
       "Winter cup 5 Jan, elimination Dani won",
     ]);
     await goTo("Tourneys");
-    await heading("Cash tourneys").catch(() => {});
+    await heading("Cash tourneys");
     await heading("Elimination tourneys");
-    await until("three cards", async () => (await cards()).length === 3);
+    await until("four cards", async () => (await cards()).length === 4);
     assert.deepEqual(await cards(), [
+      "Summer 0 games No results yet",
       "Autumn cup 5 Sep, 5 of 6 still in $60,000",
       "Spring cup 5 Apr, not started $60,000",
       "Winter cup 5 Jan Dani won",
