@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use leptos::html;
 use leptos::prelude::*;
-use poker_core::{Cents, Id, format_money, parse_count, parse_money};
+use poker_core::{Cents, Id, format_money, parse_count, parse_money, parse_whole};
 use uuid::Uuid;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, ScrollLogicalPosition};
@@ -145,6 +145,73 @@ pub fn CountInput(#[prop(into)] label: String, value: RwSignal<String>) -> impl 
             />
             <p id=hint_id class="hint bad" aria-live="polite">
                 {move || bad().then_some(text::COUNT_UNREADABLE)}
+            </p>
+        </div>
+    }
+}
+
+/// A whole number from 1 to `max`, such as a blind. It shows `value`, which holds
+/// what was typed, and nothing else: read that with `parse_whole`. A blank one is
+/// only marked as wrong once a save was refused for the levels or the split.
+#[component]
+pub fn NumberInput(
+    #[prop(into)] label: String,
+    /// What it says above the field, if `label` has more than fits there.
+    #[prop(optional)]
+    short_label: Option<&'static str>,
+    /// Leaves the label to screen readers, for a field in a `Row` that already
+    /// says what it is.
+    #[prop(optional)]
+    hide_label: bool,
+    #[prop(into)] value: Signal<String>,
+    #[prop(into)] on_input: Callback<String>,
+    max: u32,
+    /// What is wrong with a number that is fine by itself. If blank, the field is
+    /// only marked.
+    #[prop(optional, into)]
+    problem: Signal<Option<&'static str>>,
+    /// What a blank field means, if that is fine.
+    #[prop(optional)]
+    blank: Option<&'static str>,
+) -> impl IntoView {
+    let id = Uuid::new_v4().to_string();
+    let hint_id = format!("{id}-hint");
+    let form = expect_context::<Form>();
+    let hint = Memo::new(move |_| {
+        let typed = value.read();
+        let is_wrong = if typed.trim().is_empty() {
+            blank.is_none() && form.has_bad_number()
+        } else {
+            !parse_whole(&typed).is_some_and(|number| (1..=max).contains(&number))
+        };
+        if is_wrong {
+            Some(text::whole_number(max))
+        } else {
+            problem.get().map(str::to_string)
+        }
+    });
+    let select = SelectOnTap::new();
+    view! {
+        <div class="field number">
+            <label for=id.clone() class:unseen=hide_label>
+                {short_label.map_or_else(|| label.clone(), str::to_string)}
+            </label>
+            <input
+                id=id
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder=blank
+                aria-label=short_label.map(|_| label)
+                aria-describedby=hint_id.clone()
+                aria-invalid=move || hint.read().is_some().to_string()
+                prop:value=value
+                on:focus=move |_| select.focused()
+                on:click:target=move |event| select.tapped(&event.target())
+                on:input:target=move |event| on_input.run(event.target().value())
+            />
+            <p id=hint_id class="hint bad" aria-live="polite">
+                {hint}
             </p>
         </div>
     }

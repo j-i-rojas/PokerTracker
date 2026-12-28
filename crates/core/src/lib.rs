@@ -17,14 +17,15 @@ pub use cash::{
     chips_value,
 };
 pub use elimination::{
-    EliminationSetup, Standing, TimerView, default_levels, default_split, elimination_payouts, pot,
-    prizes, standings, timer_view,
+    EliminationSetup, Standing, TimerView, check_levels, check_places, check_start, default_levels,
+    default_split, elimination_payouts, next_level, pot, prizes, split_total, standings,
+    timer_view, winner,
 };
 pub use error::{CommandError, RuleError};
 pub use model::*;
 pub use money::{
     check_buy_in, check_chip_set, format_money, format_signed, parse_count, parse_money,
-    quick_amounts, smallest_chip,
+    parse_whole, quick_amounts, smallest_chip,
 };
 pub use stats::{
     EventRef, HistoryRow, LeaderRow, PlayerHistory, Scope, leaderboard, player_history,

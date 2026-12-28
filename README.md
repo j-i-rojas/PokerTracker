@@ -91,6 +91,7 @@ Start the emulator, build and install the app as above, then run the scripts:
 node e2e/players.mjs
 node e2e/cash.mjs
 node e2e/tourneys.mjs
+node e2e/elimination.mjs    # takes minutes: it leaves a clock running for 70 seconds
 node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 ```
 

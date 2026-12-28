@@ -1,16 +1,24 @@
 use leptos::prelude::*;
 use poker_core::{Cents, format_signed};
 
-use crate::state::AppState;
+use crate::{state::AppState, text};
 
 /// A win or a loss, with its sign. For money that is neither, use
 /// `format_money` as plain text.
 #[component]
-pub fn Amount(#[prop(into)] cents: Signal<Cents>) -> impl IntoView {
+pub fn Amount(
+    #[prop(into)] cents: Signal<Cents>,
+    /// Several people won or lost this much.
+    #[prop(optional)]
+    each: bool,
+) -> impl IntoView {
     let state = expect_context::<AppState>();
     view! {
         <span class="amount" class:up=move || { cents.get() > 0 } class:down=move || { cents.get() < 0 }>
-            {move || format_signed(cents.get(), &state.currency())}
+            {move || {
+                let amount = format_signed(cents.get(), &state.currency());
+                if each { text::each(&amount) } else { amount }
+            }}
         </span>
     }
 }

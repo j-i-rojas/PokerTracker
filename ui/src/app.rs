@@ -12,9 +12,11 @@ use wasm_bindgen::JsValue;
 use crate::{
     backend,
     components::{AppNotice, ignore_double_taps, show_focused_field},
+    screen_lock,
     screens::{
-        CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame, Games, Player,
-        Players, Settings, Tourneys,
+        CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame,
+        EditElimination, Elimination, EliminationResults, Games, NewElimination, Player, Players,
+        Settings, Tourneys,
     },
     state::AppState,
     text,
@@ -24,6 +26,8 @@ use crate::{
 pub fn App() -> impl IntoView {
     window_event_listener(ev::resize, |_| show_focused_field());
     ignore_double_taps();
+    // The page may be loaded again without its last screen having ended.
+    screen_lock::keep_on(false);
 
     let loaded = RwSignal::new(None);
     spawn_local(async move { loaded.set(Some(backend::load().await)) });
@@ -62,6 +66,10 @@ fn Ready(data: AppData) -> impl IntoView {
                     <Route path=path!("/cash/:id/count/:player") view=CountPlayer />
                     // The same screen: what it shows depends on whether it is closed.
                     <Route path=path!("/cash/:id/payouts") view=CashGame />
+                    <Route path=path!("/elimination/new") view=NewElimination />
+                    <Route path=path!("/elimination/:id") view=Elimination />
+                    <Route path=path!("/elimination/:id/edit") view=EditElimination />
+                    <Route path=path!("/elimination/:id/results") view=EliminationResults />
                     <Route path=path!("/tourneys") view=Tourneys />
                     <Route path=path!("/tourneys/cash/:id") view=CashTourney />
                     <Route path=path!("/players") view=Players />

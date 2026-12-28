@@ -1,4 +1,4 @@
-//! The phone's date and time of day.
+//! The phone's date and time.
 
 use chrono::{Datelike, NaiveDate};
 use wasm_bindgen::JsValue;
@@ -16,6 +16,11 @@ pub fn today() -> NaiveDate {
         now.get_date(),
     )
     .unwrap_or_default()
+}
+
+/// Milliseconds since 1970.
+pub fn now_ms() -> i64 {
+    Date::now() as i64
 }
 
 /// Such as `25 Dec`, with the year if it is not this one.

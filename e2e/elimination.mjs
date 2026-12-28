@@ -1,0 +1,907 @@
+// Elimination tourneys: setup, the blind timer, knockouts and prizes. Give the
+// names of cases to run only those.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+import {
+  changeSaves,
+  closeApp,
+  connect,
+  disconnect,
+  doubleTap,
+  forceStop,
+  keepsScreenOn,
+  openApp,
+} from "./device.mjs";
+
+const HOME = "http://tauri.localhost/";
+const TEN = 1_000_000;
+const MINUTE = 60_000;
+/** Presses are ignored for a moment after something opens or closes. */
+const SETTLE = 400;
+const FULL = { Storage: "disk_full" };
+const YEAR = new Date().getFullYear();
+const SIX = ["Ana", "Beto", "Caro", "Dani", "Eli", "Fede"];
+/** First out first, from Task 5: Dani wins, Ana is second and Caro third. */
+const ORDER = ["Fede", "Eli", "Beto", "Caro", "Ana"];
+
+let { device, page } = await openApp({ fresh: true });
+
+const sheet = () => page.getByRole("dialog");
+const button = (name) => page.getByRole("button", { name, exact: true });
+const inSheet = (name) => sheet().getByRole("button", { name, exact: true });
+const link = (name) => page.getByRole("link", { name });
+const box = (name) => page.getByRole("checkbox", { name });
+const field = (name) => page.getByLabel(name, { exact: true });
+const goTo = (name) => page.getByRole("link", { name, exact: true }).click();
+const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const see = (text) => page.getByText(text, { exact: true }).first().waitFor();
+const missing = async (text) =>
+  assert.equal(await page.getByText(text, { exact: true }).count(), 0, text);
+const noSheet = () => sheet().waitFor({ state: "detached" });
+const settle = () => page.waitForTimeout(SETTLE);
+const notice = () => page.locator(".notice");
+const knockOut = (name) => button(`Knock out ${name}`).click();
+const path = () => page.evaluate(() => location.pathname);
+
+const load = () =>
+  page.evaluate(() => (window.realInvoke ?? window.__TAURI__.core.invoke)("load"));
+
+const send = (action) =>
+  page.evaluate(
+    (action) => (window.realInvoke ?? window.__TAURI__.core.invoke)("apply", { action }),
+    action,
+  );
+
+/** The first event, as it is stored. */
+const event = async () => (await load()).eliminations[0];
+
+/** The texts of the rows of the card at `at`. */
+async function rows(at) {
+  const texts = await page.locator("main .card").nth(at).locator(".row").allInnerTexts();
+  return texts.map((text) => text.replace(/\s+/g, " ").trim());
+}
+
+async function until(what, check) {
+  for (let tries = 0; tries < 50; tries++) {
+    if (await check()) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail(what);
+}
+
+/** Waits until the rows of the card at `at` are `expected`. */
+async function seeRows(at, expected) {
+  const same = async () => JSON.stringify(await rows(at)) === JSON.stringify(expected);
+  await until("", same).catch(() => {});
+  assert.deepEqual(await rows(at), expected);
+}
+
+/** The seconds the timer shows. */
+async function clock() {
+  const text = await page.getByRole("timer").locator("span").first().innerText();
+  assert.match(text, /^\d{2,3}:\d\d$/);
+  const [minutes, seconds] = text.split(":").map(Number);
+  return minutes * 60 + seconds;
+}
+
+async function between(low, high) {
+  const shown = await clock();
+  assert.ok(low <= shown && shown <= high, `${shown} is not from ${low} to ${high}`);
+}
+
+/** The page's clock runs `ms` ahead of the phone's from now on. The Rust side
+    still stamps actions with the phone's own. */
+const moveClock = (ms) =>
+  page.evaluate((ms) => {
+    window.realNow ??= Date.now;
+    Date.now = () => window.realNow.call(Date) + ms;
+  }, ms);
+
+/** Has the page think it went to the background, or came back. Playwright hides
+    the real thing from it, which `screenStaysOn` tests. */
+const setHidden = (hidden) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  }, hidden);
+
+/** Notes each tone from now on in `window.tones`, and how loud the page's sound
+    ever got in `window.loudest`. */
+const listen = () =>
+  page.evaluate(() => {
+    window.tones = [];
+    window.loudest = 0;
+    if (window.listening) return;
+    window.listening = true;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      window.tones.push(this.context.state);
+      return start.apply(this, args);
+    };
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...rest) {
+      if (to instanceof AudioDestinationNode) {
+        const meter = new AnalyserNode(this.context);
+        connect.call(this, meter);
+        const samples = new Float32Array(meter.fftSize);
+        setInterval(() => {
+          meter.getFloatTimeDomainData(samples);
+          window.loudest = Math.max(window.loudest, ...samples.map(Math.abs));
+        }, 20);
+      }
+      return connect.call(this, to, ...rest);
+    };
+  });
+
+const tones = () => page.evaluate(() => window.tones.length);
+
+const levels = (count, minutes = 15) =>
+  Array.from({ length: count }, (_, i) => ({ small: 25 * (i + 1), big: 50 * (i + 1), minutes }));
+
+/**
+ * Makes an event without the screens, and gives its ID. `out` are knocked out,
+ * first out first.
+ */
+async function makeEvent({
+  name = "Christmas",
+  day = "06-05",
+  players = SIX,
+  bank = "Ana",
+  minutes = 15,
+  count = 4,
+  split = [50, 30, 20],
+  paid = players,
+  started = true,
+  out = [],
+  closed = false,
+} = {}) {
+  const known = (await load()).players;
+  const id = (name) => known.find((player) => player.name === name).id;
+  const event = randomUUID();
+  const setup = {
+    date: `${YEAR}-${day}`,
+    name,
+    bank: id(bank),
+    players: players.map(id),
+    buy_in: TEN,
+    starting_chips: 5_000,
+    levels: levels(count, minutes),
+    split,
+  };
+  await send({ CreateElimination: { id: event, setup } });
+  for (const name of paid) await send({ SetBuyInPaid: { event, player: id(name), paid: true } });
+  if (started) await send({ StartElimination: { event } });
+  for (const name of out) await send({ KnockOut: { event, player: id(name) } });
+  if (closed) await send({ CloseElimination: { event } });
+  return event;
+}
+
+/** Shows what was made without the screens, from the list of games. */
+async function openEvent(name = "Christmas") {
+  await page.goto(HOME);
+  await heading("Games");
+  await link(new RegExp(`^${name}`)).click();
+}
+
+async function newEvent() {
+  await button("New game").click();
+  await inSheet("Elimination tourney").click();
+  await heading("New elimination tourney");
+}
+
+/** The height of the bar at the bottom of the phone, in its pixels. */
+async function gestureBar() {
+  const windows = (await device.shell("dumpsys window displays")).toString();
+  const [, top, bottom] = /type=navigationBars.*?frame=\[\d+,(\d+)\]\[\d+,(\d+)\]/.exec(windows);
+  return bottom - top;
+}
+
+/** Every case starts on Games, with six players and nothing else. */
+const cases = {
+  async christmas() {
+    await newEvent();
+    await field("Name").fill("Christmas");
+    await field("Bank").selectOption({ label: "Ana" });
+    for (const name of SIX) await box(name).check();
+    assert.equal(await field("Buy-in").inputValue(), "10,000");
+    assert.equal(await field("Starting chips").inputValue(), "5000");
+    await button("Blind levels 8 levels, 15 minutes each").click();
+    await field("Minutes for every level").fill("1");
+    await button("Blind levels 8 levels, 1 minute each").waitFor();
+    await button("Create tourney").click();
+    await heading("Christmas");
+
+    const start = button("Start tourney");
+    await see("$60,000");
+    await see("Tick everyone's buy-in as paid before starting.");
+    await missing("1st");
+    for (const [i, name] of SIX.entries()) {
+      assert.ok(await start.isDisabled(), name);
+      await box(new RegExp(`^${name}`)).click();
+      await see(`$10,000 each, ${i + 1} of 6 paid`);
+    }
+    await start.click();
+    await see("Ana is the bank. Pot $60,000");
+    await see("Level 1");
+    await see("Blinds 25 / 50");
+    await see("Next 50 / 100");
+    await see("6 of 6 still in");
+    await between(55, 60);
+
+    // Closed for longer than the first level.
+    await page.waitForTimeout(500);
+    await disconnectAndStop();
+    await new Promise((resolve) => setTimeout(resolve, 70_000));
+    ({ device, page } = await openApp({ fresh: false }));
+    await link(/^Christmas/).click();
+    await see("Level 2");
+    await see("Blinds 50 / 100");
+    await between(15, 50);
+
+    await button("Pause timer").click();
+    await see("Paused");
+    const stopped = await clock();
+    await page.waitForTimeout(2_500);
+    assert.equal(await clock(), stopped);
+
+    await knockOut("Fede");
+    await see("5 of 6 still in");
+    await knockOut("Eli");
+    await see("4 of 6 still in");
+    await seeRows(1, [
+      "Ana Knock out",
+      "Beto Knock out",
+      "Caro Knock out",
+      "Dani Knock out",
+      "Eli 5th Undo",
+      "Fede 6th",
+    ]);
+    await button("Undo").click();
+    await see("5 of 6 still in");
+    for (const name of ORDER.slice(1)) await knockOut(name);
+
+    await heading("Dani wins");
+    assert.match(await path(), /^\/elimination\/[^/]+\/results$/);
+    await see("$60,000 pot, split 50 / 30 / 20");
+    await seeRows(0, ["1 Dani $30,000", "2 Ana $18,000", "3 Caro $12,000"]);
+    await see("Earnings after the $10,000 buy-in");
+    await seeRows(1, [
+      "Dani +$20,000",
+      "Ana +$8,000",
+      "Caro +$2,000",
+      "Beto, Eli, Fede −$10,000 each",
+    ]);
+
+    await button("Change split").click();
+    await inSheet("Remove 3rd place").click();
+    await sheet().getByText("Total 80%, but it must be 100%.").waitFor();
+    await sheet().getByLabel("1st place, %").fill("70");
+    await sheet().getByText("Total 100%").waitFor();
+    await inSheet("Save").click();
+    await noSheet();
+    await see("$60,000 pot, split 70 / 30");
+    await seeRows(0, ["1 Dani $42,000", "2 Ana $18,000"]);
+
+    await button("Close tourney").click();
+    await heading("Ana pays out");
+    await see("$0 of $42,000 sent");
+    await box(/^Dani/).click();
+    await see("$42,000 of $42,000 sent");
+    await see("Ana keeps");
+
+    // It counts for everyone, but in no cash tourney.
+    await send({ CreateCashTourney: { id: randomUUID(), name: "Summer" } });
+    await page.goto(HOME);
+    await link(/^Christmas.*elimination.*Dani won/s).waitFor();
+    await goTo("Players");
+    await link(/^1 Dani 1 game/).waitFor();
+    await see("+$32,000");
+    await goTo("Tourneys");
+    await link(/^Christmas/).waitFor();
+    await link(/^Summer/).click();
+    await see("No games here yet");
+  },
+
+  async editBeforeStart() {
+    await makeEvent({ paid: ["Ana", "Beto", "Caro"], started: false });
+    await openEvent();
+    await see("$10,000 each, 3 of 6 paid");
+    await button("Edit").click();
+    await heading("Edit tourney");
+    assert.equal(await field("Name").inputValue(), "Christmas");
+    // The players change, the ticks of those who stay don't.
+    await field("Name").fill("New Year");
+    await box("Fede").uncheck();
+    await box("Ana").uncheck();
+    await button("Save changes").click();
+    await heading("New Year");
+    await see("$10,000 each, 2 of 4 paid");
+    await see("$40,000");
+
+    // A new buy-in clears them, and says so first.
+    await button("Edit").click();
+    await missing("Saving a new buy-in clears the paid ticks.");
+    await field("Buy-in").fill("20000");
+    await see("Saving a new buy-in clears the paid ticks.");
+    await button("Save changes").click();
+    await see("$20,000 each, 0 of 4 paid");
+    // Back goes to the list, not to the form.
+    await page.goBack();
+    await heading("Games");
+  },
+
+  async badSetup() {
+    await newEvent();
+    await button("Create tourney").click();
+    await see("Choose who holds the money.");
+    await field("Bank").selectOption({ label: "Ana" });
+    await button("Create tourney").click();
+    await page.getByRole("alert").getByText("Type a name of 1 to 30 characters.").waitFor();
+    await field("Name").fill("Christmas");
+
+    // The levels open if they are what needs fixing.
+    const summary = page.getByRole("button", { name: /^Blind levels/ });
+    await summary.click();
+    await field("Level 8 big blind").fill("10");
+    await page.getByRole("button", { name: "Blind levels Some levels need fixing" }).click();
+    await button("Create tourney").click();
+    await page.getByRole("alert").getByText("Check the blinds and starting chips.").waitFor();
+    assert.equal(await field("Level 8 big blind").getAttribute("aria-invalid"), "true");
+    await field("Level 8 big blind").fill("2000");
+    await field("Level 2 minutes").fill("20");
+    await button("Blind levels 8 levels, 15 to 20 minutes each").waitFor();
+
+    // A new one goes on from the last.
+    await button("Add a level").click();
+    assert.equal(await field("Level 9 small blind").inputValue(), "1500");
+    assert.equal(await field("Level 9 big blind").inputValue(), "3000");
+    assert.equal(await field("Level 9 minutes").inputValue(), "15");
+    await button("Remove level 1").click();
+    assert.equal(await field("Level 1 small blind").inputValue(), "50");
+
+    await field("Starting chips").fill("");
+    await button("Create tourney").click();
+    await until("starting chips marked", async () =>
+      (await field("Starting chips").getAttribute("aria-invalid")) === "true");
+    await field("Starting chips").fill("8000");
+    // Someone new, without leaving the form.
+    await button("New player").click();
+    await sheet().getByLabel("Name").fill("Gabi");
+    await inSheet("Add").click();
+    await sheet().getByText("Gabi added", { exact: false }).waitFor();
+    await inSheet("Close").click();
+    assert.ok(await box("Gabi").isChecked());
+    await button("Create tourney").click();
+    await heading("Christmas");
+    const { levels, starting_chips, entrants } = await event();
+    assert.equal(levels.length, 8);
+    assert.equal(starting_chips, 8_000);
+    assert.equal(entrants.length, 1);
+    await see("Add at least two players first.");
+    assert.ok(await button("Start tourney").isDisabled());
+  },
+
+  async split() {
+    await newEvent();
+    await field("Name").fill("Christmas");
+    await field("Bank").selectOption({ label: "Ana" });
+    const shares = () =>
+      page.getByLabel(/place, %$/).evaluateAll((all) => all.map((input) => input.value));
+    // It follows the players.
+    assert.deepEqual(await shares(), ["100"]);
+    for (const name of ["Ana", "Beto", "Caro"]) await box(name).check();
+    assert.deepEqual(await shares(), ["50", "30", "20"]);
+    await box("Caro").uncheck();
+    assert.deepEqual(await shares(), ["100"]);
+    await box("Caro").check();
+    // Until someone edits it.
+    await field("2nd place, %").fill("25");
+    await see("Total 95%, but it must be 100%.");
+    await button("Create tourney").click();
+    await page.getByRole("alert").getByText("Check the prizes.", { exact: false }).waitFor();
+    assert.equal((await load()).eliminations.length, 0);
+    await field("3rd place, %").fill("25");
+    await see("Total 100%");
+    await box("Caro").uncheck();
+    assert.deepEqual(await shares(), ["50", "25", "25"]);
+    await see("This pays 3 places, but only 2 people play.");
+
+    // More players may still come, so it is saved, but can't start.
+    await button("Create tourney").click();
+    await heading("Christmas");
+    for (const name of ["Ana", "Beto"]) await box(new RegExp(`^${name}`)).click();
+    await see(
+      "The split pays 3 places, but only 2 people play. Edit the tourney to add players or " +
+        "remove places.",
+    );
+    assert.ok(await button("Start tourney").isDisabled());
+    await button("Edit").click();
+    assert.deepEqual(await shares(), ["50", "25", "25"]);
+    await button("Remove 3rd place").click();
+    await field("1st place, %").fill("75");
+    await button("Save changes").click();
+    await button("Start tourney").click();
+    await see("Level 1");
+
+    // While playing it can't pay more places than there are players.
+    await button("Edit").click();
+    await inSheet("Prize split").click();
+    assert.ok(await inSheet("Add 3rd place").isDisabled());
+    await sheet().getByLabel("1st place, %").fill("60");
+    await inSheet("Save").click();
+    await sheet().getByRole("alert").getByText("Check the prizes.", { exact: false }).waitFor();
+    assert.deepEqual((await event()).split, [75, 25]);
+    await sheet().getByLabel("2nd place, %").fill("40");
+    await inSheet("Save").click();
+    await noSheet();
+    assert.deepEqual((await event()).split, [60, 40]);
+  },
+
+  async doubleTapOnKnockOut() {
+    await makeEvent({ started: false });
+    await openEvent();
+    // "Pause timer" takes the place of "Start tourney".
+    await doubleTap(page, button("Start tourney"));
+    await see("6 of 6 still in");
+    await settle();
+    await button("Pause timer").waitFor();
+    const out = async () => {
+      const { knocked_out } = await event();
+      const { players } = await load();
+      return knocked_out.map((id) => players.find((player) => player.id === id).name);
+    };
+    // The next player moves up under the finger.
+    await doubleTap(page, button("Knock out Ana"));
+    await see("5 of 6 still in");
+    await settle();
+    assert.deepEqual(await out(), ["Ana"]);
+    // Slower than the app's usual guard, but still before anyone could look.
+    await doubleTap(page, button("Knock out Beto"), { gap: 420 });
+    await see("4 of 6 still in");
+    await settle();
+    assert.deepEqual(await out(), ["Ana", "Beto"]);
+    // Undo moves up too, to the one out before.
+    await doubleTap(page, button("Undo"), { gap: 420 });
+    await see("5 of 6 still in");
+    await settle();
+    assert.deepEqual(await out(), ["Ana"]);
+    // A slow save doesn't change that.
+    await changeSaves(page, { delay: 600 });
+    await doubleTap(page, button("Knock out Caro"), { gap: 300 });
+    await see("4 of 6 still in");
+    await page.waitForTimeout(1_000);
+    assert.deepEqual(await out(), ["Ana", "Caro"]);
+    // On purpose, one after the other.
+    await changeSaves(page, {});
+    await doubleTap(page, button("Knock out Beto"), { gap: 900 });
+    await until("two more", async () => (await out()).length === 4);
+  },
+
+  async levels() {
+    await makeEvent({ count: 3 });
+    await openEvent();
+    await see("Level 1");
+    await listen();
+    const back = button("Level back");
+    const forward = button("Level forward");
+    assert.ok(await back.isDisabled());
+    await moveClock(5 * MINUTE);
+    await until("ten minutes left", async () => (await clock()) <= 600);
+    await moveClock(0);
+    await forward.click();
+    await see("Level 2");
+    await between(895, 900);
+    await see("Next 75 / 150");
+    // One tap, one level.
+    await doubleTap(page, back);
+    await see("Level 1");
+    await doubleTap(page, forward);
+    await settle();
+    await see("Level 2");
+
+    // Paused it stays paused, also when tapped twice: "Resume timer" takes the
+    // place of the button.
+    await doubleTap(page, button("Pause timer"));
+    await settle();
+    await button("Resume timer").waitFor();
+    await see("Paused");
+    await forward.click();
+    await see("Level 3");
+    await see("Last level");
+    assert.ok(await forward.isDisabled());
+    assert.equal(await clock(), 900);
+    await page.waitForTimeout(1_200);
+    assert.equal(await clock(), 900);
+    await button("Resume timer").click();
+    await missing("Paused");
+    assert.equal(await tones(), 0, "no sound for a level moved by hand");
+    await moveClock(20 * MINUTE);
+    await until("time is up", async () => (await clock()) === 0);
+    await see("Last level");
+    await see("Level 3");
+  },
+
+  async sound() {
+    await makeEvent({ count: 8, minutes: 10 });
+    await openEvent();
+    await see("Level 1");
+    await listen();
+    const level = () => page.locator("main [role=status].unseen").innerText();
+    const announced = await level();
+    await page.waitForTimeout(1_500);
+    assert.equal(await level(), announced, "not every second");
+    await moveClock(10 * MINUTE);
+    await see("Level 2");
+    assert.equal(await level(), "Level 2, blinds 50 / 100");
+    await page.waitForTimeout(1_000);
+    assert.deepEqual(await page.evaluate(() => window.tones), ["running"]);
+    const loudest = await page.evaluate(() => window.loudest);
+    assert.ok(loudest > 0.3, `heard ${loudest}`);
+    // Several at once.
+    await moveClock(40 * MINUTE);
+    await see("Level 5");
+    await page.waitForTimeout(1_000);
+    assert.equal(await tones(), 2);
+
+    // Away: nothing until it is back, then once and at once.
+    await setHidden(true);
+    await moveClock(60 * MINUTE);
+    await page.waitForTimeout(1_500);
+    assert.equal(await tones(), 2);
+    await setHidden(false);
+    await see("Level 7");
+    await page.waitForTimeout(500);
+    assert.equal(await tones(), 3);
+
+    // Not on opening, even if levels passed.
+    await page.goBack();
+    await heading("Games");
+    await moveClock(70 * MINUTE);
+    await link(/^Christmas/).click();
+    await see("Level 8");
+    await page.waitForTimeout(1_000);
+    assert.equal(await tones(), 3);
+  },
+
+  async screenStaysOn() {
+    // What the page asks for.
+    await makeEvent({ out: ["Fede", "Eli", "Beto"] });
+    await page.goto(HOME);
+    await heading("Games");
+    await page.evaluate(() => {
+      const real = window.AndroidScreen;
+      const keepOn = (on) => {
+        window.keptOn = on;
+        real.keepOn(on);
+      };
+      window.AndroidScreen = { keepOn };
+    });
+    const asks = (expected, when) =>
+      until(when, async () => (await page.evaluate(() => window.keptOn)) === expected);
+    await link(/^Christmas/).click();
+    await asks(true, "opened");
+    await button("Pause timer").click();
+    await asks(false, "paused");
+    await button("Resume timer").click();
+    await asks(true, "resumed");
+    await setHidden(true);
+    await asks(false, "in the background");
+    await page.evaluate(() => history.back());
+    await heading("Games");
+    await setHidden(false);
+    await page.waitForTimeout(500);
+    await asks(false, "back in front on another screen");
+    await page.goForward();
+    await asks(true, "on this one again");
+    await knockOut("Caro");
+    await knockOut("Ana");
+    await heading("Dani wins");
+    await asks(false, "finished");
+
+    // What Android gets, without a page connected.
+    await send({ UndoKnockOut: { event: (await event()).id } });
+    await send({ ResumeTimer: { event: (await event()).id } });
+    await openEvent();
+    await see("Level 1");
+    const { x, y, width, height } = await button("Pause timer").boundingBox();
+    const scale = await page.evaluate(() => devicePixelRatio);
+    const [, screenHeight] = (await device.shell("wm size")).toString().match(/x(\d+)\s*$/);
+    const below = await gestureBar();
+    const pageHeight = await page.evaluate(() => innerHeight * devicePixelRatio);
+    const top = screenHeight - below - pageHeight;
+    const pauseButton = {
+      x: Math.round((x + width / 2) * scale),
+      y: Math.round((y + height / 2) * scale + top),
+    };
+    // The page starts over with the screen kept on, and its last screen never
+    // ended.
+    await page.goto(HOME);
+    await heading("Games");
+    await settle();
+    await closeApp({ device, page });
+    let press;
+    ({ device, press } = await connect());
+    const isOn = async (expected, when) => {
+      // Long enough for the change, and for the guard against double taps.
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      assert.equal(await keepsScreenOn(device), expected, when);
+    };
+    await isOn(false, "started over");
+    await disconnect(device);
+    ({ device, page } = await openApp({ fresh: false }));
+    await link(/^Christmas/).click();
+    await see("Level 1");
+    await closeApp({ device, page });
+    ({ device, press } = await connect());
+    await isOn(true, "running");
+    await press.at(pauseButton);
+    await isOn(false, "paused");
+    await press.at(pauseButton);
+    await isOn(true, "resumed");
+    await press.home();
+    await isOn(false, "in the background");
+    await press.app();
+    await isOn(true, "in front");
+    await press.back();
+    await isOn(false, "left");
+    await disconnect(device);
+    ({ device, page } = await openApp({ fresh: false }));
+  },
+
+  async undoFromResults() {
+    await makeEvent({ out: ORDER });
+    await openEvent();
+    await heading("Dani wins");
+    await button("Undo last knockout").click();
+    await see("2 of 6 still in");
+    assert.match(await path(), /^\/elimination\/[^/]+$/);
+    await see("Paused");
+    await button("Resume timer").click();
+    await missing("Paused");
+    await knockOut("Dani");
+    await heading("Ana wins");
+    await seeRows(0, ["1 Ana $30,000", "2 Dani $18,000", "3 Caro $12,000"]);
+    // However often they swap places, Back leads to the list.
+    await page.goBack();
+    await heading("Games");
+    await link(/^Christmas.*Ana won, not closed yet/s).waitFor();
+  },
+
+  async closeAndReopen() {
+    await makeEvent({ out: ORDER });
+    await openEvent();
+    await button("Close tourney").click();
+    await box(/^Ana/).waitFor({ state: "detached" });
+    await box(/^Caro/).click();
+    await see("$12,000 of $42,000 sent");
+    await see("Ana keeps");
+
+    // Name and date can still change.
+    await button("Edit").click();
+    assert.equal(await inSheet("Prize split").count(), 0);
+    await inSheet("Name and date").click();
+    await sheet().getByLabel("Name").fill("New Year");
+    await sheet().getByLabel("Date").fill(`${YEAR}-01-01`);
+    await inSheet("Save").click();
+    await noSheet();
+    await see("New Year, 1 Jan");
+
+    await button("Reopen tourney").click();
+    await inSheet("Reopen tourney").click();
+    await button("Close tourney").waitFor();
+    await missing("Ana pays out");
+    // Dani's prize changes and Caro's doesn't, so only that tick stays.
+    await button("Change split").click();
+    await sheet().getByLabel("1st place, %").fill("40");
+    await sheet().getByLabel("2nd place, %").fill("40");
+    await inSheet("Save").click();
+    await noSheet();
+    await button("Close tourney").click();
+    await see("$12,000 of $36,000 sent");
+    assert.ok(await box(/^Caro/).isChecked());
+
+    await button("Edit").click();
+    await inSheet("Delete tourney").click();
+    await sheet().getByRole("heading", { name: "Delete New Year?" }).waitFor();
+    await inSheet("Delete tourney").click();
+    await heading("Games");
+    assert.equal((await load()).eliminations.length, 0);
+  },
+
+  async bankThatDoesNotPlay() {
+    await makeEvent({ players: SIX.slice(1), out: ["Fede", "Eli", "Beto", "Caro"] });
+    await openEvent();
+    await heading("Dani wins");
+    await see("$50,000 pot, split 50 / 30 / 20");
+    await button("Close tourney").click();
+    await heading("Ana pays out");
+    await see("$0 of $50,000 sent");
+    await missing("Ana keeps");
+    for (const name of ["Dani", "Caro", "Beto"]) await box(new RegExp(`^${name}`)).click();
+    await see("$50,000 of $50,000 sent");
+  },
+
+  async slowAndFailedTicks() {
+    await makeEvent({ paid: [], started: false });
+    await openEvent();
+    // Quick ones are all saved, and starting waits for them.
+    await changeSaves(page, { delay: 500 });
+    await settle();
+    await page.evaluate(() => {
+      for (const box of document.querySelectorAll("main input")) box.click();
+    });
+    await see("$10,000 each, 6 of 6 paid");
+    await changeSaves(page, { error: FULL, failures: 1 });
+    await box(/^Beto/).click();
+    await notice().getByText("Beto's buy-in couldn't be unmarked as paid").waitFor();
+    await notice().getByText("Christmas, 5 Jun").waitFor();
+    await box(/^Beto/).click();
+    await see("$10,000 each, 5 of 6 paid");
+    await notice().waitFor({ state: "detached" });
+    await box(/^Beto/).click();
+    await see("$10,000 each, 6 of 6 paid");
+
+    // Starting right after an untick that fails doesn't start it.
+    await changeSaves(page, { delay: 1_200, error: FULL, failures: 1 });
+    await box(/^Beto/).click();
+    await button("Start tourney").click();
+    await notice().getByText("Beto's buy-in couldn't be unmarked as paid").waitFor();
+    await see("This wasn't done, because the change before it couldn't be saved. Try again.");
+    assert.equal((await event()).stage, "Setup");
+    await button("Dismiss message").click();
+
+    await page.goto(HOME);
+    await makeEvent({ name: "Easter", out: ORDER, closed: true });
+    await openEvent("Easter");
+    await changeSaves(page, { delay: 300, error: FULL, failures: 1 });
+    await settle();
+    await page.evaluate(() => {
+      for (const box of document.querySelectorAll("main input")) box.click();
+    });
+    await notice().getByText("Dani's prize couldn't be marked as sent").waitFor();
+    await notice().getByText("Easter, 5 Jun").waitFor();
+    await see("$12,000 of $42,000 sent");
+    await box(/^Dani/).click();
+    await see("$42,000 of $42,000 sent");
+    await notice().waitFor({ state: "detached" });
+  },
+
+  async failedKnockOut() {
+    await makeEvent();
+    await openEvent();
+    await changeSaves(page, { error: FULL, failures: 1 });
+    await knockOut("Fede");
+    await page.getByRole("alert").getByText("The phone is full", { exact: false }).waitFor();
+    await see("6 of 6 still in");
+    await knockOut("Fede");
+    await see("5 of 6 still in");
+    // Leaving before the last knockout is saved doesn't bring anyone back.
+    for (const name of ["Eli", "Beto", "Caro"]) await knockOut(name);
+    await changeSaves(page, { delay: 1_500 });
+    await knockOut("Ana");
+    await page.goBack();
+    await heading("Games");
+    await page.waitForTimeout(2_000);
+    assert.equal(await path(), "/games");
+    await link(/^Christmas.*Dani won, not closed yet/s).waitFor();
+  },
+
+  async lists() {
+    await makeEvent({ name: "Winter cup", day: "01-05", out: ORDER, closed: true });
+    await makeEvent({ name: "Autumn cup", day: "09-05", out: ["Fede"] });
+    await makeEvent({ name: "Spring cup", day: "04-05", started: false });
+    const { players, settings } = await load();
+    for (const [name, day] of [["Friday", "06-05"], ["Monday", "10-05"]]) {
+      await send({
+        CreateCashGame: {
+          id: randomUUID(),
+          date: `${YEAR}-${day}`,
+          name,
+          bank: players[0].id,
+          tourney: null,
+          chip_set: settings.chip_set,
+          usual_buy_in: TEN,
+          players: [],
+        },
+      });
+    }
+    await page.goto(HOME);
+    await heading("Games");
+    const cards = async () => {
+      const texts = await page.locator("main .card").allInnerTexts();
+      return texts.map((text) => text.replace(/\s+/g, " ").trim());
+    };
+    await until("five cards", async () => (await cards()).length === 5);
+    assert.deepEqual(await cards(), [
+      "Monday 0 players, open $0",
+      "Autumn cup Elimination, 5 of 6 still in $60,000",
+      "Friday 0 players, open $0",
+      "Spring cup Elimination, not started $60,000",
+      "Winter cup 5 Jan, elimination Dani won",
+    ]);
+    await goTo("Tourneys");
+    await heading("Cash tourneys").catch(() => {});
+    await heading("Elimination tourneys");
+    await until("three cards", async () => (await cards()).length === 3);
+    assert.deepEqual(await cards(), [
+      "Autumn cup 5 Sep, 5 of 6 still in $60,000",
+      "Spring cup 5 Apr, not started $60,000",
+      "Winter cup 5 Jan Dani won",
+    ]);
+    await button("New tourney").click();
+    await inSheet("Elimination tourney").click();
+    await heading("New elimination tourney");
+    await page.goBack();
+    await heading("Tourneys");
+
+    // The history of a player leads there.
+    await goTo("Players");
+    await link(/^1 Dani/).click();
+    await link(/^Winter cup/).click();
+    await heading("Dani wins");
+    await page.goBack();
+    await heading("Dani");
+  },
+
+  async deleted() {
+    const id = await makeEvent({ paid: [], started: false });
+    await openEvent();
+    await button("Delete tourney").click();
+    await inSheet("Cancel").click();
+    await noSheet();
+    await button("Delete tourney").click();
+    await inSheet("Delete tourney").click();
+    await heading("Games");
+    for (const path of [`/elimination/${id}`, `/elimination/${id}/results`, `/elimination/${id}/edit`]) {
+      await settle();
+      await page.evaluate((path) => {
+        const away = document.createElement("a");
+        away.href = path;
+        document.body.append(away);
+        away.click();
+        away.remove();
+      }, path);
+      await see("This tourney isn't here");
+      await button("Go to Games").click();
+      await heading("Games");
+    }
+    // While it runs, from its own sheet.
+    await makeEvent();
+    await openEvent();
+    await button("Edit").click();
+    await inSheet("Delete tourney").click();
+    await inSheet("Delete tourney").click();
+    await heading("Games");
+    assert.equal((await load()).eliminations.length, 0);
+  },
+};
+
+/** Kills the app while it is in use. */
+async function disconnectAndStop() {
+  await forceStop(device);
+  await disconnect(device);
+}
+
+const chosen = process.argv.slice(2);
+try {
+  for (const name of chosen.length ? chosen : Object.keys(cases)) {
+    const { players, cash_games, cash_tourneys, eliminations } = await load();
+    for (const { id } of cash_games) await send({ DeleteCashGame: { game: id } });
+    for (const { id } of cash_tourneys) await send({ DeleteCashTourney: { id } });
+    for (const { id } of eliminations) await send({ DeleteElimination: { event: id } });
+    for (const { id } of players) await send({ DeletePlayer: { id } });
+    for (const name of SIX) await send({ AddPlayer: { id: randomUUID(), name } });
+    await page.goto(HOME);
+    await heading("Games");
+    await cases[name]();
+    console.log(`elimination: ${name} passed`);
+  }
+  await closeApp({ device, page });
+  console.log("elimination: passed");
+} catch (error) {
+  // First, since disconnecting can hang.
+  console.error(error);
+  process.exitCode = 1;
+  await disconnect(device);
+}

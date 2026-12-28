@@ -216,7 +216,7 @@ fn BankSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl
     let state = expect_context::<AppState>();
     let CashGame { id, bank, .. } = game.get_untracked();
     let chosen = RwSignal::new(Some(bank));
-    let players = Signal::derive(move || state.players_to_pick(Some(bank)));
+    let players = Signal::derive(move || state.players_to_pick(&[bank]));
     let save = move |sheet: SheetHandle| {
         // There is always one: it started with one, and "none" can't be chosen.
         if let Some(bank) = chosen.get_untracked() {

@@ -20,7 +20,6 @@ pub enum Section {
     /// Green: cash games, and anything that is neither of the others.
     Cash,
     /// Orange-red.
-    #[allow(dead_code, reason = "Task 12 builds the elimination screens")]
     Elimination,
     /// Blue: leaderboards and people.
     Board,

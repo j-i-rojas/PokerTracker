@@ -165,6 +165,7 @@ const ALL_IN = { Ana: [TEN], Beto: [TEN, TEN], Caro: [TEN], Dani: [TEN] };
 const cases = {
   async friday() {
     await button("New game").click();
+    await inSheet("Cash game").click();
     await heading("New cash game");
     const today = await page.evaluate(() => {
       const now = new Date();
@@ -649,6 +650,7 @@ const cases = {
     await closedWithTicks({ delay: 3_000, error: FULL, failures: 1 });
     await page.goBack();
     await button("New game").click();
+    await inSheet("Cash game").click();
     await field("Bank").selectOption({ label: "Ana" });
     await button("Start game").click();
     await page.getByText(STOPPED).waitFor();
@@ -667,6 +669,7 @@ const cases = {
     await closedWithTicks({ delay: 3_000, error: FULL, failures: 1 });
     await page.goBack();
     await button("New game").click();
+    await inSheet("Cash game").click();
     await field("Bank").selectOption({ label: "Ana" });
     await field("Usual buy-in").fill("");
     await button("Start game").click();
@@ -687,6 +690,7 @@ const cases = {
     await page.goBack();
     await page.getByRole("link", { name: "Tourneys", exact: true }).click();
     await button("New tourney").click();
+    await inSheet("Cash tourney").click();
     await inSheet("Create tourney").click();
     await sheet().getByRole("alert").getByText("The phone is full").waitFor();
     // Once the other tick is saved too, the sheet gets an error of its own.
@@ -918,6 +922,7 @@ const cases = {
     };
     // Its form was replaced by the game, and then Back led to Games.
     await button("New game").click();
+    await inSheet("Cash game").click();
     await field("Name (optional)").fill("Friday night");
     await field("Bank").selectOption({ label: "Ana" });
     await button("Start game").click();

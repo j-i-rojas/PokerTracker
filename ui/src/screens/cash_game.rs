@@ -209,7 +209,7 @@ fn SeatSheet(
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let id = game.read_untracked().id;
-    let free: Vec<(Id, String)> = untrack(|| state.players_to_pick(None))
+    let free: Vec<(Id, String)> = untrack(|| state.players_to_pick(&[]))
         .into_iter()
         .filter(|(player, _)| seat(&game.read_untracked(), *player).is_none())
         .collect();

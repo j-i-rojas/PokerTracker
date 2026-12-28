@@ -3,12 +3,15 @@ use leptos_router::hooks::use_query_map;
 use poker_core::{Action, Id, RuleError, check_chip_set, smallest_chip};
 use uuid::Uuid;
 
-use super::{players::AddPlayerSheet, shared::use_replace};
+use super::{
+    player_picker::{PlayerPicker, in_list_order},
+    shared::use_replace,
+};
 use crate::{
     clock,
     components::{
-        Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipStack, DateInput, MoneyInput,
-        Row, Screen, ScreenHandle, Section, Select, TextInput, TickRow, read_chips,
+        Actions, Button, Card, ChipDraft, ChipEditor, ChipStack, DateInput, MoneyInput, Row,
+        Screen, ScreenHandle, Section, Select, TextInput, read_chips,
     },
     state::AppState,
     text,
@@ -43,9 +46,8 @@ pub fn CashSetup() -> impl IntoView {
             .collect::<Vec<_>>(),
     );
     let editing_chips = RwSignal::new(false);
-    let adding = RwSignal::new(false);
 
-    let players = Memo::new(move |_| state.players_to_pick(None));
+    let players = Memo::new(move |_| state.players_to_pick(&[]));
     let bank_problem = Signal::derive(move || {
         (bank_refused.get() && bank.read().is_none()).then(|| text::BANK_MISSING.to_string())
     });
@@ -71,8 +73,6 @@ pub fn CashSetup() -> impl IntoView {
                 return state.refuse(error);
             }
         };
-        let playing = playing.read_untracked();
-        let seated = players.get_untracked().into_iter().map(|(id, _)| id);
         let action = Action::CreateCashGame {
             id,
             date: date.get_untracked(),
@@ -81,30 +81,12 @@ pub fn CashSetup() -> impl IntoView {
             tourney: tourney.get_untracked(),
             chip_set,
             usual_buy_in,
-            players: seated.filter(|id| playing.contains(id)).collect(),
+            players: in_list_order(&players.read_untracked(), &playing.read_untracked()),
         };
         let replace = replace.clone();
         screen.save_then(action, move || replace(&format!("/cash/{id}")));
     };
 
-    let player_row = move |(id, name): (Id, String)| {
-        let toggle = move |on| {
-            playing.update(|playing| {
-                playing.retain(|other| *other != id);
-                if on {
-                    playing.push(id);
-                }
-            });
-        };
-        view! {
-            <TickRow
-                checked=Signal::derive(move || playing.read().contains(&id))
-                on_toggle=toggle
-            >
-                {name}
-            </TickRow>
-        }
-    };
     let chip_summary = move || match read_chips() {
         Ok(chips) => text::chips_summary(
             chips.len(),
@@ -113,13 +95,6 @@ pub fn CashSetup() -> impl IntoView {
         Err(_) => text::CHIPS_UNREADABLE.into(),
     };
     let chip_stack = move || read_chips().ok().map(|chips| view! { <ChipStack chips /> });
-    let add_sheet = move || {
-        let seat = move |(id, _)| playing.update(|playing| playing.push(id));
-        adding.get().then(
-            || view! { <AddPlayerSheet on_close=move |()| adding.set(false) on_added=seat /> },
-        )
-    };
-
     view! {
         <Screen section=Section::Cash title=text::NEW_CASH_GAME>
             <Card pad=true>
@@ -143,18 +118,7 @@ pub fn CashSetup() -> impl IntoView {
                     />
                 </div>
             </Card>
-            <h2>{text::WHO_PLAYS}</h2>
-            <Show
-                when=move || !players.read().is_empty()
-                fallback=|| view! { <p class="help">{text::NOBODY_TO_PICK}</p> }
-            >
-                <Card>
-                    <For each=move || players.get() key=|player| player.clone() children=player_row />
-                </Card>
-            </Show>
-            <Button kind=ButtonKind::Plain on_click=move |_| adding.set(true)>
-                {text::NEW_PLAYER}
-            </Button>
+            <PlayerPicker players playing />
             <Card pad=true>
                 <MoneyInput label=text::USUAL_BUY_IN value=usual_buy_in />
             </Card>
@@ -181,7 +145,6 @@ pub fn CashSetup() -> impl IntoView {
                     {text::START_GAME}
                 </Button>
             </Actions>
-            {add_sheet}
         </Screen>
     }
 }

@@ -29,9 +29,19 @@ impl Form {
         self.is_refused_for(RuleError::BadAmount)
     }
 
+    /// Whether the save was refused because of the blind levels or the split,
+    /// both made of numbers.
+    pub fn has_bad_number(&self) -> bool {
+        self.is_refused_for(RuleError::BadLevels) || self.has_bad_split()
+    }
+
+    pub fn has_bad_split(&self) -> bool {
+        self.is_refused_for(RuleError::BadSplit)
+    }
+
     /// Whether the save was refused because of what a marked field holds.
     fn has_bad_field(&self) -> bool {
-        self.has_bad_amount() || self.is_refused_for(RuleError::BadCount)
+        self.has_bad_amount() || self.has_bad_number() || self.is_refused_for(RuleError::BadCount)
     }
 
     fn is_refused_for(&self, rule: RuleError) -> bool {

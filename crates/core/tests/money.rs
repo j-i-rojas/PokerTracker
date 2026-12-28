@@ -150,3 +150,13 @@ fn counts_are_whole_numbers_and_blank_is_none() {
         assert_eq!(parse_count(typed), Err(RuleError::BadCount), "{typed:?}");
     }
 }
+
+#[test]
+fn whole_numbers_have_no_separators() {
+    assert_eq!(parse_whole(" 5000 "), Some(5_000));
+    assert_eq!(parse_whole("0"), Some(0));
+    assert_eq!(parse_whole("4294967295"), Some(u32::MAX));
+    for typed in ["", " ", "4294967296", "1,000", "1.5", "-1", "+1", "ten"] {
+        assert_eq!(parse_whole(typed), None, "{typed:?}");
+    }
+}

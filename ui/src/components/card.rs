@@ -21,7 +21,6 @@ pub enum RowColor {
     /// The row that stands out: what the bank keeps, or the winner.
     Yellow,
     /// Out of the game, with the name struck through.
-    #[allow(dead_code, reason = "Task 12 shows who is out")]
     Dimmed,
 }
 

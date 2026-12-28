@@ -1116,3 +1116,61 @@ fn a_different_winner_clears_exactly_the_changed_ticks() {
         ]
     );
 }
+
+#[test]
+fn a_new_level_goes_on_from_the_last() {
+    // It goes the way the default levels do, and then further.
+    let defaults = default_levels();
+    let mut levels = vec![next_level(&[])];
+    while levels.len() < 12 {
+        levels.push(next_level(&levels));
+    }
+    assert_eq!(levels[..defaults.len()], defaults);
+    let small: Vec<u32> = levels[defaults.len()..].iter().map(|l| l.small).collect();
+    assert_eq!(small, [1_500, 2_000, 3_000, 5_000]);
+
+    // It keeps the minutes and the proportion of the blinds.
+    assert_eq!(next_level(&[level(5, 15, 7)]), level(10, 30, 7));
+    assert_eq!(next_level(&[level(1, 1, 7)]), level(2, 2, 7));
+    // Odd blinds go back to round ones.
+    assert_eq!(next_level(&[level(130, 260, 7)]), level(200, 400, 7));
+}
+
+#[test]
+fn a_new_level_is_always_a_valid_one() {
+    let at_the_top = level(u32::MAX, u32::MAX, 600);
+    assert_eq!(next_level(std::slice::from_ref(&at_the_top)), at_the_top);
+    let wide = level(1, u32::MAX, 1);
+    assert_eq!(next_level(std::slice::from_ref(&wide)), wide);
+    for small in (1..3_000).chain([999_999, 1_000_000_000, 3_000_000_000]) {
+        let next = next_level(&[level(small, small, 1)]);
+        assert!(next.small >= small && next.big >= next.small, "{next:?}");
+    }
+}
+
+#[test]
+fn a_split_adds_up() {
+    assert_eq!(split_total(&[]), 0);
+    assert_eq!(split_total(&[50, 30, 20]), 100);
+    assert_eq!(split_total(&[u8::MAX; 3]), 765);
+}
+
+#[test]
+fn there_is_a_winner_once_one_player_is_left() {
+    // Not before the start, even with a single player.
+    let alone = table(EliminationSetup {
+        players: ids(&[ANA]),
+        ..setup()
+    });
+    assert_eq!(winner(alone.event()), None);
+    let mut t = running();
+    assert_eq!(winner(t.event()), None);
+    for player in [FEDE, ELI, BETO, CARO] {
+        t.apply(knock_out(player)).unwrap();
+        assert_eq!(winner(t.event()), None);
+    }
+    t.apply(knock_out(ANA)).unwrap();
+    assert_eq!(winner(t.event()), Some(id(DANI)));
+    t.apply(close()).unwrap();
+    assert_eq!(winner(t.event()), Some(id(DANI)));
+}

@@ -60,17 +60,20 @@ fn number(digits: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
-/// Parses a typed number of chips of one color. Blank means none. Chips are
-/// whole, so there are no separators, which could be read as decimals.
+/// Parses a typed number of chips of one color. Blank means none.
 pub fn parse_count(text: &str) -> Result<u32, RuleError> {
-    let digits = text.trim();
-    if digits.is_empty() {
+    if text.trim().is_empty() {
         return Ok(0);
     }
-    number(digits)
-        .and_then(|count| u32::try_from(count).ok())
+    parse_whole(text)
         .filter(|&count| count <= MAX_CHIP_COUNT)
         .ok_or(RuleError::BadCount)
+}
+
+/// Parses a typed whole number, such as a blind. There are no separators, which
+/// could be read as decimals.
+pub fn parse_whole(text: &str) -> Option<u32> {
+    u32::try_from(number(text.trim())?).ok()
 }
 
 /// Formats an amount as `$10,000` or `$10.50`, with `−` before negative ones.

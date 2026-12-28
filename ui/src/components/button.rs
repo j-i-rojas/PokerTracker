@@ -26,8 +26,9 @@ pub fn Button(
     /// What a screen reader says, when the text alone is not clear.
     #[prop(optional, into)]
     label: Option<Signal<String>>,
-    /// Ignores presses for this long after a screen or sheet opens or closes,
-    /// if that is longer than everything on the page does anyway.
+    /// Ignores presses for this long after `view_changed`, such as when a
+    /// screen or sheet opens or closes, if that is longer than everything on the
+    /// page does anyway.
     #[prop(optional)]
     wait: Option<Duration>,
     #[prop(optional, into)] on_click: Option<Callback<MouseEvent>>,

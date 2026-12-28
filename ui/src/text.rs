@@ -2,7 +2,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use poker_core::{
-    Cents, CommandError, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_CURRENCY_CHARS,
+    Cents, CommandError, Level, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_CURRENCY_CHARS,
     MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
 };
 
@@ -52,6 +52,12 @@ pub fn day(date: NaiveDate, this_year: i32) -> String {
     } else {
         format!("{} {month} {}", date.day(), date.year())
     }
+}
+
+/// A number of chips, with its thousands apart. Money looks the same but for the
+/// symbol.
+fn number(chips: u32) -> String {
+    format_money(Cents::from(chips) * 100, "")
 }
 
 // Games
@@ -274,9 +280,12 @@ pub fn sent(sent: &str, to_send: &str) -> String {
 
 // Tourneys
 pub const NO_TOURNEYS: &str = "No tourneys yet";
-pub const NO_TOURNEYS_HELP: &str =
-    "A tourney adds up the results of several cash games, such as all those of a summer.";
+pub const NO_TOURNEYS_HELP: &str = "A cash tourney adds up the results of several cash games, such as all those of a summer. An \
+     elimination tourney is one event, played until one player is left.";
+pub const CASH_TOURNEYS: &str = "Cash tourneys";
+pub const ELIMINATION_TOURNEYS: &str = "Elimination tourneys";
 pub const NEW_TOURNEY: &str = "New tourney";
+pub const NEW_CASH_TOURNEY: &str = "New cash tourney";
 pub const CREATE_TOURNEY: &str = "Create tourney";
 pub const NOBODY_AHEAD: &str = "Nobody is ahead";
 pub const CASH_TOURNEY: &str = "Cash tourney";
@@ -316,6 +325,249 @@ pub fn move_game_help(from: &str, to: &str) -> String {
 
 pub fn delete_tourney(name: &str) -> String {
     format!("Delete {name}?")
+}
+
+// Elimination tourneys in lists
+pub const ELIMINATION_TOURNEY: &str = "Elimination tourney";
+pub const NOT_STARTED: &str = "not started";
+
+pub fn elimination_that_is(progress: &str) -> String {
+    format!("Elimination, {progress}")
+}
+
+pub fn elimination_on(day: &str) -> String {
+    format!("{day}, elimination")
+}
+
+pub fn day_and_progress(day: &str, progress: &str) -> String {
+    format!("{day}, {progress}")
+}
+
+pub fn won(name: &str) -> String {
+    format!("{name} won")
+}
+
+pub fn won_but_open(name: &str) -> String {
+    format!("{name} won, not closed yet")
+}
+
+// Setting up and editing an elimination tourney
+pub const NEW_ELIMINATION: &str = "New elimination tourney";
+pub const BUY_IN: &str = "Buy-in";
+pub const BUY_IN_HELP: &str = "Everyone pays it once, to the bank. There are no rebuys.";
+pub const BUY_IN_CLEARS_TICKS: &str = "Saving a new buy-in clears the paid ticks.";
+pub const STARTING_CHIPS: &str = "Starting chips";
+pub const BLIND_LEVELS: &str = "Blind levels";
+pub const LEVELS_UNREADABLE: &str = "Some levels need fixing";
+pub const MINUTES_FOR_ALL: &str = "Minutes for every level";
+pub const DIFFERENT: &str = "Different";
+pub const SMALL_BLIND: &str = "Small blind";
+pub const BIG_BLIND: &str = "Big blind";
+pub const BIG_BLIND_TOO_LOW: &str = "Below the small blind";
+pub const MINUTES: &str = "Minutes";
+pub const ADD_LEVEL: &str = "Add a level";
+pub const PRIZE_SPLIT: &str = "Prize split";
+pub const DELETE_ELIMINATION_HELP: &str =
+    "Its players, places and prizes are erased. This can't be undone.";
+
+/// Such as `8 levels, 15 minutes each`.
+pub fn levels_summary(levels: &[Level]) -> String {
+    let minutes = levels.iter().map(|level| level.minutes);
+    let shortest = minutes.clone().min().unwrap_or_default();
+    let longest = minutes.max().unwrap_or_default();
+    let count = match levels.len() {
+        1 => "1 level".into(),
+        count => format!("{count} levels"),
+    };
+    match (shortest, longest) {
+        (1, 1) => format!("{count}, 1 minute each"),
+        _ if shortest == longest => format!("{count}, {longest} minutes each"),
+        _ => format!("{count}, {shortest} to {longest} minutes each"),
+    }
+}
+
+pub fn small_blind_of(level: usize) -> String {
+    format!("Level {level} small blind")
+}
+
+pub fn big_blind_of(level: usize) -> String {
+    format!("Level {level} big blind")
+}
+
+pub fn minutes_of(level: usize) -> String {
+    format!("Level {level} minutes")
+}
+
+pub fn remove_level(level: usize) -> String {
+    format!("Remove level {level}")
+}
+
+pub fn whole_number(max: u32) -> String {
+    format!("Whole number from 1 to {}", number(max))
+}
+
+/// Such as `1st`, for a place.
+pub fn place(place: usize) -> String {
+    let ending = match (place % 10, place % 100) {
+        (1, rest) if rest != 11 => "st",
+        (2, rest) if rest != 12 => "nd",
+        (3, rest) if rest != 13 => "rd",
+        _ => "th",
+    };
+    format!("{place}{ending}")
+}
+
+/// The part of the pot for a place.
+pub fn share_of(place: usize) -> String {
+    format!("{} place, %", self::place(place))
+}
+
+pub fn add_place(place: usize) -> String {
+    format!("Add {} place", self::place(place))
+}
+
+pub fn remove_place(place: usize) -> String {
+    format!("Remove {} place", self::place(place))
+}
+
+pub fn split_total(total: u64) -> String {
+    match total {
+        100 => "Total 100%".into(),
+        _ => format!("Total {total}%, but it must be 100%."),
+    }
+}
+
+fn places_and_people(places: usize, players: usize) -> String {
+    let places = match places {
+        1 => "1 place".into(),
+        _ => format!("{places} places"),
+    };
+    match players {
+        1 => format!("{places}, but only 1 person plays"),
+        _ => format!("{places}, but only {players} people play"),
+    }
+}
+
+pub fn too_many_places(places: usize, players: usize) -> String {
+    format!("This pays {}.", places_and_people(places, players))
+}
+
+// Before an elimination tourney starts
+pub const POT: &str = "Pot";
+pub const WHO_PAID: &str = "Who has paid the bank";
+pub const START_TOURNEY: &str = "Start tourney";
+
+pub fn each_paid(buy_in: &str, paid: usize, players: usize) -> String {
+    format!("{buy_in} each, {paid} of {players} paid")
+}
+
+pub fn start_with_chips(chips: u32) -> String {
+    format!("Everyone starts with {} chips", number(chips))
+}
+
+/// Why a tourney with `places` paid places and `players` players can't start.
+pub fn cannot_start(error: &RuleError, places: usize, players: usize, currency: &str) -> String {
+    match error {
+        RuleError::BadSplit => format!(
+            "The split pays {}. Edit the tourney to add players or remove places.",
+            places_and_people(places, players)
+        ),
+        _ => rule_message(error, currency),
+    }
+}
+
+/// Marking a buy-in as `paid`, or as not paid, failed.
+pub fn buy_in_not_saved(name: &str, paid: bool) -> String {
+    let marked = if paid { "marked" } else { "unmarked" };
+    format!("{name}'s buy-in couldn't be {marked} as paid")
+}
+
+// Elimination tourney in progress
+pub const LAST_LEVEL: &str = "Last level";
+pub const LEVEL_BACK: &str = "Level back";
+pub const LEVEL_FORWARD: &str = "Level forward";
+pub const PAUSED: &str = "Paused";
+pub const PAUSE_TIMER: &str = "Pause timer";
+pub const RESUME_TIMER: &str = "Resume timer";
+pub const KNOCK_OUT: &str = "Knock out";
+pub const UNDO: &str = "Undo";
+
+pub fn bank_and_pot(bank: &str, pot: &str) -> String {
+    format!("{}. Pot {pot}", is_the_bank(bank))
+}
+
+pub fn level(level: usize) -> String {
+    format!("Level {level}")
+}
+
+/// What screen readers say when a level starts.
+pub fn level_starts(number: usize, level: &Level) -> String {
+    format!("Level {number}, blinds {}", blinds(level))
+}
+
+pub fn still_in(still_in: usize, players: usize) -> String {
+    format!("{still_in} of {players} still in")
+}
+
+fn blinds(level: &Level) -> String {
+    format!("{} / {}", number(level.small), number(level.big))
+}
+
+pub fn blinds_now(level: &Level) -> String {
+    format!("Blinds {}", blinds(level))
+}
+
+pub fn blinds_next(level: &Level) -> String {
+    format!("Next {}", blinds(level))
+}
+
+pub fn knock_out(name: &str) -> String {
+    format!("Knock out {name}")
+}
+
+/// The time left as minutes and seconds, such as `08:42`. It counts the second
+/// that has begun, so `00:00` means that the time is up.
+pub fn time_left(remaining_ms: i64) -> String {
+    let seconds = remaining_ms.max(0).saturating_add(999) / 1_000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The most room `time_left` can take in a level of `minutes`.
+pub fn widest_time(minutes: u32) -> &'static str {
+    if minutes < 100 { "00:00" } else { "000:00" }
+}
+
+// Elimination results
+pub const CHANGE_SPLIT: &str = "Change split";
+pub const UNDO_LAST: &str = "Undo last knockout";
+pub const CLOSE_TOURNEY: &str = "Close tourney";
+pub const REOPEN_TOURNEY: &str = "Reopen tourney";
+pub const REOPEN_TOURNEY_TITLE: &str = "Reopen this tourney?";
+pub const REOPEN_TOURNEY_HELP: &str = "It leaves the results until you close it again. Prizes you \
+                                       ticked stay ticked if the amount doesn't change.";
+
+pub fn wins(name: &str) -> String {
+    format!("{name} wins")
+}
+
+pub fn pot_and_split(pot: &str, split: &[u8]) -> String {
+    let split: Vec<String> = split.iter().map(u8::to_string).collect();
+    format!("{pot} pot, split {}", split.join(" / "))
+}
+
+pub fn earnings_after(buy_in: &str) -> String {
+    format!("Earnings after the {buy_in} buy-in")
+}
+
+/// What several people earned alike.
+pub fn each(amount: &str) -> String {
+    format!("{amount} each")
+}
+
+/// Marking a prize as `sent`, or as not sent, failed.
+pub fn prize_not_saved(name: &str, sent: bool) -> String {
+    let marked = if sent { "marked" } else { "unmarked" };
+    format!("{name}'s prize couldn't be {marked} as sent")
 }
 
 // Players
@@ -558,6 +810,49 @@ mod tests {
         let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
         assert_eq!(day(date, 2026), "25 Dec");
         assert_eq!(day(date, 2027), "25 Dec 2026");
+    }
+
+    #[test]
+    fn the_time_left_is_up_only_at_zero() {
+        for (ms, shown) in [
+            (15 * 60_000, "15:00"),
+            (15 * 60_000 - 1, "15:00"),
+            (522_000, "08:42"),
+            (1, "00:01"),
+            (0, "00:00"),
+            (-5, "00:00"),
+            (600 * 60_000, "600:00"),
+        ] {
+            assert_eq!(time_left(ms), shown);
+        }
+    }
+
+    #[test]
+    fn places_have_their_endings() {
+        let places = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(place);
+        assert_eq!(
+            places,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd",
+                "101st", "111th"
+            ]
+        );
+    }
+
+    #[test]
+    fn levels_are_summed_up() {
+        let level = |minutes| Level {
+            small: 25,
+            big: 1_000,
+            minutes,
+        };
+        let summary = |minutes: &[u32]| {
+            levels_summary(&minutes.iter().copied().map(level).collect::<Vec<_>>())
+        };
+        assert_eq!(summary(&[15, 15]), "2 levels, 15 minutes each");
+        assert_eq!(summary(&[20, 15, 30]), "3 levels, 15 to 30 minutes each");
+        assert_eq!(summary(&[1]), "1 level, 1 minute each");
+        assert_eq!(blinds_now(&level(1)), "Blinds 25 / 1,000");
     }
 
     #[test]

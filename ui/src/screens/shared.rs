@@ -6,7 +6,8 @@ use chrono::NaiveDate;
 use leptos::prelude::*;
 use leptos_router::{NavigateOptions, hooks::use_navigate, hooks::use_params_map};
 use poker_core::{
-    AppData, CashGame, CashTourney, EventRef, Id, Player, Scope, format_signed, leaderboard,
+    AppData, CashGame, CashTourney, Elimination, EventRef, Id, Player, Scope, format_signed,
+    leaderboard,
 };
 
 use crate::{
@@ -146,6 +147,29 @@ pub fn with_game<V: IntoView + 'static>(
     with_id(find, show, || view! { <GameNotHere /> })
 }
 
+/// `with_id` for an elimination tourney.
+pub fn with_elimination<V: IntoView + 'static>(
+    show: impl Fn(Memo<Elimination>) -> V + Clone + Send + 'static,
+) -> impl IntoView {
+    let find = |data: &AppData, id| {
+        let mut all = data.eliminations.iter();
+        all.find(|event| event.id == id).cloned()
+    };
+    let missing = || {
+        view! {
+            <NotHere
+                section=Section::Elimination
+                place=text::ELIMINATION_TOURNEY
+                title=text::TOURNEY_NOT_HERE
+                help=text::NOT_HERE_HELP
+                href="/games"
+                go=text::GO_TO_GAMES
+            />
+        }
+    };
+    with_id(find, show, missing)
+}
+
 /// `with_id` for a player.
 pub fn with_player<V: IntoView + 'static>(
     show: impl Fn(Memo<Player>) -> V + Clone + Send + 'static,
@@ -210,7 +234,7 @@ pub fn GameNotHere() -> impl IntoView {
 #[component]
 fn NotHere(
     section: Section,
-    /// The title of the screen it leads back to.
+    /// The title: the screen it leads back to, or what was looked for.
     place: &'static str,
     title: &'static str,
     help: &'static str,

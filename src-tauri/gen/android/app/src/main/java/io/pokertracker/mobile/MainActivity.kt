@@ -3,6 +3,7 @@ package io.pokertracker.mobile
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -37,6 +38,19 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webView.addJavascriptInterface(SheetBack(webView), "AndroidSheet")
+    webView.addJavascriptInterface(ScreenLock(), "AndroidScreen")
+  }
+
+  /** Lets the page keep the screen on. `ui/src/screen_lock.rs` calls it. */
+  private inner class ScreenLock {
+    @JavascriptInterface
+    fun keepOn(on: Boolean) = runOnUiThread {
+      if (on) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+    }
   }
 
   /** While the page shows a sheet, Back closes it instead of leaving the screen. */

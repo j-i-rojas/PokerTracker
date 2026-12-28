@@ -3,7 +3,10 @@ use poker_core::{
     EventRef, HistoryRow, Player as Person, PlayerHistory, format_signed, player_history,
 };
 
-use super::shared::{day_below, title, title_and_day, with_player};
+use super::{
+    elimination_list::results_path,
+    shared::{day_below, title, title_and_day, with_player},
+};
 use crate::{
     components::{Amount, Big, Card, Empty, LinkRow, Row, Screen, Section},
     state::AppState,
@@ -99,7 +102,8 @@ fn Game(game: HistoryRow) -> impl IntoView {
         EventRef::Cash(id) => {
             view! { <LinkRow href=format!("/cash/{id}") end>{line}</LinkRow> }.into_any()
         }
-        // Task 12 of the plan adds the screen to lead to.
-        EventRef::Elimination(_) => view! { <Row end>{line}</Row> }.into_any(),
+        EventRef::Elimination(id) => {
+            view! { <LinkRow href=results_path(id) end>{line}</LinkRow> }.into_any()
+        }
     }
 }

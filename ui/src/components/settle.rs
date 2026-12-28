@@ -1,7 +1,7 @@
 //! Stops the second tap of a double tap from pressing what the first one has
 //! just made appear under the finger. Every `Screen` and `Sheet` says when it
-//! opens or closes. Presses that began before that, or too soon after, reach
-//! nothing on the page.
+//! opens or closes, and so must a screen whose rows or buttons change places.
+//! Presses that began before that, or too soon after, reach nothing on the page.
 
 use std::{cell::Cell, time::Duration};
 
@@ -19,8 +19,8 @@ thread_local! {
     static PRESSED_AT: Cell<f64> = const { Cell::new(0.0) };
 }
 
-/// Something opened or closed. The time counts from the first frame that shows
-/// it, which on a slow phone is later than now.
+/// Something opened, closed or moved. The time counts from the first frame that
+/// shows it, which on a slow phone is later than now.
 pub fn view_changed() {
     CHANGED_AT.set(f64::INFINITY);
     request_animation_frame(|| CHANGED_AT.set(now()));

@@ -127,6 +127,7 @@ const cases = {
     await goTo("Tourneys");
     await see("No tourneys yet");
     await button("New tourney").click();
+    await inSheet("Cash tourney").click();
     await sheet().getByLabel("Name").fill("Summer 2027");
     await inSheet("Create tourney").click();
     await heading("Summer 2027");
@@ -333,6 +334,7 @@ const cases = {
     // From Games, no tourney is chosen.
     await page.goto(HOME);
     await button("New game").click();
+    await inSheet("Cash game").click();
     const chosen = page.getByLabel("Cash tourney (optional)").locator("option:checked");
     assert.equal(await chosen.innerText(), "None");
   },
@@ -472,6 +474,7 @@ const cases = {
 
     // A new one needs a name too, and what was typed survives a failure.
     await button("New tourney").click();
+    await inSheet("Cash tourney").click();
     await inSheet("Create tourney").click();
     await sheet().getByRole("alert").waitFor();
     await changeSaves(page, { error: { Storage: "disk_full" }, failures: 1 });
@@ -556,6 +559,8 @@ const cases = {
     };
 
     await doubleTap(page, button("New tourney"));
+    await settle();
+    await doubleTap(page, inSheet("Cash tourney"));
     await settle();
     await sheet().getByLabel("Name").fill("Summer");
     await changeSaves(page, { delay: SLOW });

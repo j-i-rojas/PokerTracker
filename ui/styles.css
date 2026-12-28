@@ -756,6 +756,139 @@ button.open small {
   text-decoration: underline;
 }
 
+/* Elimination tourneys ---------------------------------------------------- */
+
+/* An open one, among cards of any section. */
+.card.hot {
+  background: var(--elimination);
+}
+
+/* Two texts, one at each end. */
+.ends {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+/* Two buttons of the same width, or one below the other if a word of theirs
+   doesn't fit. */
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-right: 4px;
+  overflow-wrap: normal;
+}
+.pair > button {
+  flex: 1 1 0;
+  min-width: min-content;
+}
+
+/* Its size is set by `blind_timer.rs`. */
+.clock {
+  position: relative;
+  overflow: hidden;
+  margin: 6px 0;
+  font-weight: 900;
+  font-stretch: 115%;
+  letter-spacing: -0.04em;
+  line-height: 0.95;
+  white-space: nowrap;
+}
+.clock > .sample {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+}
+.blinds {
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+/* Room for "Paused", so that the clock doesn't move for it. */
+.timer > .ends:first-child {
+  min-height: 1.7em;
+}
+/* The time stays in sight over a long list, at the very top: what is above it
+   would show between the two. */
+.table > .timer {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+}
+/* A phone on its side: the players go beside the clock, with the main button in
+   view under them. */
+@media (max-height: 600px) and (orientation: landscape) {
+  .table {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 18px;
+  }
+  .screen > main > .table + .actions {
+    position: sticky;
+    margin-left: calc(50% + 9px);
+    padding-left: 0;
+  }
+}
+
+.prizes > .row.yellow {
+  min-height: 78px;
+}
+.prizes > .row.yellow b {
+  font-size: 22px;
+}
+
+/* Blind levels, each with its three fields. */
+.level {
+  padding: 8px 12px 12px;
+  border-bottom: 3px solid var(--line);
+}
+.level:last-child {
+  border-bottom: 0;
+}
+.level > .numbers {
+  margin-top: 4px;
+  display: grid;
+  grid-template-columns: 3fr 3fr 2fr;
+  gap: 8px;
+}
+.level .field {
+  align-content: start;
+  gap: 4px;
+}
+.level .field > label {
+  font-size: 13px;
+}
+.number > input {
+  text-align: right;
+}
+.level input {
+  padding: 0 5px;
+}
+.row .number {
+  width: 84px;
+  gap: 2px;
+}
+.total {
+  width: fit-content;
+  font-weight: 700;
+}
+.total.bad {
+  padding: 2px 6px;
+  color: #000;
+  background: var(--pink);
+}
+.split-notes {
+  display: grid;
+  gap: 6px;
+}
+
 /* Sheets ------------------------------------------------------------------ */
 
 .sheet {

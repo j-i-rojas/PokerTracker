@@ -62,6 +62,48 @@ pub fn default_split(players: usize) -> Vec<u8> {
     }
 }
 
+/// A level to add after `levels`, which people can then change: blinds that go
+/// up by a third or more to the next round number, as the default ones do, with
+/// the same proportion and minutes as the last level.
+pub fn next_level(levels: &[Level]) -> Level {
+    let Some(last) = levels.last() else {
+        return Level {
+            small: 25,
+            big: 50,
+            minutes: 15,
+        };
+    };
+    let last_small = u64::from(last.small.max(1));
+    let raised = || {
+        let small = u32::try_from(round_blind_from((last_small * 4).div_ceil(3))).ok()?;
+        let big = u64::from(small) * u64::from(last.big) / last_small;
+        Some((small, u32::try_from(big).ok()?))
+    };
+    // Blinds that can't go any higher stay.
+    let (small, big) = raised().unwrap_or((last.small, last.big));
+    Level {
+        small,
+        big,
+        minutes: last.minutes,
+    }
+}
+
+/// The smallest of 1, 2, 3, 5, 10, 15, 20, 30, 50, 100, 150 and so on that is
+/// `least` or more.
+fn round_blind_from(least: u64) -> u64 {
+    let mut ten = 10;
+    if let Some(small) = [1, 2, 3, 5].into_iter().find(|&round| round >= least) {
+        return small;
+    }
+    loop {
+        let round = [ten, ten / 2 * 3, ten * 2, ten * 3, ten * 5];
+        if let Some(round) = round.into_iter().find(|&round| round >= least) {
+            return round;
+        }
+        ten *= 10;
+    }
+}
+
 /// The buy-ins of all the players, paid or not. They have all paid once the
 /// event starts.
 pub fn pot(e: &Elimination) -> Cents {
@@ -173,6 +215,13 @@ pub fn standings(e: &Elimination) -> Vec<Standing> {
     standings
 }
 
+/// The last player left, once there is only one.
+pub fn winner(e: &Elimination) -> Option<Id> {
+    let standings = standings(e);
+    let first = standings.first()?;
+    (first.place == Some(1)).then_some(first.player)
+}
+
 fn still_in(e: &Elimination) -> impl Iterator<Item = Id> {
     e.entrants
         .iter()
@@ -199,29 +248,34 @@ pub fn elimination_payouts(e: &Elimination) -> PayoutList {
     PayoutList::new(rows, bank_keeps)
 }
 
+/// What the percentages add up to. It must be 100.
+pub fn split_total(split: &[u8]) -> u64 {
+    split.iter().map(|&percent| u64::from(percent)).sum()
+}
+
 /// The split rules that do not depend on the players, who can still be added
 /// until the start. `check_places` has the other.
 fn check_split(split: &[u8]) -> Result<(), RuleError> {
-    let total: u64 = split.iter().map(|&percent| u64::from(percent)).sum();
-    if split.contains(&0) || total != 100 {
+    if split.contains(&0) || split_total(split) != 100 {
         return Err(RuleError::BadSplit);
     }
     Ok(())
 }
 
-fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
-    if split.len() > players {
+/// Whether there are enough players for the paid places.
+pub fn check_places(places: usize, players: usize) -> Result<(), RuleError> {
+    if places > players {
         return Err(RuleError::BadSplit);
     }
     Ok(())
 }
 
 /// What an event needs to start, and keeps from then on.
-pub(crate) fn check_start(event: &Elimination) -> Result<(), RuleError> {
+pub fn check_start(event: &Elimination) -> Result<(), RuleError> {
     if event.entrants.len() < 2 {
         return Err(RuleError::NotEnoughPlayers);
     }
-    check_places(&event.split, event.entrants.len())?;
+    check_places(event.split.len(), event.entrants.len())?;
     if !event.entrants.iter().all(|entrant| entrant.buy_in_paid) {
         return Err(RuleError::BuyInsNotPaid);
     }
@@ -242,7 +296,8 @@ pub(crate) fn check_stakes(
     check_split(split)
 }
 
-fn check_levels(levels: &[Level]) -> Result<(), RuleError> {
+/// The rules for the blind levels: how many, their blinds and their minutes.
+pub fn check_levels(levels: &[Level]) -> Result<(), RuleError> {
     let valid = |level: &Level| {
         level.small >= 1
             && level.big >= level.small
@@ -453,7 +508,7 @@ impl AppData {
     pub(crate) fn set_split(&mut self, event: Id, split: Vec<u8>) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Running)?;
         check_split(&split)?;
-        check_places(&split, event.entrants.len())?;
+        check_places(split.len(), event.entrants.len())?;
         event.split = split;
         Ok(())
     }

@@ -147,6 +147,34 @@ export async function keyboardIsOpen(device) {
   return (await shell(device, "dumpsys input_method")).includes("mInputShown=true");
 }
 
+/**
+ * The emulator without the app's page. While a page is connected, the WebView
+ * itself keeps the screen on, and Playwright makes the page think it is in front
+ * even when it is not. So what depends on those is tested this way, with the
+ * real keys and touches of `press`.
+ */
+export async function connect() {
+  const device = await inTime("find the emulator", findEmulator());
+  return {
+    device,
+    press: {
+      home: () => shell(device, "input keyevent KEYCODE_HOME"),
+      back: () => shell(device, "input keyevent KEYCODE_BACK"),
+      /** Brings the app back to the front. */
+      app: () => shell(device, `am start -W -n ${PACKAGE}/.MainActivity`),
+      at: ({ x, y }) => shell(device, `input tap ${x} ${y}`),
+    },
+  };
+}
+
+/** Whether the app's window asks Android to keep the screen on. */
+export async function keepsScreenOn(device) {
+  const windows = await shell(device, "dumpsys window windows");
+  const own = windows.split(/Window #\d+ /).find((text) => /^\S+ \S+ (\S+)\}/.exec(text)?.[1].startsWith(`${PACKAGE}/`));
+  if (!own) throw new Error("The app has no window.");
+  return /^\s*fl=.*\bKEEP_SCREEN_ON\b/m.test(own);
+}
+
 /** Never picks another device: a phone may hold someone's real data. */
 async function findEmulator() {
   let found;
