@@ -1,10 +1,10 @@
 //! The app's data in SQLite, the only copy there is. Every change is one
 //! transaction, so it is saved whole or not at all.
 
-use std::{collections::BTreeMap, error::Error, fmt, path::Path};
+use std::{collections::BTreeMap, error::Error, fmt, fs::File, io::Read, path::Path};
 
 use poker_core::{Action, AppData, Id, RuleError, Settings, validate};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, config::DbConfig};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// The `user_version` of the databases written, and the newest one opened.
@@ -76,30 +76,17 @@ pub struct Store {
 
 impl Store {
     /// Opens the database at `path`, creating it if there is none. A database
-    /// that is refused is not written to.
+    /// that is refused is not written to. No other connection to it may exist
+    /// yet: looking at the file first would drop that connection's locks.
     pub fn open(path: &Path) -> Result<Store, StoreError> {
-        let mut log = path.as_os_str().to_owned();
-        log.push("-wal");
-        let had_log = Path::new(&log).exists();
-
+        check_untouched(path)?;
         let mut conn = Connection::open(path)?;
-        // Nothing may write before the version is known to be one of ours.
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        let refused = match version {
-            0 if count_tables(&conn)? == 0 => None,
-            SCHEMA_VERSION => None,
-            v if v > SCHEMA_VERSION => Some(StoreError::NewerDatabase),
-            v => Some(damaged(format!("not our database (version {v})"))),
-        };
-        if let Some(error) = refused {
-            // Closing would otherwise fold a log left by another into the file.
-            if had_log {
-                conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
-            }
-            return Err(error);
-        }
-
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        // Again, now that an unfinished transaction has been rolled back.
+        let version = check_version(&conn)?;
+        // EXTRA also syncs the directory once the journal is deleted, so a
+        // power cut cannot undo a commit.
+        conn.pragma_update(None, "synchronous", "EXTRA")?;
+        conn.pragma_update(None, "journal_mode", "DELETE")?;
         if version == 0 {
             create(&mut conn)?;
         }
@@ -164,6 +151,59 @@ impl Store {
 
 fn damaged(what: impl Into<String>) -> StoreError {
     StoreError::Damaged(what.into())
+}
+
+/// The version of a database that is new or ours.
+fn check_version(conn: &Connection) -> Result<i64, StoreError> {
+    let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    match version {
+        0 if count_tables(conn)? == 0 => Ok(version),
+        SCHEMA_VERSION => Ok(version),
+        v if v > SCHEMA_VERSION => Err(StoreError::NewerDatabase),
+        v => Err(damaged(format!("not our database (version {v})"))),
+    }
+}
+
+/// Refuses what can be refused without SQLite's usual recovery, which writes:
+/// it would roll back a journal, and fold a log into the file.
+fn check_untouched(path: &Path) -> Result<(), StoreError> {
+    // The file alone can lag behind a log, but never be ahead of this app: a
+    // newer version in it is enough, whatever journal or log there is.
+    if header_version(path).is_some_and(|version| version > SCHEMA_VERSION) {
+        return Err(StoreError::NewerDatabase);
+    }
+    let beside = |suffix| {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        Path::new(&file).exists()
+    };
+    // With a journal to roll back, a read-only connection cannot read at all.
+    if beside("-wal") && !beside("-journal") {
+        check_version(&peek(path)?)?;
+    }
+    Ok(())
+}
+
+/// The `user_version` written in the database file itself, if it is one.
+fn header_version(path: &Path) -> Option<i64> {
+    let mut header = [0; 64];
+    File::open(path).ok()?.read_exact(&mut header).ok()?;
+    if !header.starts_with(b"SQLite format 3\0") {
+        return None;
+    }
+    let version = header[60..].try_into().expect("four bytes");
+    Some(i32::from_be_bytes(version).into())
+}
+
+/// A connection that reads a database and its log and changes neither.
+fn peek(path: &Path) -> Result<Connection, StoreError> {
+    // Without locks, the exclusive mode keeps the index of the log in memory
+    // instead of creating a `-shm` file. The VFS exists on Linux and Android.
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags_and_vfs(path, flags, "unix-none")?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+    Ok(conn)
 }
 
 fn count_tables(conn: &Connection) -> Result<i64, StoreError> {
@@ -309,8 +349,8 @@ mod tests {
         let path = dir.path().join("poker.db");
         for _ in 0..2 {
             let store = Store::open(&path).unwrap();
-            // 2 is FULL.
-            assert_eq!(pragma::<i64>(&store.conn, "synchronous"), 2);
+            // 3 is EXTRA.
+            assert_eq!(pragma::<i64>(&store.conn, "synchronous"), 3);
             assert_eq!(pragma::<String>(&store.conn, "journal_mode"), "delete");
         }
     }

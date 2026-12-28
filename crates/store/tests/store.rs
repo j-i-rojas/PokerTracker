@@ -1,4 +1,5 @@
 use std::{
+    ffi::{c_char, c_int},
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -10,7 +11,7 @@ use std::{
 use chrono::NaiveDate;
 use poker_core::*;
 use poker_store::*;
-use rusqlite::{Connection, config::DbConfig};
+use rusqlite::{Connection, auto_extension, config::DbConfig, ffi, functions::FunctionFlags};
 use tempfile::TempDir;
 
 fn id(n: u128) -> Id {
@@ -58,6 +59,15 @@ fn with_players(path: &Path, names: &[&str]) -> Store {
 
 fn names(data: &AppData) -> Vec<&str> {
     data.players.iter().map(|p| p.name.as_str()).collect()
+}
+
+/// Every file of the directory, with its bytes.
+fn snapshot(dir: &TempDir) -> Vec<(String, Vec<u8>)> {
+    let read = |name: String| {
+        let bytes = fs::read(dir.path().join(&name)).unwrap();
+        (name, bytes)
+    };
+    files(dir).into_iter().map(read).collect()
 }
 
 /// At least one record of every kind, and changed settings.
@@ -317,7 +327,8 @@ fn a_failed_import_keeps_the_old_data_and_the_old_backup() {
     let backup = backup_body(&path);
     sql(
         &path,
-        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'cash_game'
+        // The cash game, tourney and elimination are written before the players.
+        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
          BEGIN SELECT RAISE(ABORT, 'no'); END;",
     );
     let result = store.replace_all(&sample());
@@ -352,6 +363,26 @@ fn undo_import_restores_the_previous_data_and_removes_the_backup() {
     assert!(!store.has_backup().unwrap());
     assert!(matches!(store.undo_import(), Err(StoreError::NoBackup)));
     assert_eq!(store.load().unwrap(), before);
+}
+
+#[test]
+fn a_failed_undo_keeps_the_data_and_the_backup() {
+    let (_dir, path) = temp();
+    let mut store = open(&path);
+    store.replace_all(&sample()).unwrap();
+    store.replace_all(&AppData::default()).unwrap();
+    let data = store.load().unwrap();
+    let backup = backup_body(&path);
+    sql(
+        &path,
+        // The cash game, tourney and elimination are written before the players.
+        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    );
+    let result = store.undo_import();
+    assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+    assert_eq!(store.load().unwrap(), data);
+    assert_eq!(backup_body(&path), backup);
 }
 
 #[test]
@@ -429,18 +460,111 @@ fn a_newer_database_is_left_untouched() {
     }
 }
 
-#[test]
-fn a_newer_database_with_an_unfinished_log_is_left_untouched() {
-    let (dir, path) = temp();
-    let conn = newer(&path, "wal");
+/// Closes a WAL database as a crash would, leaving its log behind.
+fn abandon(conn: Connection) {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .unwrap();
-    drop(conn);
-    let log = dir.path().join("poker.db-wal");
-    let before = (fs::read(&path).unwrap(), fs::read(&log).unwrap());
-    let result = Store::open(&path);
-    assert!(matches!(result, Err(StoreError::NewerDatabase)));
-    assert_eq!((fs::read(&path).unwrap(), fs::read(&log).unwrap()), before);
+}
+
+#[test]
+fn a_database_with_an_unfinished_log_that_is_refused_is_left_untouched() {
+    // A newer version that only the log holds, and a database of another's.
+    let newer = "CREATE TABLE future (x); PRAGMA user_version = 2;";
+    let other = "CREATE TABLE other (x);";
+    for (statements, is_newer) in [(newer, true), (other, false)] {
+        for keep_index in [true, false] {
+            let (dir, path) = temp();
+            let conn = raw(&path);
+            conn.execute_batch(&format!("PRAGMA journal_mode = wal; {statements}"))
+                .unwrap();
+            abandon(conn);
+            if !keep_index {
+                let _ = fs::remove_file(dir.path().join("poker.db-shm"));
+            }
+            let before = snapshot(&dir);
+            assert!(files(&dir).contains(&"poker.db-wal".to_string()));
+
+            let result = Store::open(&path).map(|_| ());
+            match result {
+                Err(StoreError::NewerDatabase) if is_newer => {}
+                Err(StoreError::Damaged(_)) if !is_newer => {}
+                _ => panic!("{statements} {result:?}"),
+            }
+            assert!(snapshot(&dir) == before, "{statements} {keep_index}");
+        }
+    }
+}
+
+/// The files a crash in the middle of a large transaction leaves of the
+/// database at `path`: partly overwritten, with a journal to undo it.
+fn crashed_during(path: &Path, change: &str) -> (TempDir, PathBuf) {
+    sql(
+        path,
+        "CREATE TABLE filler (x);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+         INSERT INTO filler SELECT zeroblob(1000) FROM n;",
+    );
+    let committed = fs::read(path).unwrap();
+    let conn = raw(path);
+    // With no room in the cache, pages reach the file before the commit.
+    conn.execute_batch(&format!(
+        "PRAGMA cache_size = 1; BEGIN; {change}; UPDATE filler SET x = randomblob(1000);"
+    ))
+    .unwrap();
+    let (dir, copy) = temp();
+    fs::copy(path, &copy).unwrap();
+    let journal = |path: &Path| path.with_file_name("poker.db-journal");
+    fs::copy(journal(path), journal(&copy)).unwrap();
+    assert!(fs::read(&copy).unwrap() != committed, "nothing was written");
+    (dir, copy)
+}
+
+#[test]
+fn a_newer_database_with_a_hot_journal_is_left_untouched() {
+    let (_source, path) = temp();
+    drop(newer(&path, "delete"));
+    let (dir, path) = crashed_during(&path, "CREATE TABLE more (x)");
+    let before = snapshot(&dir);
+    let result = Store::open(&path).map(|_| ());
+    assert!(
+        matches!(result, Err(StoreError::NewerDatabase)),
+        "{result:?}"
+    );
+    assert!(snapshot(&dir) == before);
+}
+
+#[test]
+fn a_hot_journal_of_our_database_is_recovered() {
+    let (_source, path) = temp();
+    let before = with_players(&path, &["Ana"]).load().unwrap();
+    let (dir, path) = crashed_during(&path, "DELETE FROM record");
+    assert_eq!(open(&path).load().unwrap(), before);
+    assert_eq!(files(&dir), ["poker.db"]);
+}
+
+#[test]
+fn a_database_left_in_wal_mode_goes_back_to_the_rollback_journal() {
+    for unfinished in [true, false] {
+        let (dir, path) = temp();
+        drop(with_players(&path, &["Ana"]));
+        let conn = raw(&path);
+        conn.execute_batch(
+            "PRAGMA journal_mode = wal;
+             UPDATE record SET body = replace(body, 'Ana', 'Anna');",
+        )
+        .unwrap();
+        if unfinished {
+            abandon(conn);
+        } else {
+            drop(conn);
+        }
+
+        let store = open(&path);
+        assert_eq!(names(&store.load().unwrap()), ["Anna"]);
+        assert_eq!(files(&dir), ["poker.db"]);
+        // Bytes 18 and 19 of the header are 2 in WAL mode.
+        assert_eq!(fs::read(&path).unwrap()[18..20], [1, 1]);
+    }
 }
 
 #[test]
@@ -520,6 +644,86 @@ fn crash_child() {
         println!("saved {}", i + 1);
         std::io::stdout().flush().unwrap();
     }
+}
+
+/// Names the database of the child that stops in the middle of a save.
+const STALL_DB: &str = "POKER_STORE_STALL_DB";
+/// What that child says once it has stopped.
+const STALLED: &str = "mid-save";
+
+/// Gives a connection the SQL function `stall`, which reports and then waits to
+/// be killed.
+fn add_stall(conn: Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function("stall", 0, FunctionFlags::SQLITE_UTF8, |_| {
+        println!("{STALLED}");
+        std::io::stdout().flush().unwrap();
+        // Bounded, so an orphaned child ends by itself.
+        thread::sleep(Duration::from_secs(30));
+        Ok(0)
+    })
+}
+
+/// `add_stall` in the form SQLite runs for every new connection.
+unsafe extern "C" fn stall_extension(
+    db: *mut ffi::sqlite3,
+    error: *mut *mut c_char,
+    _: *const ffi::sqlite3_api_routines,
+) -> c_int {
+    // SAFETY: passes on what SQLite gave; `add_stall` opens and closes nothing.
+    unsafe { auto_extension::init_auto_extension(db, error, add_stall) }
+}
+
+/// Run by the stall test in a process of its own. Does nothing in a normal
+/// test run.
+#[test]
+fn crash_child_stalls() {
+    let Ok(path) = std::env::var(STALL_DB) else {
+        return;
+    };
+    // SAFETY: the extension only adds a function.
+    unsafe { auto_extension::register_auto_extension(stall_extension) }.unwrap();
+    let mut store = open(Path::new(&path));
+    let id = store.load().unwrap().cash_tourneys[0].id;
+    apply(&mut store, Action::DeleteCashTourney { id });
+}
+
+#[test]
+fn a_process_killed_in_the_middle_of_a_save_changes_nothing() {
+    let (dir, path) = temp();
+    let mut store = open(&path);
+    let mut data = store.load().unwrap();
+    // A tourney with its six games.
+    for i in 0.. {
+        let action = crash_action(&data, i);
+        if matches!(action, Action::DeleteCashTourney { .. }) {
+            break;
+        }
+        data = apply(&mut store, action);
+    }
+    drop(store);
+    // Deleting the tourney takes the games out of it first, then removes its
+    // row: stop there, before the commit.
+    sql(
+        &path,
+        "CREATE TRIGGER stop AFTER DELETE ON record WHEN old.kind = 'cash_tourney'
+         BEGIN SELECT stall(); END;",
+    );
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["crash_child_stalls", "--exact", "--nocapture"])
+        .env(STALL_DB, &path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let stalled = lines.any(|line| line.unwrap().contains(STALLED));
+    let journal = dir.path().join("poker.db-journal").exists();
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert!(stalled, "the child never reached the middle of the save");
+    assert!(journal, "no transaction was open");
+    assert_eq!(open(&path).load().unwrap(), data);
 }
 
 const ROUNDS: u128 = 40;
