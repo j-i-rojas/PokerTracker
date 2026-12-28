@@ -1,5 +1,10 @@
 use crate::{AppData, Id, MAX_NAME_CHARS, Player, RuleError};
 
+/// What two player names share when they count as the same.
+pub(crate) fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
 /// The trimmed `name`, which must not be empty or too long.
 pub(crate) fn required_name(name: &str) -> Result<String, RuleError> {
     let name = name.trim();
@@ -50,11 +55,11 @@ impl AppData {
     /// ignoring case.
     fn free_name(&self, id: Id, name: &str) -> Result<String, RuleError> {
         let name = required_name(name)?;
-        let lower = name.to_lowercase();
+        let key = name_key(&name);
         if self
             .players
             .iter()
-            .any(|player| player.id != id && player.name.to_lowercase() == lower)
+            .any(|player| player.id != id && name_key(&player.name) == key)
         {
             return Err(RuleError::NameTaken);
         }

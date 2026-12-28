@@ -49,6 +49,10 @@ pub enum RuleError {
     NothingToUndo,
     /// More than one player is left.
     StillPlaying,
+    /// A paid tick that no payout explains.
+    BadPaidTick,
+    /// A timer in a state no action leads to.
+    BadTimer,
 }
 
 /// Why a command of the app failed.

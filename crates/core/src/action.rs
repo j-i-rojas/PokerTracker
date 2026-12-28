@@ -270,16 +270,21 @@ impl AppData {
         Ok(())
     }
 
-    fn update_settings(&mut self, mut settings: Settings) -> Result<(), RuleError> {
-        settings.chip_set = take_chip_set(settings.chip_set)?;
-
-        settings.currency = settings.currency.trim().to_string();
-        if !(1..=MAX_CURRENCY_CHARS).contains(&settings.currency.chars().count()) {
-            return Err(RuleError::BadCurrency);
-        }
-
-        check_buy_in(&settings.chip_set, settings.usual_buy_in)?;
-        self.settings = settings;
+    fn update_settings(&mut self, settings: Settings) -> Result<(), RuleError> {
+        self.settings = take_settings(settings)?;
         Ok(())
     }
+}
+
+/// Settings as they are stored: checked, with the texts trimmed.
+pub(crate) fn take_settings(mut settings: Settings) -> Result<Settings, RuleError> {
+    settings.chip_set = take_chip_set(settings.chip_set)?;
+
+    settings.currency = settings.currency.trim().to_string();
+    if !(1..=MAX_CURRENCY_CHARS).contains(&settings.currency.chars().count()) {
+        return Err(RuleError::BadCurrency);
+    }
+
+    check_buy_in(&settings.chip_set, settings.usual_buy_in)?;
+    Ok(settings)
 }

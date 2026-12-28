@@ -11,6 +11,13 @@ use crate::{
 
 const MINUTE_MS: i64 = 60_000;
 
+/// The timer of an event that has not started.
+pub(crate) const UNSTARTED_TIMER: Timer = Timer {
+    level: 0,
+    elapsed_ms: 0,
+    running_since: None,
+};
+
 /// Everything about an event that can change until it starts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EliminationSetup {
@@ -202,11 +209,25 @@ fn check_split(split: &[u8]) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
+pub(crate) fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
     if split.len() > players {
         return Err(RuleError::BadSplit);
     }
     Ok(())
+}
+
+/// The setup rules for everything but the name and the people.
+pub(crate) fn check_stakes(
+    buy_in: Cents,
+    starting_chips: u32,
+    levels: &[Level],
+    split: &[u8],
+) -> Result<(), RuleError> {
+    if !(1..=MAX_BUY_IN).contains(&buy_in) || !(1..=MAX_STARTING_CHIPS).contains(&starting_chips) {
+        return Err(RuleError::BadAmount);
+    }
+    check_levels(levels)?;
+    check_split(split)
 }
 
 fn check_levels(levels: &[Level]) -> Result<(), RuleError> {
@@ -293,13 +314,12 @@ impl AppData {
                 prize_paid: None,
             });
         }
-        if !(1..=MAX_BUY_IN).contains(&setup.buy_in)
-            || !(1..=MAX_STARTING_CHIPS).contains(&setup.starting_chips)
-        {
-            return Err(RuleError::BadAmount);
-        }
-        check_levels(&setup.levels)?;
-        check_split(&setup.split)?;
+        check_stakes(
+            setup.buy_in,
+            setup.starting_chips,
+            &setup.levels,
+            &setup.split,
+        )?;
         Ok(Elimination {
             id,
             date: setup.date,
@@ -311,11 +331,7 @@ impl AppData {
             levels: setup.levels,
             split: setup.split,
             stage: Stage::Setup,
-            timer: Timer {
-                level: 0,
-                elapsed_ms: 0,
-                running_since: None,
-            },
+            timer: UNSTARTED_TIMER,
             knocked_out: Vec::new(),
         })
     }

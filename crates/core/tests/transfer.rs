@@ -1,0 +1,1245 @@
+use std::{collections::HashSet, mem};
+
+use chrono::NaiveDate;
+use poker_core::*;
+
+const ANA: u128 = 1;
+const BETO: u128 = 2;
+const CARO: u128 = 3;
+const DANI: u128 = 4;
+/// An ID that matches nothing.
+const UNKNOWN: u128 = 99;
+const TOURNEY: u128 = 50;
+/// The closed cash game of `sample`, at this index of `cash_games`.
+const CLOSED: usize = 0;
+/// The open cash game of `sample`.
+const OPEN: usize = 1;
+/// The reopened cash game of `sample`, with a tick left from before.
+const REOPENED: usize = 2;
+/// The event of `sample` still in setup, at this index of `eliminations`.
+const SETUP: usize = 0;
+/// The running event of `sample`, with one of four players out.
+const RUNNING: usize = 1;
+/// The closed event of `sample`.
+const DONE: usize = 2;
+
+fn id(n: u128) -> Id {
+    Id::from_u128(n)
+}
+
+fn ids(players: &[u128]) -> Vec<Id> {
+    players.iter().copied().map(id).collect()
+}
+
+fn date(day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+}
+
+fn chip(name: &str, value: Cents) -> ChipKind {
+    ChipKind {
+        name: name.to_string(),
+        color: "#d9d9d9".to_string(),
+        value,
+    }
+}
+
+/// $1, $500, $1,000 and $5,000.
+fn chips() -> Vec<ChipKind> {
+    vec![
+        chip("White", 100),
+        chip("Red", 50_000),
+        chip("Blue", 100_000),
+        chip("Black", 500_000),
+    ]
+}
+
+fn apply(data: &mut AppData, action: Action) {
+    data.apply(action.clone(), 1_000)
+        .unwrap_or_else(|error| panic!("{action:?} refused: {error:?}"));
+}
+
+/// Ana banks a game where Ana, Beto and Caro put in $10,000 each.
+fn cash_game(data: &mut AppData, game: u128, day: u32) {
+    apply(
+        data,
+        Action::CreateCashGame {
+            id: id(game),
+            date: date(day),
+            name: "Friday".to_string(),
+            bank: id(ANA),
+            tourney: Some(id(TOURNEY)),
+            chip_set: chips(),
+            usual_buy_in: 1_000_000,
+            players: ids(&[ANA, BETO, CARO]),
+        },
+    );
+    for player in [ANA, BETO, CARO] {
+        apply(
+            data,
+            Action::AddBuyIn {
+                game: id(game),
+                player: id(player),
+                buy_in: id(game + player),
+                amount: 1_000_000,
+            },
+        );
+    }
+}
+
+/// Ana ends with $5,000, Beto $15,000 and Caro $10,000. Beto is ticked.
+fn close_cash(data: &mut AppData, game: u128) {
+    for (player, counts) in [
+        (ANA, [0, 0, 0, 1]),
+        (BETO, [0, 0, 0, 3]),
+        (CARO, [0, 0, 10, 0]),
+    ] {
+        apply(
+            data,
+            Action::SetCount {
+                game: id(game),
+                player: id(player),
+                counts: Some(counts.to_vec()),
+            },
+        );
+    }
+    apply(data, Action::CloseCashGame { game: id(game) });
+    apply(
+        data,
+        Action::SetPayoutPaid {
+            game: id(game),
+            player: id(BETO),
+            paid: true,
+        },
+    );
+}
+
+fn setup(players: &[u128]) -> EliminationSetup {
+    EliminationSetup {
+        date: date(20),
+        name: "Christmas".to_string(),
+        bank: id(ANA),
+        players: ids(players),
+        buy_in: 1_000_000,
+        starting_chips: 5_000,
+        levels: default_levels(),
+        split: vec![50, 30, 20],
+    }
+}
+
+/// Creates the event and, if `start`, ticks every buy-in and starts it.
+fn elimination(data: &mut AppData, event: u128, players: &[u128], start: bool) {
+    apply(
+        data,
+        Action::CreateElimination {
+            id: id(event),
+            setup: setup(players),
+        },
+    );
+    if start {
+        for &player in players {
+            apply(
+                data,
+                Action::SetBuyInPaid {
+                    event: id(event),
+                    player: id(player),
+                    paid: true,
+                },
+            );
+        }
+        apply(data, Action::StartElimination { event: id(event) });
+    }
+}
+
+fn knock_out(data: &mut AppData, event: u128, player: u128) {
+    apply(
+        data,
+        Action::KnockOut {
+            event: id(event),
+            player: id(player),
+        },
+    );
+}
+
+/// Open, closed and reopened games, and events in all three stages.
+fn sample() -> AppData {
+    let mut data = AppData::default();
+    for (n, name) in [(ANA, "Ana"), (BETO, "Beto"), (CARO, "Caro"), (DANI, "Dani")] {
+        let name = name.to_string();
+        apply(&mut data, Action::AddPlayer { id: id(n), name });
+    }
+    apply(
+        &mut data,
+        Action::CreateCashTourney {
+            id: id(TOURNEY),
+            name: "Winter".to_string(),
+        },
+    );
+
+    cash_game(&mut data, 100, 4);
+    close_cash(&mut data, 100);
+    cash_game(&mut data, 200, 18);
+    cash_game(&mut data, 300, 11);
+    close_cash(&mut data, 300);
+    apply(&mut data, Action::ReopenCashGame { game: id(300) });
+
+    elimination(&mut data, 400, &[ANA, BETO, CARO, DANI], false);
+    elimination(&mut data, 500, &[ANA, BETO, CARO, DANI], true);
+    knock_out(&mut data, 500, DANI);
+    elimination(&mut data, 600, &[ANA, BETO, CARO], true);
+    knock_out(&mut data, 600, CARO);
+    knock_out(&mut data, 600, ANA);
+    apply(&mut data, Action::CloseElimination { event: id(600) });
+    apply(
+        &mut data,
+        Action::SetPrizePaid {
+            event: id(600),
+            player: id(BETO),
+            paid: true,
+        },
+    );
+    data
+}
+
+fn export(data: &AppData) -> String {
+    to_export(data, 1_234)
+}
+
+/// `sample` altered by `change` is refused on import for this reason.
+#[track_caller]
+fn damaged(change: impl FnOnce(&mut AppData), error: RuleError) {
+    let mut data = sample();
+    change(&mut data);
+    assert_eq!(validate(&data), Err(error.clone()));
+    assert_eq!(
+        from_export(&export(&data)),
+        Err(ImportError::Damaged(error))
+    );
+}
+
+/// `sample` altered by `change` is still accepted, unchanged.
+#[track_caller]
+fn accepted(change: impl FnOnce(&mut AppData)) {
+    let mut data = sample();
+    change(&mut data);
+    assert_eq!(from_export(&export(&data)), Ok(data));
+}
+
+#[test]
+fn every_kind_of_record_survives_export_and_import() {
+    let data = sample();
+    assert_eq!(validate(&data), Ok(()));
+    assert!(data.cash_games[CLOSED].closed);
+    assert!(!data.cash_games[REOPENED].closed);
+    assert!(data.cash_games[REOPENED].seats[1].paid.is_some());
+    assert_eq!(data.eliminations[SETUP].stage, Stage::Setup);
+    assert_eq!(data.eliminations[RUNNING].stage, Stage::Running);
+    assert_eq!(data.eliminations[DONE].stage, Stage::Closed);
+
+    assert_eq!(from_export(&export(&data)), Ok(data));
+}
+
+#[test]
+fn an_empty_app_survives_export_and_import() {
+    let data = AppData::default();
+    assert_eq!(from_export(&export(&data)), Ok(data));
+}
+
+#[test]
+fn the_file_names_the_app_its_version_and_the_time() {
+    let text = export(&sample());
+    assert!(
+        text.starts_with(
+            r#"{"app":"poker-tracker","format_version":1,"exported_at_ms":1234,"data":{"#
+        ),
+        "{text}"
+    );
+    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(export(&sample()), text);
+}
+
+#[test]
+fn ignores_a_byte_order_mark_surrounding_space_and_unknown_fields() {
+    let text = export(&sample());
+    let marked = format!("\u{feff}{text}");
+    assert_eq!(from_export(&marked), Ok(sample()));
+    assert_eq!(from_export(&format!("\n  {text}\r\n\t")), Ok(sample()));
+    assert_eq!(from_export(&format!("\u{feff}\r\n{text}\n")), Ok(sample()));
+
+    let extended = text
+        .replacen('{', r#"{"note":[1,{"a":null}],"#, 1)
+        .replace(r#""hidden":false"#, r#""hidden":false,"nickname":"A""#);
+    assert_ne!(extended, text);
+    assert_eq!(from_export(&extended), Ok(sample()));
+}
+
+#[test]
+fn refuses_files_that_are_not_ours() {
+    let text = export(&sample());
+    let half = &text[..text.len() / 2];
+    let changed = |from: &str, to: &str| {
+        let other = text.replacen(from, to, 1);
+        assert_ne!(other, text, "{from}");
+        other
+    };
+    let others = [
+        String::new(),
+        "   \n".to_string(),
+        "\u{feff}".to_string(),
+        "{}".to_string(),
+        "null".to_string(),
+        "hello".to_string(),
+        r#"{"app":"chess","format_version":1,"data":{}}"#.to_string(),
+        r#"{"name":"package","version":"1.0.0"}"#.to_string(),
+        r#"["poker-tracker",2]"#.to_string(),
+        half.to_string(),
+        format!("{text} {{}}"),
+        changed("poker-tracker", "Poker-Tracker"),
+        changed(r#""app":"poker-tracker","#, ""),
+        changed(r#""format_version":1,"#, ""),
+        changed(r#""format_version":1"#, r#""format_version":0"#),
+        changed(r#""format_version":1"#, r#""format_version":-1"#),
+        changed(r#""format_version":1"#, r#""format_version":"1""#),
+        changed(r#""data":"#, r#""dato":"#),
+        changed(r#""players":["#, r#""people":["#),
+        changed(r#""value":100}"#, r#""value":100.0}"#),
+        changed(r#""hidden":false"#, r#""hidden":0"#),
+        changed("2026-12-04", "2026-02-30"),
+        r#"{"app":"poker-tracker","format_version":1,"data":[]}"#.to_string(),
+    ];
+    for other in others {
+        assert_eq!(from_export(&other), Err(ImportError::NotOurFile), "{other}");
+    }
+}
+
+#[test]
+fn reports_a_newer_version_without_reading_its_data() {
+    for data in [r#"{"players":3}"#, "7", "null"] {
+        let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{data}}}"#);
+        assert_eq!(
+            from_export(&text),
+            Err(ImportError::NewerVersion { found: 2 })
+        );
+    }
+    assert_eq!(
+        from_export(r#"{"app":"poker-tracker","format_version":7}"#),
+        Err(ImportError::NewerVersion { found: 7 })
+    );
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{deep}}}"#);
+    assert_eq!(
+        from_export(&text),
+        Err(ImportError::NewerVersion { found: 2 })
+    );
+    assert_eq!(from_export(&deep), Err(ImportError::NotOurFile));
+}
+
+#[test]
+fn refuses_bad_settings() {
+    use RuleError::*;
+    damaged(|d| d.settings.currency = String::new(), BadCurrency);
+    damaged(|d| d.settings.currency = "EUROSS".to_string(), BadCurrency);
+    damaged(|d| d.settings.currency = " $".to_string(), BadCurrency);
+    damaged(|d| d.settings.chip_set.clear(), BadChipSet);
+    damaged(
+        |d| d.settings.chip_set = vec![chip("White", 100); MAX_CHIP_KINDS + 1],
+        BadChipSet,
+    );
+    damaged(
+        |d| d.settings.chip_set[0].color = "white".to_string(),
+        BadChipSet,
+    );
+    damaged(
+        |d| d.settings.chip_set[0].name = "White ".to_string(),
+        BadChipSet,
+    );
+    damaged(
+        |d| d.settings.chip_set[0].value = MAX_CHIP_VALUE + 1,
+        BadChipSet,
+    );
+    damaged(
+        |d| d.settings.chip_set[1].value = 55_000,
+        ChipValuesNotMultiples,
+    );
+    damaged(|d| d.settings.usual_buy_in = 0, BadAmount);
+    damaged(|d| d.settings.usual_buy_in = MAX_BUY_IN + 10_000, BadAmount);
+    damaged(|d| d.settings.usual_buy_in = 10_001, NotAChipMultiple);
+}
+
+#[test]
+fn refuses_bad_players_and_cash_tourneys() {
+    use RuleError::*;
+    damaged(|d| d.players[1].id = id(ANA), DuplicateId);
+    damaged(|d| d.players[1].name = "aNA".to_string(), NameTaken);
+    damaged(|d| d.players[0].name = String::new(), BadName);
+    damaged(|d| d.players[0].name = "a".repeat(31), BadName);
+    damaged(|d| d.players[0].name = "Ana ".to_string(), BadName);
+    accepted(|d| d.players[0].name = "ñ".repeat(30));
+
+    damaged(
+        |d| d.cash_tourneys.push(d.cash_tourneys[0].clone()),
+        DuplicateId,
+    );
+    damaged(|d| d.cash_tourneys[0].name = " ".to_string(), BadName);
+    damaged(|d| d.cash_tourneys[0].name = " Winter".to_string(), BadName);
+}
+
+#[test]
+fn refuses_missing_references() {
+    use RuleError::NotFound;
+    damaged(
+        |d| {
+            d.players.remove(1);
+        },
+        NotFound,
+    );
+    damaged(|d| d.cash_games[OPEN].bank = id(UNKNOWN), NotFound);
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].player = id(UNKNOWN),
+        NotFound,
+    );
+    damaged(|d| d.cash_games[OPEN].tourney = Some(id(UNKNOWN)), NotFound);
+    damaged(|d| d.cash_tourneys.clear(), NotFound);
+    damaged(|d| d.eliminations[SETUP].bank = id(UNKNOWN), NotFound);
+    damaged(
+        |d| d.eliminations[SETUP].entrants[0].player = id(UNKNOWN),
+        NotFound,
+    );
+}
+
+#[test]
+fn refuses_a_bad_cash_game() {
+    use RuleError::*;
+    damaged(
+        |d| d.cash_games[OPEN].id = d.cash_games[CLOSED].id,
+        DuplicateId,
+    );
+    damaged(|d| d.cash_games[OPEN].name = Some(String::new()), BadName);
+    damaged(
+        |d| d.cash_games[OPEN].name = Some(" Friday".to_string()),
+        BadName,
+    );
+    damaged(|d| d.cash_games[OPEN].name = Some("a".repeat(31)), BadName);
+    accepted(|d| d.cash_games[OPEN].name = None);
+    damaged(|d| d.cash_games[OPEN].chip_set.clear(), BadChipSet);
+    damaged(
+        |d| d.cash_games[OPEN].chip_set[0].name = " White".to_string(),
+        BadChipSet,
+    );
+    damaged(|d| d.cash_games[OPEN].usual_buy_in = 0, BadAmount);
+    damaged(|d| d.cash_games[OPEN].usual_buy_in = 150, NotAChipMultiple);
+    damaged(
+        |d| d.cash_games[OPEN].seats[1].player = id(ANA),
+        AlreadySeated,
+    );
+}
+
+#[test]
+fn refuses_bad_buy_ins() {
+    use RuleError::*;
+    // In the same game, even on another seat.
+    damaged(
+        |d| {
+            let seats = &mut d.cash_games[OPEN].seats;
+            seats[1].buy_ins[0].id = seats[0].buy_ins[0].id;
+        },
+        DuplicateId,
+    );
+    accepted(|d| {
+        d.cash_games[OPEN].seats[0].buy_ins[0].id = d.cash_games[CLOSED].seats[0].buy_ins[0].id;
+    });
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].buy_ins[0].amount = 0,
+        BadAmount,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].buy_ins[0].amount = -100,
+        BadAmount,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].buy_ins[0].amount = MAX_BUY_IN + 100,
+        BadAmount,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].buy_ins[0].amount = 150,
+        NotAChipMultiple,
+    );
+}
+
+#[test]
+fn refuses_bad_counts() {
+    use RuleError::*;
+    damaged(
+        |d| {
+            let seat = &mut d.cash_games[OPEN].seats[0];
+            seat.buy_ins.clear();
+            seat.count = Some(vec![0; 4]);
+        },
+        NoBuyIns,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].count = Some(vec![0; 3]),
+        BadCount,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].count = Some(vec![0; 5]),
+        BadCount,
+    );
+    damaged(
+        |d| d.cash_games[OPEN].seats[0].count = Some(vec![MAX_CHIP_COUNT + 1, 0, 0, 0]),
+        BadCount,
+    );
+    accepted(|d| d.cash_games[OPEN].seats[0].count = Some(vec![MAX_CHIP_COUNT, 0, 0, 0]));
+}
+
+#[test]
+fn refuses_a_closed_game_that_would_not_close() {
+    use RuleError::*;
+    // Beto with one more $1 chip than the bank received.
+    damaged(
+        |d| d.cash_games[CLOSED].seats[1].count = Some(vec![1, 0, 0, 3]),
+        ChipsDoNotMatch { difference: -100 },
+    );
+    damaged(
+        |d| d.cash_games[CLOSED].seats[2].count = None,
+        NotEveryoneCounted,
+    );
+    damaged(|d| d.cash_games[CLOSED].seats.clear(), NoBuyIns);
+}
+
+#[test]
+fn checks_the_paid_ticks_of_cash_games() {
+    use RuleError::*;
+    // Another amount, one for the bank, and one for someone who gets nothing.
+    damaged(
+        |d| d.cash_games[CLOSED].seats[1].paid = Some(1_000_000),
+        BadPaidTick,
+    );
+    damaged(
+        |d| d.cash_games[CLOSED].seats[0].paid = Some(500_000),
+        BadPaidTick,
+    );
+    damaged(
+        |d| {
+            d.cash_games[CLOSED].seats.push(Seat {
+                player: id(DANI),
+                buy_ins: Vec::new(),
+                count: None,
+                paid: Some(0),
+            });
+        },
+        BadPaidTick,
+    );
+    // Stale ticks are kept until the game closes again.
+    accepted(|d| d.cash_games[REOPENED].seats[0].paid = Some(7));
+    accepted(|d| d.cash_games[OPEN].seats[0].paid = Some(0));
+    damaged(|d| d.cash_games[OPEN].seats[0].paid = Some(-1), BadAmount);
+}
+
+#[test]
+fn refuses_a_bad_elimination_setup_at_any_stage() {
+    use RuleError::*;
+    damaged(
+        |d| d.eliminations[RUNNING].id = d.eliminations[SETUP].id,
+        DuplicateId,
+    );
+    for event in [SETUP, RUNNING, DONE] {
+        damaged(|d| d.eliminations[event].name = String::new(), BadName);
+        damaged(|d| d.eliminations[event].name = "a ".to_string(), BadName);
+        damaged(|d| d.eliminations[event].buy_in = 0, BadAmount);
+        damaged(|d| d.eliminations[event].buy_in = MAX_BUY_IN + 1, BadAmount);
+        damaged(|d| d.eliminations[event].starting_chips = 0, BadAmount);
+        damaged(
+            |d| d.eliminations[event].starting_chips = MAX_STARTING_CHIPS + 1,
+            BadAmount,
+        );
+        damaged(|d| d.eliminations[event].levels.clear(), BadLevels);
+        damaged(
+            |d| {
+                let level = d.eliminations[event].levels[0].clone();
+                d.eliminations[event].levels = vec![level; MAX_LEVELS + 1];
+            },
+            BadLevels,
+        );
+        damaged(|d| d.eliminations[event].levels[0].small = 0, BadLevels);
+        damaged(|d| d.eliminations[event].levels[0].big = 1, BadLevels);
+        damaged(|d| d.eliminations[event].levels[0].minutes = 0, BadLevels);
+        damaged(
+            |d| d.eliminations[event].levels[0].minutes = MAX_LEVEL_MINUTES + 1,
+            BadLevels,
+        );
+        damaged(|d| d.eliminations[event].split = vec![50, 30, 10], BadSplit);
+        damaged(|d| d.eliminations[event].split = vec![100, 0], BadSplit);
+        damaged(|d| d.eliminations[event].split.clear(), BadSplit);
+        damaged(
+            |d| d.eliminations[event].entrants[1].player = id(ANA),
+            AlreadySeated,
+        );
+    }
+}
+
+#[test]
+fn refuses_an_event_in_setup_that_has_already_begun() {
+    use RuleError::*;
+    damaged(
+        |d| d.eliminations[SETUP].knocked_out = ids(&[ANA]),
+        NotRunning,
+    );
+    damaged(
+        |d| d.eliminations[SETUP].timer.running_since = Some(1),
+        BadTimer,
+    );
+    damaged(|d| d.eliminations[SETUP].timer.level = 1, BadTimer);
+    damaged(|d| d.eliminations[SETUP].timer.elapsed_ms = 1, BadTimer);
+    damaged(
+        |d| d.eliminations[SETUP].entrants[0].prize_paid = Some(1),
+        BadPaidTick,
+    );
+    // More places than players is allowed until the start.
+    accepted(|d| d.eliminations[SETUP].entrants.truncate(1));
+}
+
+#[test]
+fn refuses_a_started_event_that_could_not_have_started() {
+    use RuleError::*;
+    for event in [RUNNING, DONE] {
+        damaged(
+            |d| {
+                let event = &mut d.eliminations[event];
+                event.entrants.truncate(1);
+                event.knocked_out.clear();
+                event.split = vec![100];
+            },
+            NotEnoughPlayers,
+        );
+        damaged(
+            |d| d.eliminations[event].entrants[0].buy_in_paid = false,
+            BuyInsNotPaid,
+        );
+        damaged(|d| d.eliminations[event].split = vec![20; 5], BadSplit);
+    }
+}
+
+#[test]
+fn refuses_impossible_knockouts() {
+    use RuleError::*;
+    damaged(
+        |d| d.eliminations[RUNNING].knocked_out = ids(&[UNKNOWN]),
+        NotFound,
+    );
+    damaged(
+        |d| d.eliminations[RUNNING].knocked_out = ids(&[DANI, DANI]),
+        AlreadyOut,
+    );
+    damaged(
+        |d| d.eliminations[RUNNING].knocked_out = ids(&[ANA, BETO, CARO, DANI]),
+        OnePlayerLeft,
+    );
+    damaged(
+        |d| d.eliminations[DONE].knocked_out = ids(&[ANA]),
+        StillPlaying,
+    );
+}
+
+#[test]
+fn refuses_an_impossible_timer() {
+    use RuleError::*;
+    let levels = default_levels().len();
+    for event in [RUNNING, DONE] {
+        damaged(|d| d.eliminations[event].timer.level = levels, BadLevels);
+        damaged(|d| d.eliminations[event].timer.elapsed_ms = -1, BadTimer);
+    }
+    accepted(|d| d.eliminations[RUNNING].timer.level = levels - 1);
+    // One player left, so the timer is paused.
+    damaged(
+        |d| d.eliminations[DONE].timer.running_since = Some(1),
+        OnePlayerLeft,
+    );
+    damaged(
+        |d| {
+            let event = &mut d.eliminations[RUNNING];
+            event.knocked_out = ids(&[ANA, BETO, CARO]);
+            event.timer.running_since = Some(1);
+        },
+        OnePlayerLeft,
+    );
+}
+
+#[test]
+fn checks_the_prize_ticks() {
+    use RuleError::*;
+    damaged(
+        |d| d.eliminations[DONE].entrants[1].prize_paid = Some(1),
+        BadPaidTick,
+    );
+    // Ana is the bank and keeps their share.
+    damaged(
+        |d| d.eliminations[DONE].entrants[0].prize_paid = Some(900_000),
+        BadPaidTick,
+    );
+    accepted(|d| d.eliminations[RUNNING].entrants[1].prize_paid = Some(1));
+    damaged(
+        |d| d.eliminations[RUNNING].entrants[1].prize_paid = Some(-1),
+        BadAmount,
+    );
+}
+
+#[test]
+fn summarizes_what_a_file_holds() {
+    let mut data = sample();
+    let expected = DataSummary {
+        players: 4,
+        cash_games: 3,
+        cash_tourneys: 1,
+        eliminations: 3,
+        latest: Some(date(20)),
+    };
+    assert_eq!(summarize(&data), expected);
+
+    // The latest date counts at any stage and of either kind.
+    data.eliminations[SETUP].date = date(30);
+    assert_eq!(summarize(&data).latest, Some(date(30)));
+    data.cash_games[OPEN].date = date(31);
+    assert_eq!(summarize(&data).latest, Some(date(31)));
+
+    let empty = summarize(&AppData::default());
+    assert_eq!((empty.players, empty.latest), (0, None));
+}
+
+/// A small fixed-seed generator (xorshift), so failures repeat.
+struct Random(u64);
+
+impl Random {
+    /// A number from 0 to `count - 1`.
+    fn below(&mut self, count: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % count as u64) as usize
+    }
+
+    /// True about once in `times`.
+    fn one_in(&mut self, times: usize) -> bool {
+        self.below(times) == 0
+    }
+
+    fn pick<T: Clone>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())].clone()
+    }
+
+    /// An ID from the pool of `count` IDs from `first`. Small pools make
+    /// generated actions meet: repeated IDs, and ones that match nothing.
+    fn id(&mut self, first: u128, count: usize) -> Id {
+        id(first + self.below(count) as u128)
+    }
+
+    /// Usually one of `known`, sometimes any of the pool.
+    fn known(&mut self, known: &[Id], first: u128, count: usize) -> Id {
+        if known.is_empty() || self.one_in(12) {
+            self.id(first, count)
+        } else {
+            self.pick(known)
+        }
+    }
+
+    fn name(&mut self) -> String {
+        let long = "x".repeat(31);
+        let names = [
+            "Ana", "ana", " Beto ", "Caro", "Dani", "Eli", "Fede", "Gabi", "Hugo", "Ines", "Ñandú",
+            "ÑANDÚ", "Juan", "Kike", "Lalo", "", "  ", &long,
+        ];
+        self.pick(&names).to_string()
+    }
+
+    fn date(&mut self) -> NaiveDate {
+        date(1 + self.below(28) as u32)
+    }
+
+    fn amount(&mut self) -> Cents {
+        if self.one_in(10) {
+            self.pick(&[0, -100, 1, 150, MAX_BUY_IN, MAX_BUY_IN + 100])
+        } else {
+            self.pick(&[10_000, 50_000, 100_000, 500_000, 1_000_000])
+        }
+    }
+
+    fn chip_set(&mut self) -> Vec<ChipKind> {
+        match self.below(8) {
+            0 => Vec::new(),
+            1 => vec![chip("White", 300), chip("Red", 500)],
+            2 => vec![chip(" White ", 100), chip("Red", 500)],
+            3 => vec![chip("Only", 10_000)],
+            4 => Settings::default().chip_set,
+            _ => chips(),
+        }
+    }
+
+    fn players(&mut self) -> Vec<Id> {
+        let mut players = Vec::new();
+        for _ in 0..self.below(7) {
+            let player = self.id(1, PLAYERS);
+            // A repeated player now and then, which is refused.
+            if !players.contains(&player) || self.one_in(20) {
+                players.push(player);
+            }
+        }
+        players
+    }
+
+    fn setup(&mut self) -> EliminationSetup {
+        let mut setup = setup(&[]);
+        setup.date = self.date();
+        setup.name = self.name();
+        setup.bank = self.id(1, PLAYERS);
+        setup.players = self.players();
+        setup.buy_in = self.amount();
+        setup.starting_chips = self.pick(&[5_000, 5_000, 1, 0]);
+        setup.split = self.split();
+        setup.levels.truncate(self.pick(&[8, 8, 2, 1, 0]));
+        setup
+    }
+
+    fn split(&mut self) -> Vec<u8> {
+        let splits: [&[u8]; 6] = [
+            &[100],
+            &[70, 30],
+            &[50, 30, 20],
+            &[100],
+            &[50, 30, 10],
+            &[20, 20, 20, 20, 20],
+        ];
+        self.pick(&splits).to_vec()
+    }
+}
+
+const PLAYERS: usize = 12;
+const GAMES: usize = 4;
+const TOURNEYS: usize = 3;
+const EVENTS: usize = 4;
+const GAME_IDS: u128 = 100;
+const TOURNEY_IDS: u128 = 200;
+const EVENT_IDS: u128 = 300;
+const BUY_IN_IDS: u128 = 1_000;
+
+const KINDS: usize = 37;
+
+/// Which variant `action` is. A new one fails to compile here, so that the
+/// generator gets it too.
+fn kind(action: &Action) -> usize {
+    use Action::*;
+    match action {
+        AddPlayer { .. } => 0,
+        RenamePlayer { .. } => 1,
+        SetPlayerHidden { .. } => 2,
+        DeletePlayer { .. } => 3,
+        UpdateSettings { .. } => 4,
+        CreateCashGame { .. } => 5,
+        EditCashGame { .. } => 6,
+        SetCashBank { .. } => 7,
+        SetUsualBuyIn { .. } => 8,
+        SetChipSet { .. } => 9,
+        AddSeat { .. } => 10,
+        RemoveSeat { .. } => 11,
+        AddBuyIn { .. } => 12,
+        DeleteBuyIn { .. } => 13,
+        SetCount { .. } => 14,
+        CloseCashGame { .. } => 15,
+        ReopenCashGame { .. } => 16,
+        SetPayoutPaid { .. } => 17,
+        DeleteCashGame { .. } => 18,
+        CreateCashTourney { .. } => 19,
+        RenameCashTourney { .. } => 20,
+        DeleteCashTourney { .. } => 21,
+        CreateElimination { .. } => 22,
+        EditElimination { .. } => 23,
+        EditEliminationDetails { .. } => 24,
+        SetBuyInPaid { .. } => 25,
+        StartElimination { .. } => 26,
+        KnockOut { .. } => 27,
+        UndoKnockOut { .. } => 28,
+        PauseTimer { .. } => 29,
+        ResumeTimer { .. } => 30,
+        SetLevel { .. } => 31,
+        SetSplit { .. } => 32,
+        CloseElimination { .. } => 33,
+        ReopenElimination { .. } => 34,
+        SetPrizePaid { .. } => 35,
+        DeleteElimination { .. } => 36,
+    }
+}
+
+/// How often each kind is tried, against the others.
+fn weight(kind: usize) -> usize {
+    match kind {
+        // Deletions are rare, so that games and events live long enough.
+        18 | 21 | 36 => 1,
+        3 => 3,
+        // Steps towards closing are common.
+        12 | 14 | 25 | 27 => 30,
+        15 | 26 | 33 => 16,
+        _ => 6,
+    }
+}
+
+/// Counts for a seat of `game`: often exactly what balances the game, if this
+/// is the last player to count.
+fn counts(random: &mut Random, game: &CashGame, player: Id) -> Option<Vec<u32>> {
+    if random.one_in(12) {
+        return None;
+    }
+    let mut counts = vec![0; game.chip_set.len()];
+    let summary = cash_summary(game);
+    let others: Cents = summary
+        .rows
+        .iter()
+        .filter(|row| row.player != player)
+        .filter_map(|row| row.payout)
+        .sum();
+    let left = (summary.in_bank - others).max(0);
+    let last = summary
+        .rows
+        .iter()
+        .all(|row| row.player == player || row.total_in == 0 || row.payout.is_some());
+    let wanted = if last {
+        left
+    } else {
+        left / (1 + random.below(3) as Cents)
+    };
+    // The smallest chip makes up any buy-in exactly.
+    if let Some((i, chip)) = game
+        .chip_set
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, chip)| chip.value)
+    {
+        counts[i] = (wanted / chip.value).min(MAX_CHIP_COUNT.into()) as u32;
+    }
+    if random.one_in(15) {
+        counts.push(MAX_CHIP_COUNT + 1);
+    }
+    Some(counts)
+}
+
+/// An action of the given kind, mostly aimed at what `data` holds.
+fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
+    use Action::*;
+    let players: Vec<Id> = data.players.iter().map(|player| player.id).collect();
+    let tourneys: Vec<Id> = data
+        .cash_tourneys
+        .iter()
+        .map(|tourney| tourney.id)
+        .collect();
+    let player = random.known(&players, 1, PLAYERS);
+    let tourney = random.known(&tourneys, TOURNEY_IDS, TOURNEYS);
+    let maybe_tourney = random.one_in(2).then_some(tourney);
+
+    // Prefer a game that the action can apply to.
+    let wants_closed = matches!(kind, 16 | 17);
+    let fitting: Vec<Id> = data
+        .cash_games
+        .iter()
+        .filter(|game| game.closed == wants_closed)
+        .map(|game| game.id)
+        .collect();
+    let game = random.known(&fitting, GAME_IDS, GAMES);
+    let found = data.cash_games.iter().find(|other| other.id == game);
+    let seated: Vec<Id> = found
+        .iter()
+        .flat_map(|game| game.seats.iter().map(|seat| seat.player))
+        .collect();
+    let seat = random.known(&seated, 1, PLAYERS);
+    let recorded: Vec<Id> = found
+        .iter()
+        .flat_map(|game| game.seats.iter())
+        .flat_map(|seat| seat.buy_ins.iter().map(|buy_in| buy_in.id))
+        .collect();
+
+    let stage = match kind {
+        23 | 25 | 26 => Stage::Setup,
+        34 | 35 => Stage::Closed,
+        _ => Stage::Running,
+    };
+    let fitting: Vec<Id> = data
+        .eliminations
+        .iter()
+        .filter(|event| event.stage == stage)
+        .map(|event| event.id)
+        .collect();
+    let event = random.known(&fitting, EVENT_IDS, EVENTS);
+    let found_event = data.eliminations.iter().find(|other| other.id == event);
+    let entered: Vec<Id> = found_event
+        .iter()
+        .flat_map(|event| event.entrants.iter())
+        // Knockouts and buy-ins go to those who still need one.
+        .filter(|entrant| match kind {
+            25 => !entrant.buy_in_paid,
+            27 => found_event.is_some_and(|e| !e.knocked_out.contains(&entrant.player)),
+            _ => true,
+        })
+        .map(|entrant| entrant.player)
+        .collect();
+    let entrant = random.known(&entered, 1, PLAYERS);
+
+    match kind {
+        0 => AddPlayer {
+            id: random.id(1, PLAYERS),
+            name: random.name(),
+        },
+        1 => RenamePlayer {
+            id: player,
+            name: random.name(),
+        },
+        2 => SetPlayerHidden {
+            id: player,
+            hidden: random.one_in(2),
+        },
+        3 => DeletePlayer { id: player },
+        4 => UpdateSettings {
+            settings: Settings {
+                currency: random
+                    .pick(&["$", " € ", "", "pesos", "pesoss"])
+                    .to_string(),
+                theme: random.pick(&[Theme::System, Theme::Light, Theme::Dark]),
+                chip_set: random.chip_set(),
+                usual_buy_in: random.amount(),
+            },
+        },
+        5 => CreateCashGame {
+            id: random.id(GAME_IDS, GAMES),
+            date: random.date(),
+            name: random.name(),
+            bank: player,
+            tourney: maybe_tourney,
+            chip_set: random.chip_set(),
+            usual_buy_in: random.amount(),
+            players: random.players(),
+        },
+        6 => EditCashGame {
+            id: random.id(GAME_IDS, GAMES),
+            date: random.date(),
+            name: random.name(),
+            tourney: maybe_tourney,
+        },
+        7 => SetCashBank { game, bank: player },
+        8 => SetUsualBuyIn {
+            game,
+            amount: random.amount(),
+        },
+        9 => SetChipSet {
+            game,
+            chip_set: random.chip_set(),
+        },
+        10 => AddSeat { game, player },
+        11 => RemoveSeat { game, player: seat },
+        12 => AddBuyIn {
+            game,
+            player: seat,
+            buy_in: random.id(BUY_IN_IDS, 40),
+            amount: random.amount(),
+        },
+        13 => DeleteBuyIn {
+            game,
+            buy_in: random.known(&recorded, BUY_IN_IDS, 40),
+        },
+        14 => SetCount {
+            game,
+            player: seat,
+            counts: found.and_then(|game| counts(random, game, seat)),
+        },
+        15 => CloseCashGame { game },
+        16 => ReopenCashGame { game },
+        17 => SetPayoutPaid {
+            game,
+            player: seat,
+            paid: !random.one_in(4),
+        },
+        18 => DeleteCashGame {
+            game: random.id(GAME_IDS, GAMES),
+        },
+        19 => CreateCashTourney {
+            id: random.id(TOURNEY_IDS, TOURNEYS),
+            name: random.name(),
+        },
+        20 => RenameCashTourney {
+            id: tourney,
+            name: random.name(),
+        },
+        21 => DeleteCashTourney { id: tourney },
+        22 => CreateElimination {
+            id: random.id(EVENT_IDS, EVENTS),
+            setup: random.setup(),
+        },
+        23 => EditElimination {
+            id: event,
+            setup: random.setup(),
+        },
+        24 => EditEliminationDetails {
+            id: random.id(EVENT_IDS, EVENTS),
+            date: random.date(),
+            name: random.name(),
+        },
+        25 => SetBuyInPaid {
+            event,
+            player: entrant,
+            paid: !random.one_in(10),
+        },
+        26 => StartElimination { event },
+        27 => KnockOut {
+            event,
+            player: entrant,
+        },
+        28 => UndoKnockOut { event },
+        29 => PauseTimer { event },
+        30 => ResumeTimer { event },
+        31 => SetLevel {
+            event,
+            level: random.below(10),
+        },
+        32 => SetSplit {
+            event,
+            split: random.split(),
+        },
+        33 => CloseElimination { event },
+        34 => ReopenElimination { event },
+        35 => SetPrizePaid {
+            event,
+            player: entrant,
+            paid: !random.one_in(4),
+        },
+        36 => DeleteElimination {
+            event: random.id(EVENT_IDS, EVENTS),
+        },
+        _ => unreachable!("no kind {kind}"),
+    }
+}
+
+#[test]
+fn generated_actions_never_leave_invalid_data() {
+    let mut random = Random(0x2545_f491_4f6c_dd1d);
+    let weighted: Vec<usize> = (0..KINDS)
+        .flat_map(|kind| std::iter::repeat_n(kind, weight(kind)))
+        .collect();
+    let mut data = AppData::default();
+    let mut now_ms = 1_000_000;
+    let mut accepted = [0_u32; KINDS];
+    let (mut total, mut refused) = (0, 0);
+    let mut closed_games = 0;
+    let mut stages = HashSet::new();
+
+    for step in 0..60_000 {
+        let wanted = random.pick(&weighted);
+        let action = generate(&mut random, &data, wanted);
+        assert_eq!(kind(&action), wanted);
+        // The clock sometimes goes back.
+        now_ms += random.below(200_000) as i64 - 10_000;
+        if data.apply(action.clone(), now_ms).is_err() {
+            refused += 1;
+            continue;
+        }
+        accepted[wanted] += 1;
+        total += 1;
+        assert_eq!(validate(&data), Ok(()), "step {step}: {action:?}");
+        if total % 100 == 0 {
+            assert_eq!(from_export(&export(&data)).as_ref(), Ok(&data));
+        }
+        closed_games += u32::from(matches!(action, Action::CloseCashGame { .. }));
+        for event in &data.eliminations {
+            stages.insert(mem::discriminant(&event.stage));
+        }
+    }
+
+    println!("accepted {total}, refused {refused}, by kind {accepted:?}");
+    assert!(
+        accepted.iter().all(|&count| count >= 20),
+        "every kind of action is accepted: {accepted:?}"
+    );
+    // Closed, then reopened, games and events.
+    assert!(closed_games >= 100 && accepted[16] >= 50 && accepted[34] >= 20);
+    assert_eq!(stages.len(), 3);
+    assert!(refused >= 10_000);
+}
+
+/// What importing `text` gives, which must be sound if accepted.
+fn import(text: &str) -> Result<AppData, ImportError> {
+    let result = from_export(text);
+    if let Ok(data) = &result {
+        assert_eq!(validate(data), Ok(()), "{text}");
+    }
+    result
+}
+
+#[test]
+fn a_cut_or_corrupted_file_never_panics_or_passes_unsound() {
+    let text = export(&sample());
+    assert!(text.is_ascii());
+    for end in 0..text.len() {
+        assert_eq!(import(&text[..end]), Err(ImportError::NotOurFile));
+        // The other end of the file alone.
+        assert_eq!(import(&text[end + 1..]), Err(ImportError::NotOurFile));
+    }
+
+    let mut random = Random(0x853c_49e6_748f_ea9b);
+    let (mut accepted, mut not_ours, mut newer, mut damaged) = (0, 0, 0, 0);
+    let pieces = [
+        "0",
+        "1",
+        "2",
+        "9",
+        "-",
+        ".",
+        "e",
+        "\"",
+        "{",
+        "}",
+        "[",
+        "]",
+        ",",
+        ":",
+        " ",
+        "x",
+        "null",
+        "true",
+        "false",
+        "99999999999999999999",
+        "9223372036854775807",
+        "4294967295",
+        "\\u0000",
+        "é",
+        "\u{feff}",
+    ];
+    for _ in 0..30_000 {
+        let mut corrupted = text.clone().into_bytes();
+        for _ in 0..=random.below(3) {
+            let at = random.below(corrupted.len());
+            let span = (at + 1 + random.below(12)).min(corrupted.len());
+            match random.below(5) {
+                0 => {
+                    corrupted.drain(at..span);
+                }
+                1 => {
+                    let copy = corrupted[at..span].to_vec();
+                    corrupted.splice(at..at, copy);
+                }
+                2 => {
+                    corrupted.splice(at..at, random.pick(&pieces).bytes());
+                }
+                // Changing digits is what most often leaves a readable file.
+                3 => {
+                    if let Some(i) = corrupted[at..].iter().position(u8::is_ascii_digit) {
+                        corrupted[at + i] = b'0' + random.below(10) as u8;
+                    }
+                }
+                _ => {
+                    corrupted.splice(at..at + 1, random.pick(&pieces).bytes());
+                }
+            }
+        }
+        match import(&String::from_utf8_lossy(&corrupted)) {
+            Ok(_) => accepted += 1,
+            Err(ImportError::NotOurFile) => not_ours += 1,
+            Err(ImportError::NewerVersion { .. }) => newer += 1,
+            Err(ImportError::Damaged(_)) => damaged += 1,
+        }
+    }
+    println!("accepted {accepted}, not ours {not_ours}, newer {newer}, damaged {damaged}");
+    assert!(accepted > 0 && not_ours > 0 && damaged > 0);
+}

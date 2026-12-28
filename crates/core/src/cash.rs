@@ -183,7 +183,7 @@ fn all_counted(game: &CashGame) -> bool {
 }
 
 /// The closing rules.
-fn check_closable(game: &CashGame) -> Result<(), RuleError> {
+pub(crate) fn check_closable(game: &CashGame) -> Result<(), RuleError> {
     if !has_buy_ins(game) {
         return Err(RuleError::NoBuyIns);
     }
@@ -198,12 +198,23 @@ fn check_closable(game: &CashGame) -> Result<(), RuleError> {
 }
 
 /// The trimmed name of a game, if it has one.
-fn game_name(name: &str) -> Result<Option<String>, RuleError> {
+pub(crate) fn game_name(name: &str) -> Result<Option<String>, RuleError> {
     let name = name.trim();
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(RuleError::BadName);
     }
     Ok((!name.is_empty()).then(|| name.to_string()))
+}
+
+/// Checks the count of a seat in a game with `colors` chip colors.
+pub(crate) fn check_count(seat: &Seat, colors: usize, counts: &[u32]) -> Result<(), RuleError> {
+    if seat.buy_ins.is_empty() {
+        return Err(RuleError::NoBuyIns);
+    }
+    if counts.len() != colors || counts.iter().any(|&count| count > MAX_CHIP_COUNT) {
+        return Err(RuleError::BadCount);
+    }
+    Ok(())
 }
 
 fn add_seat(game: &mut CashGame, player: Id) -> Result<(), RuleError> {
@@ -369,12 +380,7 @@ impl AppData {
         let colors = game.chip_set.len();
         let seat = seat_mut(game, player)?;
         if let Some(counts) = &counts {
-            if seat.buy_ins.is_empty() {
-                return Err(RuleError::NoBuyIns);
-            }
-            if counts.len() != colors || counts.iter().any(|&count| count > MAX_CHIP_COUNT) {
-                return Err(RuleError::BadCount);
-            }
+            check_count(seat, colors, counts)?;
         }
         seat.count = counts;
         Ok(())
