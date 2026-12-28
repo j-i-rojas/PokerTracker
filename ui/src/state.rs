@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use poker_core::{Action, AppData, CommandError};
+use poker_core::{Action, AppData, CommandError, RuleError};
 
 use crate::backend;
 
@@ -8,8 +8,8 @@ use crate::backend;
 pub struct AppState {
     pub data: RwSignal<AppData>,
     pub saving: RwSignal<bool>,
-    /// Why the last action failed. `Actions` shows it above its buttons.
-    /// Opening a screen or a sheet clears it.
+    /// Why the last action of the screen failed, or that of a sheet that is
+    /// already closed. `Screen` shows it. Opening a screen or a sheet clears it.
     pub error: RwSignal<Option<CommandError>>,
 }
 
@@ -22,27 +22,33 @@ impl AppState {
         }
     }
 
-    /// Saves a change and shows the new data. Returns whether it was saved: if
-    /// not, keep what was typed. Does nothing while another change is saving,
-    /// so a double tap counts once.
+    /// Saves a change made on a screen. Returns whether it was saved: if not,
+    /// `error` says why, and what was typed must stay. In a sheet, use
+    /// `SheetHandle::save` instead: the sheet may be gone when this finishes.
     pub async fn run(&self, action: Action) -> bool {
-        if self.saving.get_untracked() {
+        let Some(result) = self.save(action).await else {
             return false;
+        };
+        let saved = result.is_ok();
+        self.error.set(result.err());
+        saved
+    }
+
+    /// Saves a change and shows the new data. Does nothing and returns `None`
+    /// while another change is saving, so a double tap counts once.
+    pub async fn save(&self, action: Action) -> Option<Result<(), CommandError>> {
+        if self.saving.get_untracked() {
+            return None;
         }
         self.saving.set(true);
-        self.error.set(None);
         let result = backend::apply(action).await;
         self.saving.set(false);
-        match result {
-            Ok(data) => {
-                self.data.set(data);
-                true
-            }
-            Err(error) => {
-                self.error.set(Some(error));
-                false
-            }
-        }
+        Some(result.map(|data| self.data.set(data)))
+    }
+
+    /// Shows why a change made on a screen was not even sent.
+    pub fn refuse(&self, error: RuleError) {
+        self.error.set(Some(CommandError::Rule(error)));
     }
 
     /// The currency symbol.

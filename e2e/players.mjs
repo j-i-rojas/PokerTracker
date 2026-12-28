@@ -2,7 +2,7 @@
 // there after the app is killed.
 import assert from "node:assert/strict";
 
-import { forceStop, openApp } from "./device.mjs";
+import { closeApp, forceStop, openApp } from "./device.mjs";
 
 let { device, page } = await openApp({ fresh: true });
 
@@ -80,7 +80,9 @@ try {
   await goTo("Players");
   await button("Edit Anita").waitFor();
 
+  await closeApp({ device, page });
   console.log("players: passed");
-} finally {
+} catch (error) {
   await device.close();
+  throw error;
 }

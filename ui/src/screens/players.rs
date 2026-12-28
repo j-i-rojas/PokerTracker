@@ -1,11 +1,11 @@
-use leptos::{prelude::*, task::spawn_local};
+use leptos::prelude::*;
 use poker_core::{Action, AppData, Cents, Id, Scope, format_signed, leaderboard};
 use uuid::Uuid;
 
 use crate::{
     components::{
         Actions, Amount, Big, Button, ButtonKind, Card, CardColor, ChipIcon, Confirm, Empty, Row,
-        Screen, Section, Sheet, TextInput,
+        Screen, Section, Sheet, SheetHandle, TextInput,
     },
     state::AppState,
     text,
@@ -26,6 +26,7 @@ enum Open {
 struct Line {
     id: Id,
     name: String,
+    hidden: bool,
     result: Option<GameResult>,
 }
 
@@ -36,11 +37,12 @@ struct GameResult {
     games: u32,
 }
 
-/// The players to show and the hidden ones. Each list has the leaderboard
-/// first, then those without results by name. Places count everyone.
+/// The players to show, and those only shown on request: the hidden ones
+/// without results. Hiding is about picking players for games, so it does not
+/// change the leaderboard. Those without results come after it, by name.
 fn lines(data: &AppData) -> (Vec<Line>, Vec<Line>) {
     let board = leaderboard(data, Scope::AllTime);
-    let mut lines: Vec<(bool, Line)> = data
+    let mut lines: Vec<Line> = data
         .players
         .iter()
         .map(|player| {
@@ -50,21 +52,21 @@ fn lines(data: &AppData) -> (Vec<Line>, Vec<Line>) {
                 net: board[at].net,
                 games: board[at].games,
             });
-            let line = Line {
+            Line {
                 id: player.id,
                 name: player.name.clone(),
+                hidden: player.hidden,
                 result,
-            };
-            (player.hidden, line)
+            }
         })
         .collect();
-    lines.sort_by_key(|(_, line)| {
+    lines.sort_by_key(|line| {
         let place = line.result.as_ref().map(|result| result.place);
         (place.unwrap_or(usize::MAX), line.name.to_lowercase())
     });
-    let (hidden, shown): (Vec<_>, Vec<_>) = lines.into_iter().partition(|(hidden, _)| *hidden);
-    let strip = |lines: Vec<(bool, Line)>| lines.into_iter().map(|(_, line)| line).collect();
-    (strip(shown), strip(hidden))
+    lines
+        .into_iter()
+        .partition(|line| !line.hidden || line.result.is_some())
 }
 
 #[component]
@@ -131,10 +133,10 @@ fn leader(shown: &[Line]) -> Option<impl IntoView + use<>> {
     let state = expect_context::<AppState>();
     let line = shown.first()?;
     let result = line.result.as_ref()?;
-    if result.place != 1 || result.net <= 0 {
+    let net = result.net;
+    if net <= 0 {
         return None;
     }
-    let net = result.net;
     let leads = text::leads_with(&line.name);
     Some(view! {
         <Card color=CardColor::Yellow pad=true>
@@ -151,7 +153,12 @@ fn leader(shown: &[Line]) -> Option<impl IntoView + use<>> {
 
 #[component]
 fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
-    let Line { id, name, result } = line;
+    let Line {
+        id,
+        name,
+        hidden,
+        result,
+    } = line;
     let label = text::edit_player(&name);
     let place = result.as_ref().map(|result| result.place);
     let games = result.as_ref().map(|result| result.games);
@@ -173,7 +180,10 @@ fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
         <Row end>
             {place.map(|place| view! { <span class="place">{place}</span> })} <div>
                 <b>{name}</b>
-                <small>{games.map_or(text::NO_RESULTS.into(), text::games)}</small>
+                <small>
+                    {games.map_or(text::NO_RESULTS.into(), text::games)}
+                    {hidden.then(|| view! { " " <span class="tag">{text::HIDDEN}</span> })}
+                </small>
             </div>
         </Row>
     }
@@ -181,27 +191,31 @@ fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
 
 #[component]
 fn AddSheet(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
-    let state = expect_context::<AppState>();
     let name = RwSignal::new(String::new());
     let added = RwSignal::new(None::<String>);
     let status = Signal::derive(move || added.read().as_deref().map(text::player_added));
     // The sheet stays open, because the first time there are many to add.
-    let add = move |()| {
+    let add = move |sheet: SheetHandle| {
         let typed = name.get_untracked();
+        if typed.trim().is_empty() && added.read_untracked().is_some() {
+            // The second tap of a double tap.
+            return;
+        }
+        added.set(None);
         let action = Action::AddPlayer {
             id: Uuid::new_v4(),
             name: typed.clone(),
         };
-        spawn_local(async move {
-            added.set(None);
-            if state.run(action).await {
-                added.set(Some(typed.trim().to_string()));
+        sheet.save_then(action, move || {
+            added.set(Some(typed.trim().to_string()));
+            // The next name may have been started already.
+            if *name.read_untracked() == typed {
                 name.set(String::new());
             }
         });
     };
     view! {
-        <Sheet title=text::ADD_A_PLAYER on_close on_submit=add>
+        <Sheet title=text::ADD_A_PLAYER on_close on_submit=add let:_sheet>
             <TextInput label=text::NAME value=name focus=true />
             <Actions status>
                 <Button>{text::ADD}</Button>
@@ -225,33 +239,24 @@ fn EditSheet(
     let can_delete = data.clone().apply(Action::DeletePlayer { id }, 0).is_ok();
     let name = RwSignal::new(player.name.clone());
 
-    let run = move |action| {
-        spawn_local(async move {
-            if state.run(action).await {
-                on_close.run(());
-            }
-        });
-    };
-    let rename = move |()| {
-        run(Action::RenamePlayer {
+    let rename = move |sheet: SheetHandle| {
+        sheet.save(Action::RenamePlayer {
             id,
             name: name.get_untracked(),
         });
     };
-    let toggle_hidden = move |_| {
-        run(Action::SetPlayerHidden {
-            id,
-            hidden: !hidden,
-        });
+    let toggle_hidden = Action::SetPlayerHidden {
+        id,
+        hidden: !hidden,
     };
     Some(view! {
-        <Sheet title=text::edit_player(&player.name) on_close on_submit=rename>
+        <Sheet title=text::edit_player(&player.name) on_close on_submit=rename let:sheet>
             <TextInput label=text::NAME value=name />
             <Actions>
                 <Button>{text::SAVE_NAME}</Button>
             </Actions>
             <hr />
-            <Button kind=ButtonKind::Plain on_click=toggle_hidden>
+            <Button kind=ButtonKind::Plain on_click=move |_| sheet.save(toggle_hidden.clone())>
                 {if hidden { text::UNHIDE_PLAYER } else { text::HIDE_PLAYER }}
             </Button>
             <p class="help">{if hidden { text::UNHIDE_HELP } else { text::HIDE_HELP }}</p>
@@ -272,13 +277,7 @@ fn DeleteSheet(id: Id, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let state = expect_context::<AppState>();
     let data = state.data.read_untracked();
     let name = &data.players.iter().find(|player| player.id == id)?.name;
-    let delete = move |()| {
-        spawn_local(async move {
-            if state.run(Action::DeletePlayer { id }).await {
-                on_close.run(());
-            }
-        });
-    };
+    let delete = move |sheet: SheetHandle| sheet.save(Action::DeletePlayer { id });
     Some(view! {
         <Confirm
             title=text::delete_player(name)
@@ -302,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn results_come_first_and_hidden_players_keep_their_place() {
+    fn hiding_keeps_the_leaderboard_as_it_is() {
         let mut data = AppData::default();
         let [zoe, ana, beto, caro] = [1, 2, 3, 4].map(Uuid::from_u128);
         for (id, name) in [(zoe, "Zoe"), (ana, "ana"), (beto, "Beto"), (caro, "Caro")] {
@@ -363,7 +362,11 @@ mod tests {
                 .map(|line| (line.id, line.result.as_ref().map(|result| result.place)))
                 .collect()
         };
-        assert_eq!(seen(&shown), [(caro, Some(2)), (zoe, None)]);
-        assert_eq!(seen(&hidden), [(beto, Some(1)), (ana, None)]);
+        assert_eq!(
+            seen(&shown),
+            [(beto, Some(1)), (caro, Some(2)), (zoe, None)]
+        );
+        assert_eq!(seen(&hidden), [(ana, None)]);
+        assert!(shown[0].hidden && !shown[1].hidden);
     }
 }

@@ -5,11 +5,11 @@ use leptos_router::{
     path,
 };
 use poker_core::{AppData, CommandError, Theme};
-use web_sys::{ScrollIntoViewOptions, ScrollLogicalPosition};
+use web_sys::ScrollLogicalPosition;
 
 use crate::{
     backend,
-    components::{Empty, Screen, Section},
+    components::{Empty, Screen, Section, scroll_to},
     screens::{Players, Settings},
     state::AppState,
     text,
@@ -57,10 +57,8 @@ fn Ready(data: AppData) -> impl IntoView {
 /// The page gets smaller when the keyboard opens. The browser then brings the
 /// cursor into view, but on a phone on its side not all of the field.
 fn show_focused_field() {
-    let options = ScrollIntoViewOptions::new();
-    options.set_block(ScrollLogicalPosition::Nearest);
     if let Ok(Some(field)) = document().query_selector("input:focus") {
-        field.scroll_into_view_with_scroll_into_view_options(&options);
+        scroll_to(&field, ScrollLogicalPosition::Nearest);
     }
 }
 

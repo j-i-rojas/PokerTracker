@@ -2,7 +2,9 @@ use leptos::prelude::*;
 use poker_core::{Cents, ChipKind, MAX_CHIP_KINDS, RuleError};
 use uuid::Uuid;
 
-use super::{Actions, Button, ButtonKind, Card, ChipIcon, MoneyInput, Row, Sheet, TextInput};
+use super::{
+    Actions, Button, ButtonKind, Card, ChipIcon, MoneyInput, Row, Sheet, SheetHandle, TextInput,
+};
 use crate::text;
 
 /// The colors to choose from, with the name a new chip of each gets. The first
@@ -131,20 +133,21 @@ fn ChipSheet(
     chips: RwSignal<Vec<ChipDraft>>,
     #[prop(into)] on_close: Callback<()>,
 ) -> impl IntoView {
-    let remove = move |_| {
+    let remove = move |sheet: SheetHandle| {
         chips.update(|chips| chips.retain(|other| other.id != chip.id));
-        on_close.run(());
+        sheet.close();
     };
     // A chip set needs one chip.
     let is_only = chips.read_untracked().len() == 1;
     let swatches = SWATCHES.map(|(name, color)| {
+        let chosen = move || *chip.color.read() == *color;
         view! {
-            <label>
+            <label class:chosen=chosen>
                 <input
                     type="radio"
                     name="color"
                     aria-label=name
-                    prop:checked=move || *chip.color.read() == *color
+                    prop:checked=chosen
                     on:change=move |_| chip.paint((name, color))
                 />
                 <ChipIcon color=color />
@@ -153,7 +156,7 @@ fn ChipSheet(
     });
 
     view! {
-        <Sheet title=text::CHANGE_CHIP on_close on_submit=move |_| on_close.run(())>
+        <Sheet title=text::CHANGE_CHIP on_close on_submit=SheetHandle::close let:sheet>
             <TextInput label=text::NAME value=chip.name />
             <div class="field">
                 <b id="chip-color">{text::COLOR}</b>
@@ -165,7 +168,7 @@ fn ChipSheet(
                 {(!is_only)
                     .then(|| {
                         view! {
-                            <Button kind=ButtonKind::Danger on_click=remove>
+                            <Button kind=ButtonKind::Danger on_click=move |_| remove(sheet)>
                                 {text::REMOVE_CHIP}
                             </Button>
                         }

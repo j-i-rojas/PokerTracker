@@ -35,13 +35,15 @@ pub const NO_PLAYERS_HELP: &str =
     "Add everyone who plays with you. You will pick from this list for each game.";
 pub const NO_RESULTS: &str = "No results yet";
 pub const FIRST: &str = "1st";
+pub const HIDDEN: &str = "Hidden";
 pub const SHOW_HIDDEN: &str = "Show hidden players";
 pub const CONCEAL_HIDDEN: &str = "Don't show hidden players";
 pub const ADD_PLAYER: &str = "Add player";
 pub const ADD_A_PLAYER: &str = "Add a player";
 pub const SAVE_NAME: &str = "Save name";
 pub const HIDE_PLAYER: &str = "Hide player";
-pub const HIDE_HELP: &str = "Hidden players can't be picked for new games. Their results are kept.";
+pub const HIDE_HELP: &str =
+    "Hidden players can't be picked for new games. Their results stay here.";
 pub const UNHIDE_PLAYER: &str = "Unhide player";
 pub const UNHIDE_HELP: &str = "Puts them back on the list to pick from.";
 pub const DELETE_PLAYER: &str = "Delete player";

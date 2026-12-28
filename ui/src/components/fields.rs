@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use poker_core::{Cents, format_money, parse_money};
 use uuid::Uuid;
 
+use super::form::Form;
 use crate::{state::AppState, text};
 
 /// Text with its label above.
@@ -33,6 +34,9 @@ pub fn TextInput(
 /// says how the amount was understood. `value` is `None` while it cannot be
 /// read. Setting `value` from outside, as a shortcut button does, changes the
 /// text too.
+///
+/// A blank one is only marked as wrong once a save was refused for it, with
+/// `RuleError::BadAmount`. The screen or sheet then goes to the first one marked.
 #[component]
 pub fn MoneyInput(
     #[prop(into)] label: Signal<String>,
@@ -53,7 +57,9 @@ pub fn MoneyInput(
         }
     });
     let hint = move || hint(&typed.read(), &state.currency());
-    let bad = move || is_unreadable(&typed.read());
+    let form = expect_context::<Form>();
+    let bad =
+        move || is_unreadable(&typed.read()) || (form.has_bad_amount() && value.read().is_none());
 
     view! {
         <div class="field money">

@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "players": "node players.mjs"
+    "players": "node players.mjs",
+    "sheets": "node sheets.mjs"
   },
   "dependencies": {
     "playwright-core": "1.66.1"

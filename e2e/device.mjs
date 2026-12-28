@@ -1,4 +1,5 @@
-// Opens the installed debug build on the `poker_beta` emulator.
+// Opens the installed debug build on the `poker_beta` emulator. Any error the
+// page throws, such as a panic in the app, ends the script as failed.
 import { _android } from "playwright-core";
 
 const PACKAGE = "io.pokertracker.mobile";
@@ -7,7 +8,7 @@ const TIMEOUT = 15_000;
 
 /**
  * Starts the app again and returns Playwright's Android `device` and the app's
- * `page`. `fresh` erases the app's data first. Finish with `device.close()`.
+ * `page`. `fresh` erases the app's data first. Finish with `closeApp`.
  */
 export async function openApp({ fresh }) {
   const device = await findEmulator();
@@ -25,6 +26,10 @@ export async function openApp({ fresh }) {
   const webView = await device.webView({ socketName }, { timeout: TIMEOUT });
   const page = await webView.page();
   page.setDefaultTimeout(TIMEOUT);
+  page.on("pageerror", (error) => {
+    console.error("The page threw an error:", error);
+    process.exit(1);
+  });
   // By default Playwright makes every page think the phone is in light mode.
   await page.emulateMedia({
     colorScheme: null,
@@ -33,6 +38,47 @@ export async function openApp({ fresh }) {
     reducedMotion: null,
   });
   return { device, page };
+}
+
+/** Disconnects, after leaving late page errors the time to show up. */
+export async function closeApp({ device, page }) {
+  await page.waitForTimeout(300);
+  await device.close();
+}
+
+/**
+ * Makes every save take `delay` ms more, and fail with `error` (a
+ * `CommandError`) if given. Only in this page, until it is loaded again.
+ */
+export async function changeSaves(page, { delay = 0, error }) {
+  await page.evaluate(
+    ([delay, error]) => {
+      window.realInvoke ??= window.__TAURI__.core.invoke;
+      const invoke = async (command, args) => {
+        if (command === "apply") {
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          if (error) throw error;
+        }
+        return window.realInvoke(command, args);
+      };
+      const value = { core: { invoke } };
+      Object.defineProperty(window, "__TAURI__", { configurable: true, value });
+    },
+    [delay, error],
+  );
+}
+
+/**
+ * Two presses on the same spot, `gap` ms apart, whatever is there by then.
+ * `across` is how far along the element: 0 is its left edge and 1 its right.
+ */
+export async function doubleTap(page, locator, { gap = 120, across = 0.5 } = {}) {
+  await locator.scrollIntoViewIfNeeded();
+  const box = await locator.boundingBox();
+  const spot = [box.x + box.width * across, box.y + box.height / 2];
+  await page.mouse.click(...spot);
+  await page.waitForTimeout(gap);
+  await page.mouse.click(...spot);
 }
 
 /** Kills the app, as Android or the user might. */

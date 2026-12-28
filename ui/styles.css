@@ -193,11 +193,6 @@ hr {
   padding: 10px 16px 12px;
   background: var(--ground);
 }
-/* A sheet shows its own errors. */
-body:has(dialog[open]) .screen > main > .actions > .error,
-body:has(dialog[open]) .screen > main > .error {
-  display: none;
-}
 
 nav {
   flex: none;
@@ -253,7 +248,8 @@ nav a:focus-visible {
   padding: 12px;
 }
 .yellow,
-.pink {
+.pink,
+.green {
   color: #000;
 }
 .yellow {
@@ -261,6 +257,9 @@ nav a:focus-visible {
 }
 .pink {
   background: var(--pink);
+}
+.green {
+  background: var(--green);
 }
 .big {
   font-size: 30px;
@@ -285,6 +284,12 @@ nav a:focus-visible {
 }
 .row:last-child {
   border-bottom: 0;
+}
+.row.dimmed {
+  background: var(--dim);
+}
+.row.dimmed b {
+  text-decoration: line-through;
 }
 /* When there is no room for both, the end goes below, still at the right. */
 .row > .start {
@@ -320,6 +325,14 @@ nav a:focus-visible {
 .amount.down {
   color: #000;
   background: var(--red);
+}
+
+.tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 2px solid currentcolor;
+  font-weight: 700;
 }
 
 .note {
@@ -431,7 +444,8 @@ input {
   white-space: nowrap;
 }
 
-/* One choice of a few, side by side. The radio covers its label unseen. */
+/* One choice of a few, side by side. The radio covers its label, unseen but for
+   the focus ring. */
 .choices {
   display: grid;
   grid-auto-flow: column;
@@ -449,21 +463,24 @@ input {
 .choices > label + label {
   border-left: 3px solid var(--line);
 }
+.choices > label.chosen {
+  background: var(--yellow);
+  color: #000;
+}
 .choices input {
+  appearance: none;
   position: absolute;
   inset: 0;
   z-index: 1;
   height: 100%;
   margin: 0;
-  opacity: 0;
+  border: 0;
+  background: none;
+  color: inherit;
 }
-.choices > label:has(:checked) {
-  background: var(--yellow);
-  color: #000;
-}
-.choices > label:has(:focus-visible) {
-  outline: 3px solid currentcolor;
-  outline-offset: -9px;
+.choices input:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -6px;
 }
 .choices.colors {
   grid-auto-flow: row;
@@ -474,12 +491,12 @@ input {
   min-height: 54px;
   border: 3px solid transparent;
 }
-.choices.colors > label:has(:checked) {
+.choices.colors > label.chosen {
   border-color: var(--line);
 }
-.choices.colors > label:has(:focus-visible) {
+.choices.colors input:focus-visible {
   outline-color: var(--focus);
-  outline-offset: 1px;
+  outline-offset: 4px;
 }
 
 /* Chips ------------------------------------------------------------------- */

@@ -1,5 +1,5 @@
 use leptos::{prelude::*, task::spawn_local};
-use poker_core::{Action, Cents, CommandError, RuleError, Settings as Saved, Theme};
+use poker_core::{Action, Cents, RuleError, Settings as Saved, Theme};
 
 use crate::{
     components::{
@@ -58,7 +58,7 @@ pub fn Settings() -> impl IntoView {
                 just_saved.set(true);
             }
         }),
-        Err(error) => state.error.set(Some(CommandError::Rule(error))),
+        Err(error) => state.refuse(error),
     };
 
     view! {
@@ -90,12 +90,13 @@ fn ThemeChoice(theme: RwSignal<Theme>) -> impl IntoView {
         (Theme::Dark, text::THEME_DARK),
     ];
     let choices = choices.map(|(choice, name)| {
+        let chosen = move || theme.get() == choice;
         view! {
-            <label>
+            <label class:chosen=chosen>
                 <input
                     type="radio"
                     name="theme"
-                    prop:checked=move || theme.get() == choice
+                    prop:checked=chosen
                     on:change=move |_| theme.set(choice)
                 />
                 {name}

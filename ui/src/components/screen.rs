@@ -1,7 +1,10 @@
-use leptos::{html, prelude::*};
+use leptos::{context::Provider, html, prelude::*};
 
-use super::nav::BottomNav;
-use crate::{state::AppState, text};
+use super::{
+    form::{Form, OtherwiseError},
+    nav::BottomNav,
+};
+use crate::state::AppState;
 
 /// Sets the color of the ground and of the shadows.
 #[derive(Clone, Copy, PartialEq)]
@@ -29,7 +32,9 @@ pub fn Screen(
     children: Children,
 ) -> impl IntoView {
     // An error belongs to the screen it happened on.
-    expect_context::<AppState>().error.set(None);
+    let error = expect_context::<AppState>().error;
+    error.set(None);
+    let form = Form::new(error);
     // The page element may be the one of the last screen, still scrolled.
     let main = NodeRef::<html::Main>::new();
     main.on_load(|main| main.set_scroll_top(0));
@@ -45,37 +50,10 @@ pub fn Screen(
                     <h1>{title}</h1>
                     {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
                 </div>
-                {children()}
+                <Provider value=form>{children()}</Provider>
+                <OtherwiseError form />
             </main>
             {nav.then(|| view! { <BottomNav /> })}
-        </div>
-    }
-}
-
-/// The buttons that save, side by side, under the reason the last try failed.
-/// On a `Screen` they stay in view at the bottom.
-#[component]
-pub fn Actions(
-    /// A line above the buttons, such as `Settings saved.`
-    #[prop(optional, into)]
-    status: Signal<Option<String>>,
-    children: Children,
-) -> impl IntoView {
-    let state = expect_context::<AppState>();
-    let error = move || {
-        let error = state.error.get()?;
-        let message = text::error_message(&error, &state.currency());
-        Some(view! {
-            <p class="note pink error" role="alert">
-                {message}
-            </p>
-        })
-    };
-    view! {
-        <div class="actions">
-            {error}
-            <p class="status" role="status">{status}</p>
-            <div class="buttons">{children()}</div>
         </div>
     }
 }

@@ -85,11 +85,13 @@ inside the app. They need Node 20 or newer and no browser.
 (cd e2e && npm ci)   # once
 ```
 
-Start the emulator, build and install the app as above, then run a script:
+Start the emulator, build and install the app as above, then run the scripts:
 
 ```sh
 node e2e/players.mjs
+node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 ```
 
-It prints `players: passed`, or fails at the step that went wrong. The scripts
-**erase the app's data** first, so they refuse any device but that emulator.
+Each ends with `passed`, or fails at the step that went wrong or as soon as the
+page throws an error. They **erase the app's data** first, so they refuse any
+device but that emulator.
