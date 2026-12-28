@@ -1029,3 +1029,90 @@ fn generated_events_always_add_up() {
         );
     }
 }
+
+#[test]
+fn nobody_has_a_place_before_the_start() {
+    // A single entrant is not a winner yet.
+    for players in [&[ANA][..], &[CARO, ANA, BETO]] {
+        let t = table(EliminationSetup {
+            players: ids(players),
+            ..setup()
+        });
+        let entered: Vec<Standing> = players
+            .iter()
+            .map(|&player| Standing {
+                player: id(player),
+                place: None,
+                prize: 0,
+                net: None,
+            })
+            .collect();
+        assert_eq!(standings(t.event()), entered);
+        assert_eq!(
+            elimination_payouts(t.event()),
+            PayoutList {
+                rows: vec![],
+                bank_keeps: Some(0),
+                sent: 0,
+                to_send: 0,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_clock_that_moves_back_and_forward_loses_no_time() {
+    let mut t = table(setup());
+    t.pay_all();
+    t.at(10 * MINUTE, start());
+    // None of these pause the timer.
+    t.at(0, knock_out(FEDE));
+    t.at(0, resume());
+    t.at(MINUTE, undo());
+    t.at(2 * MINUTE, set_split(&[100]));
+    t.at(14 * MINUTE, knock_out(ELI));
+    assert_eq!(
+        t.view(15 * MINUTE),
+        TimerView {
+            level: 0,
+            remaining_ms: 10 * MINUTE,
+            running: true,
+        }
+    );
+}
+
+#[test]
+fn a_different_winner_clears_exactly_the_changed_ticks() {
+    let mut t = running();
+    t.apply(set_split(&[40, 25, 20, 15])).unwrap();
+    // Dani, Ana, Caro, then Beto in fourth.
+    for player in [FEDE, ELI, BETO, CARO, ANA] {
+        t.apply(knock_out(player)).unwrap();
+    }
+    t.apply(close()).unwrap();
+    for player in [DANI, CARO, BETO] {
+        t.apply(prize_paid(player, true)).unwrap();
+    }
+    t.apply(reopen()).unwrap();
+    t.apply(undo()).unwrap();
+    t.apply(undo()).unwrap();
+    // Now Caro, Ana, Dani, then Beto still in fourth.
+    t.apply(knock_out(DANI)).unwrap();
+    t.apply(knock_out(ANA)).unwrap();
+    t.apply(close()).unwrap();
+    let ticks: Vec<(Id, Option<Cents>)> = t
+        .event()
+        .entrants
+        .iter()
+        .filter_map(|e| Some((e.player, Some(e.prize_paid?))))
+        .collect();
+    assert_eq!(ticks, [(id(BETO), Some(900_000))]);
+    assert_eq!(
+        elimination_payouts(t.event()).rows,
+        [
+            payout(CARO, 2_400_000, false),
+            payout(DANI, 1_200_000, false),
+            payout(BETO, 900_000, true),
+        ]
+    );
+}

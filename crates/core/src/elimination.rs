@@ -135,7 +135,7 @@ pub struct Standing {
 }
 
 /// Players still in, in entry order, then the others, best place first. The
-/// last player left has first place.
+/// last player left has first place once the event has started.
 pub fn standings(e: &Elimination) -> Vec<Standing> {
     let still_in: Vec<Id> = still_in(e).collect();
     let prizes = prizes(pot(e), &e.split);
@@ -149,7 +149,7 @@ pub fn standings(e: &Elimination) -> Vec<Standing> {
         }
     };
     let mut standings: Vec<Standing> = match still_in[..] {
-        [winner] => vec![placed(winner, 1)],
+        [winner] if e.stage != Stage::Setup => vec![placed(winner, 1)],
         _ => still_in
             .iter()
             .map(|&player| Standing {
