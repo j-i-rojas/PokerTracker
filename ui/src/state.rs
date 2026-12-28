@@ -6,8 +6,18 @@ use poker_core::{Action, AppData, Cents, CommandError, Id, RuleError, format_mon
 
 use crate::backend;
 
-/// Takes the result of a saved change to whoever waits for it.
-type Done = oneshot::Sender<Result<(), CommandError>>;
+/// Whoever waits for the result of a change.
+struct Asked {
+    asker: Id,
+    done: oneshot::Sender<Result<(), CommandError>>,
+}
+
+impl Asked {
+    fn answer(self, result: Result<(), CommandError>) {
+        // Only fails if nobody waits any more, and `save` always does.
+        let _ = self.done.send(result);
+    }
+}
 
 /// What every screen shares. Get it with `expect_context::<AppState>()`.
 #[derive(Clone, Copy)]
@@ -15,14 +25,17 @@ pub struct AppState {
     pub data: RwSignal<AppData>,
     /// A change that `save` was asked for is saving or waiting.
     saving: StoredValue<bool>,
-    /// Changes that wait for the one being saved, oldest first. Each may have
-    /// someone waiting for its result.
-    queue: StoredValue<VecDeque<(Action, Option<Done>)>>,
+    /// Changes that wait for the one being saved, oldest first. Ticks have
+    /// nobody who waits for the result.
+    queue: StoredValue<VecDeque<(Action, Option<Asked>)>>,
     /// The changes of `queue` are being saved.
     queue_runs: StoredValue<bool>,
     /// Why the last action of the screen failed, or that of a sheet that is
     /// already closed. `Screen` shows it. Opening a screen or a sheet clears it.
     pub error: RwSignal<Option<CommandError>>,
+    /// Why a tick failed. The sheet that is open shows it too, or it would be
+    /// out of sight behind it.
+    pub tick_error: RwSignal<Option<CommandError>>,
 }
 
 impl AppState {
@@ -33,51 +46,71 @@ impl AppState {
             queue: StoredValue::default(),
             queue_runs: StoredValue::new(false),
             error: RwSignal::new(None),
+            tick_error: RwSignal::new(None),
         }
     }
 
     /// Saves a change made on a screen. Returns whether it was saved: if not,
-    /// `error` says why, and what was typed must stay. In a sheet, use
+    /// an error says why, and what was typed must stay. In a sheet, use
     /// `SheetHandle::save` instead: the sheet may be gone when this finishes.
     pub async fn run(&self, action: Action) -> bool {
-        let Some(result) = self.save(action).await else {
-            return false;
-        };
-        let saved = result.is_ok();
-        self.error.set(result.err());
-        saved
+        match self.save(action, Id::new_v4()).await {
+            None => false,
+            Some(Ok(())) => {
+                // Had a tick failed since this was asked for, it would not have
+                // been saved. So these errors were there to see before.
+                self.forget_errors();
+                true
+            }
+            Some(Err(error)) => {
+                self.error.set(Some(error));
+                false
+            }
+        }
     }
 
     /// Saves a change and shows the new data, after any ticks still being
-    /// saved. Does nothing and returns `None` while another change like this
-    /// one is saving or waiting, so a double tap counts once.
-    pub async fn save(&self, action: Action) -> Option<Result<(), CommandError>> {
+    /// saved. If one of those fails, this change is not sent, and gets the error
+    /// of the tick: it may rely on it, and would take its error out of sight.
+    ///
+    /// Does nothing and returns `None` while another change like this one is
+    /// saving or waiting, so a double tap counts once. Also returns `None` if it
+    /// is dropped with `drop_waiting(asker)`.
+    pub async fn save(&self, action: Action, asker: Id) -> Option<Result<(), CommandError>> {
         if self.saving.get_value() {
             return None;
         }
         self.saving.set_value(true);
         let (done, result) = oneshot::channel();
-        self.add_to_queue(action, Some(done));
-        // The queue always answers.
+        self.add_to_queue(action, Some(Asked { asker, done }));
         let result = result.await.ok();
         self.saving.set_value(false);
         result
     }
 
+    /// Drops the change that `asker` wants saved, if it still waits its turn.
+    /// One that is being saved is left alone.
+    pub fn drop_waiting(&self, asker: Id) {
+        self.queue.update_value(|queue| {
+            queue.retain(|(_, asked)| asked.as_ref().is_none_or(|asked| asked.asker != asker));
+        });
+    }
+
     /// Saves a change made on a screen after those already being saved, so that
     /// none is lost however quickly they come. For ticks and the like: a double
-    /// tap must be harmless, since both count. If one fails, `error` says why
-    /// until the user makes another change, and the rest are still saved.
+    /// tap must be harmless, since both count. If one fails, `tick_error` says
+    /// why until the user makes another change. The ticks after it are still
+    /// saved, but not what waits in `save`.
     pub fn save_in_turn(self, action: Action) {
         if !self.queue_runs.get_value() {
-            self.error.set(None);
+            self.forget_errors();
         }
         self.add_to_queue(action, None);
     }
 
-    fn add_to_queue(self, action: Action, done: Option<Done>) {
+    fn add_to_queue(self, action: Action, asked: Option<Asked>) {
         self.queue
-            .update_value(|queue| queue.push_back((action, done)));
+            .update_value(|queue| queue.push_back((action, asked)));
         if !self.queue_runs.get_value() {
             self.queue_runs.set_value(true);
             spawn_local(self.save_queue());
@@ -86,20 +119,39 @@ impl AppState {
 
     async fn save_queue(self) {
         let next = || self.queue.try_update_value(VecDeque::pop_front).flatten();
-        while let Some((action, done)) = next() {
+        while let Some((action, asked)) = next() {
             let result = backend::apply(action).await;
             let result = result.map(|data| self.data.set(data));
-            match done {
-                // Only fails if nobody waits any more, and `save` always does.
-                Some(done) => drop(done.send(result)),
-                None => {
-                    if let Err(error) = result {
-                        self.error.set(Some(error));
-                    }
+            match (asked, result) {
+                (Some(asked), result) => asked.answer(result),
+                (None, Ok(())) => {}
+                (None, Err(error)) => {
+                    self.tick_error.set(Some(error.clone()));
+                    self.refuse_waiting(&error);
                 }
             }
         }
         self.queue_runs.set_value(false);
+    }
+
+    /// Answers whoever waits in `save` with the `error` of a tick, and leaves
+    /// only ticks in the queue.
+    fn refuse_waiting(self, error: &CommandError) {
+        let queue = self.queue.try_update_value(std::mem::take);
+        for (action, asked) in queue.unwrap_or_default() {
+            match asked {
+                Some(asked) => asked.answer(Err(error.clone())),
+                None => self
+                    .queue
+                    .update_value(|queue| queue.push_back((action, None))),
+            }
+        }
+    }
+
+    /// For a screen or sheet that opens, and for a new change by the user.
+    pub fn forget_errors(&self) {
+        self.error.set(None);
+        self.tick_error.set(None);
     }
 
     /// Shows why a change made on a screen was not even sent.

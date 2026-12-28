@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use leptos::{context::Provider, ev::Event, html, prelude::*, task::spawn_local};
-use poker_core::{Action, CommandError, RuleError};
+use poker_core::{Action, CommandError, Id, RuleError};
 use wasm_bindgen::prelude::*;
 
 use super::{
@@ -27,6 +27,8 @@ pub struct SheetHandle {
     state: AppState,
     form: Form,
     on_close: Callback<()>,
+    /// Says which changes are from this sheet.
+    id: Id,
     /// Gone once the sheet is.
     alive: StoredValue<()>,
 }
@@ -42,7 +44,7 @@ impl SheetHandle {
     /// is gone, so it may use the sheet's own signals.
     pub fn save_then(self, action: Action, then: impl FnOnce() + 'static) {
         spawn_local(async move {
-            let Some(result) = self.state.save(action).await else {
+            let Some(result) = self.state.save(action, self.id).await else {
                 return;
             };
             match result {
@@ -84,19 +86,27 @@ pub fn Sheet<V: IntoView + 'static>(
     /// Enter, or a `Button` without `on_click`.
     #[prop(optional, into)]
     on_submit: Option<Callback<SheetHandle>>,
+    /// Closing it also takes back what it asked to save, if that still waits
+    /// for its turn. Otherwise it is saved all the same.
+    #[prop(optional)]
+    cancels: bool,
     children: impl FnOnce(SheetHandle) -> V + Send + 'static,
 ) -> impl IntoView {
     view_changed();
     on_cleanup(view_changed);
     let state = expect_context::<AppState>();
-    state.error.set(None);
+    state.forget_errors();
     let form = Form::new(RwSignal::new(None));
     let sheet = SheetHandle {
         state,
         form,
         on_close,
+        id: Id::new_v4(),
         alive: StoredValue::new(()),
     };
+    if cancels {
+        on_cleanup(move || state.drop_waiting(sheet.id));
+    }
     let dialog = NodeRef::<html::Dialog>::new();
     dialog.on_load(|dialog| {
         // Only fails for a dialog that is open or not on the page. This one is
@@ -153,7 +163,8 @@ const CONFIRM_DELAY: Duration = Duration::from_millis(500);
 /// happen, and `on_confirm` does it with `sheet.save(...)`.
 ///
 /// It can appear under a finger that is tapping twice, so its button does
-/// nothing at first.
+/// nothing at first. Closing it cancels, unless the change is already being
+/// saved.
 #[component]
 pub fn Confirm(
     #[prop(into)] title: Signal<String>,
@@ -164,7 +175,7 @@ pub fn Confirm(
     children: Children,
 ) -> impl IntoView {
     view! {
-        <Sheet title on_close let:sheet>
+        <Sheet title on_close cancels=true let:sheet>
             <p>{children()}</p>
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=move |_| sheet.close()>

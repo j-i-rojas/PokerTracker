@@ -78,9 +78,9 @@ pub fn Screen(
 ) -> impl IntoView {
     view_changed();
     // An error belongs to the screen it happened on.
-    let error = expect_context::<AppState>().error;
-    error.set(None);
-    let form = Form::new(error);
+    let state = expect_context::<AppState>();
+    state.forget_errors();
+    let form = Form::new(state.error);
     // The page element may be the one of the last screen, still scrolled.
     let main = NodeRef::<html::Main>::new();
     main.on_load(|main| main.set_scroll_top(0));

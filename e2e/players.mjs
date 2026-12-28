@@ -83,6 +83,8 @@ try {
   await closeApp({ device, page });
   console.log("players: passed");
 } catch (error) {
+  // First, since disconnecting can hang.
+  console.error(error);
+  process.exitCode = 1;
   await disconnect(device);
-  throw error;
 }

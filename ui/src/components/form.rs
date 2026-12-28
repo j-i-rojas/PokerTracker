@@ -74,7 +74,8 @@ fn ErrorNote(form: Form) -> impl IntoView {
         }
     });
     move || {
-        let message = text::error_message(&form.error.get()?, &state.currency());
+        let error = form.error.get().or_else(|| state.tick_error.get())?;
+        let message = text::error_message(&error, &state.currency());
         Some(view! {
             <p class="note pink" role="alert" node_ref=note>
                 {message}

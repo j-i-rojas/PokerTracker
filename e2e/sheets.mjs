@@ -182,6 +182,8 @@ try {
   await closeApp({ device, page });
   console.log("sheets: passed");
 } catch (error) {
+  // First, since disconnecting can hang.
+  console.error(error);
+  process.exitCode = 1;
   await disconnect(device);
-  throw error;
 }

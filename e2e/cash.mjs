@@ -116,6 +116,23 @@ async function seatMany() {
   return (await load()).players.map((player) => player.name);
 }
 
+const settle = () => page.waitForTimeout(SETTLE);
+
+/** A closed game on its payouts page, with both ticks being saved. */
+async function closedWithTicks(saves) {
+  const each = [0, 0, 0, 2];
+  const seats = { Ana: [TEN], Beto: [TEN], Caro: [TEN] };
+  await startGame({ seats, counts: { Ana: each, Beto: each, Caro: each } });
+  await send({ CloseCashGame: { game: (await game()).id } });
+  await page.reload();
+  await heading("Ana pays out");
+  await changeSaves(page, saves);
+  await settle();
+  await page.evaluate(() => {
+    for (const row of document.querySelectorAll("label.tick")) row.click();
+  });
+}
+
 const TEN = 1_000_000;
 const ALL_IN = { Ana: [TEN], Beto: [TEN, TEN], Caro: [TEN], Dani: [TEN] };
 
@@ -568,18 +585,7 @@ const cases = {
   },
 
   async reopenWhileTicking() {
-    const each = [0, 0, 0, 2];
-    const seats = { Ana: [TEN], Beto: [TEN], Caro: [TEN] };
-    await startGame({ seats, counts: { Ana: each, Beto: each, Caro: each } });
-    await send({ CloseCashGame: { game: (await game()).id } });
-    await page.reload();
-    await heading("Ana pays out");
-    await button("Reopen game").waitFor();
-    await changeSaves(page, { delay: 1_500 });
-    await page.waitForTimeout(SETTLE);
-    await page.evaluate(() => {
-      for (const row of document.querySelectorAll("label.tick")) row.click();
-    });
+    await closedWithTicks({ delay: 1_500 });
     await button("Reopen game").click();
     // Twice, but it counts once.
     await doubleTap(page, inSheet("Reopen game"), { gap: 100 });
@@ -590,6 +596,79 @@ const cases = {
     const sent = await page.evaluate(() => window.saves.map((save) => Object.keys(save)[0]));
     assert.deepEqual(sent, ["SetPayoutPaid", "SetPayoutPaid", "ReopenCashGame"]);
     assert.equal(await page.getByRole("alert").count(), 0);
+  },
+
+  async failedTickStopsReopen() {
+    await closedWithTicks({ delay: 2_500, error: { Storage: "disk_full" }, failures: 1 });
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await sheet().getByRole("alert").getByText("The phone is full").waitFor();
+    await sheet().getByText("Reopen this game?").waitFor();
+    // The other tick is still saved.
+    await page.getByText("$10,000 of $20,000 sent").waitFor();
+    await settle();
+    assert.equal((await game()).closed, true, "not reopened");
+    // Once the sheet is gone, the screen still says why.
+    await inSheet("Cancel").click();
+    await noSheet();
+    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await heading("Friday night");
+    assert.deepEqual((await game()).seats.map((seat) => seat.paid), [null, null, TEN]);
+  },
+
+  async failedTickStopsNewGame() {
+    await closedWithTicks({ delay: 3_000, error: { Storage: "disk_full" }, failures: 1 });
+    await page.goBack();
+    await button("New game").click();
+    await field("Bank").selectOption({ label: "Ana" });
+    await button("Start game").click();
+    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await heading("New cash game");
+    // Longer than the other tick and the new game would take.
+    await page.waitForTimeout(8_000);
+    assert.equal((await load()).cash_games.length, 1, "not started");
+    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await button("Start game").click();
+    await see("Ana is the bank");
+    assert.equal((await load()).cash_games.length, 2);
+  },
+
+  async cancelledReopen() {
+    await closedWithTicks({ delay: 2_500 });
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await inSheet("Cancel").click();
+    await noSheet();
+    await see("$20,000 of $20,000 sent");
+    await page.waitForTimeout(3_000);
+    assert.equal((await game()).closed, true, "it was still waiting");
+    const sent = () => page.evaluate(() => window.saves.map((save) => Object.keys(save)[0]));
+    assert.deepEqual(await sent(), ["SetPayoutPaid", "SetPayoutPaid"]);
+
+    // One that was cancelled is not in the way of the next.
+    await page.evaluate(() => {
+      for (const row of document.querySelectorAll("label.tick")) row.click();
+    });
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await page.keyboard.press("Escape");
+    await noSheet();
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await heading("Friday night");
+
+    // One that already runs is not stopped.
+    await send({ CloseCashGame: { game: (await game()).id } });
+    await page.reload();
+    await heading("Ana pays out");
+    await changeSaves(page, { delay: SLOW });
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await inSheet("Cancel").click();
+    await heading("Friday night");
+    assert.equal((await game()).closed, false);
   },
 
   async bankThatDoesNotPlay() {
@@ -720,6 +799,8 @@ try {
   await closeApp({ device, page });
   console.log("cash: passed");
 } catch (error) {
+  // First, since disconnecting can hang.
+  console.error(error);
+  process.exitCode = 1;
   await disconnect(device);
-  throw error;
 }

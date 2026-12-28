@@ -5,7 +5,7 @@ use poker_core::{Action, CashGame, CashTourney as Tourney, Id, LeaderRow, Scope,
 use super::{
     board::{LeaderCard, PlayerLine},
     cash_setup::setup_in,
-    shared::{GameLine, GameRow, day_below, game_title, go_back, newest_first, with_tourney},
+    shared::{GameLine, GameRow, ItemPage, day_below, game_title, newest_first, with_tourney},
 };
 use crate::{
     clock,
@@ -296,8 +296,9 @@ fn EditSheet(
 #[component]
 fn DeleteSheet(tourney: Memo<Tourney>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let Tourney { id, name } = tourney.get_untracked();
+    let page = expect_context::<ItemPage>();
     let delete = move |sheet: SheetHandle| {
-        sheet.save_then(Action::DeleteCashTourney { id }, || go_back(1));
+        sheet.save_then(Action::DeleteCashTourney { id }, move || page.leave(1));
     };
     view! {
         <Confirm

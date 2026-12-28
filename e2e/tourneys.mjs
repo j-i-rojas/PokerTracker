@@ -394,6 +394,66 @@ const cases = {
     assert.deepEqual(await tourneys(), { "Monday night": "Summer" });
   },
 
+  async deletedWhileShown() {
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", { Ana: [100, 100] }, { tourney: summer });
+    await openTourney("Summer");
+    await changeSaves(page, { delay: 2_000 });
+    // Cancelling doesn't stop a delete that is already being saved.
+    await button("Edit").click();
+    await inSheet("Delete tourney").click();
+    await inSheet("Delete tourney").click();
+    await inSheet("Cancel").click();
+    await noSheet();
+    await see("This tourney isn't here");
+    await button("Go to Tourneys").click();
+    await heading("Tourneys");
+
+    await goTo("Games");
+    await link(/^Friday night/).click();
+    await button("Edit").click();
+    await button("Delete game").click();
+    await inSheet("Delete game").click();
+    await inSheet("Cancel").click();
+    await see("This game isn't here");
+    await button("Go to Games").click();
+    await heading("Games");
+
+    await goTo("Players");
+    await changeSaves(page, { delay: 3_000 });
+    await button("Edit Dani").click();
+    await inSheet("Delete player").click();
+    await inSheet("Delete player").click();
+    await inSheet("Cancel").click();
+    await noSheet();
+    await link(/^Dani/).click();
+    await heading("Dani");
+    await see("This player isn't here");
+  },
+
+  async deletedOnPurpose() {
+    // The page goes away without saying first that it isn't here.
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: summer });
+    await openTourney("Summer");
+    await page.evaluate(() => {
+      window.flashed = false;
+      const look = () => (window.flashed ||= document.body.textContent.includes("isn't here"));
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+    });
+    await button("Edit").click();
+    await inSheet("Delete tourney").click();
+    await inSheet("Delete tourney").click();
+    await heading("Tourneys");
+    await goTo("Games");
+    await link(/^Friday night/).click();
+    await button("Edit").click();
+    await button("Delete game").click();
+    await inSheet("Delete game").click();
+    await heading("Games");
+    assert.equal(await page.evaluate(() => window.flashed), false);
+  },
+
   async names() {
     await makeTourney("Summer");
     await openTourney("Summer");
@@ -587,6 +647,8 @@ try {
   await closeApp({ device, page });
   console.log("tourneys: passed");
 } catch (error) {
+  // First, since disconnecting can hang.
+  console.error(error);
+  process.exitCode = 1;
   await disconnect(device);
-  throw error;
 }

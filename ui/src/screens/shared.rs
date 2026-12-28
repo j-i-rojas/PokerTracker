@@ -68,11 +68,26 @@ pub fn use_replace() -> impl Fn(&str) + Clone {
     }
 }
 
+/// The page of a game, a tourney or a player, in the context of what it shows.
+#[derive(Clone, Copy)]
+pub struct ItemPage {
+    leaving: StoredValue<bool>,
+}
+
+impl ItemPage {
+    /// Goes back `screens` after deleting what the page is about. Until it is
+    /// gone, the page keeps what it showed.
+    pub fn leave(self, screens: i32) {
+        self.leaving.set_value(true);
+        go_back(screens);
+    }
+}
+
 /// Shows what `find` gets for the ID in the address, or `missing` if there is
-/// none. If it is deleted, the screen keeps what it last showed until it is left.
+/// none, also when it is deleted while the page is showing.
 fn with_id<T, V, M>(
     find: fn(&AppData, Id) -> Option<T>,
-    show: impl Fn(Memo<T>) -> V + Send + 'static,
+    show: impl Fn(Memo<T>) -> V + Clone + Send + 'static,
     missing: fn() -> M,
 ) -> impl IntoView
 where
@@ -83,6 +98,10 @@ where
     let state = expect_context::<AppState>();
     let params = use_params_map();
     let id = Memo::new(move |_| params.read().get("id")?.parse::<Id>().ok());
+    let page = ItemPage {
+        leaving: StoredValue::new(false),
+    };
+    provide_context(page);
     move || {
         let id = id.get();
         let find = move |data: &AppData| find(data, id?);
@@ -92,13 +111,33 @@ where
         let item = Memo::new(move |last: Option<&T>| {
             find(&state.data.read()).unwrap_or_else(|| last.unwrap_or(&first).clone())
         });
-        show(item).into_any()
+        let is_gone = RwSignal::new(false);
+        Effect::new(move || {
+            if find(&state.data.read()).is_none() {
+                // First whoever deleted it may leave, which needs its sheet.
+                // By then the page may be gone.
+                request_animation_frame(move || {
+                    if page.leaving.try_get_value() == Some(false) {
+                        is_gone.try_set(true);
+                    }
+                });
+            }
+        });
+        let show = show.clone();
+        (move || {
+            if is_gone.get() {
+                missing().into_any()
+            } else {
+                show(item).into_any()
+            }
+        })
+        .into_any()
     }
 }
 
 /// `with_id` for a cash game.
 pub fn with_game<V: IntoView + 'static>(
-    show: impl Fn(Memo<CashGame>) -> V + Send + 'static,
+    show: impl Fn(Memo<CashGame>) -> V + Clone + Send + 'static,
 ) -> impl IntoView {
     let find = |data: &AppData, id| {
         let mut all = data.cash_games.iter();
@@ -109,7 +148,7 @@ pub fn with_game<V: IntoView + 'static>(
 
 /// `with_id` for a player.
 pub fn with_player<V: IntoView + 'static>(
-    show: impl Fn(Memo<Player>) -> V + Send + 'static,
+    show: impl Fn(Memo<Player>) -> V + Clone + Send + 'static,
 ) -> impl IntoView {
     let find = |data: &AppData, id| {
         let mut all = data.players.iter();
@@ -132,7 +171,7 @@ pub fn with_player<V: IntoView + 'static>(
 
 /// `with_id` for a cash tourney.
 pub fn with_tourney<V: IntoView + 'static>(
-    show: impl Fn(Memo<CashTourney>) -> V + Send + 'static,
+    show: impl Fn(Memo<CashTourney>) -> V + Clone + Send + 'static,
 ) -> impl IntoView {
     let find = |data: &AppData, id| {
         let mut all = data.cash_tourneys.iter();

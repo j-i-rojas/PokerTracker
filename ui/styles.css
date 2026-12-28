@@ -697,7 +697,7 @@ button.open {
   box-shadow: none;
   text-align: left;
 }
-.open small {
+button.open small {
   text-decoration: underline;
 }
 

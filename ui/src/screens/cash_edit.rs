@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use poker_core::{Action, CashGame, Cents, ChipKind, RuleError, cash_summary};
 
-use super::shared::{game_title, go_back, title_and_day, with_game};
+use super::shared::{ItemPage, game_title, title_and_day, with_game};
 use crate::{
     components::{
         Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipIcon, Confirm, DateInput,
@@ -237,9 +237,10 @@ fn BankSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl
 #[component]
 fn DeleteSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let id = game.read_untracked().id;
+    let page = expect_context::<ItemPage>();
     let delete = move |sheet: SheetHandle| {
         // Past the game's own screen, which has nothing to show any more.
-        sheet.save_then(Action::DeleteCashGame { game: id }, || go_back(2));
+        sheet.save_then(Action::DeleteCashGame { game: id }, move || page.leave(2));
     };
     view! {
         <Confirm
