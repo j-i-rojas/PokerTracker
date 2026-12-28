@@ -143,6 +143,24 @@ const cases = {
     await button("Save settings").click();
     await page.getByText("Settings saved").waitFor();
   },
+
+  async leftAfterBlankAmount() {
+    // Between refusing and going to the marked field there is one frame, so the
+    // moment to leave has to be hit. A panic ends the script.
+    for (let wait = 0; wait <= 16; wait += 2) {
+      await goTo("Settings");
+      await page.getByLabel("Usual buy-in").fill("");
+      await page.evaluate(async (wait) => {
+        const named = (selector, name) =>
+          [...document.querySelectorAll(selector)].find((el) => el.textContent === name);
+        await new Promise(requestAnimationFrame);
+        named("button", "Save settings").click();
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        named("nav a", "Players").click();
+      }, wait);
+      await page.getByRole("heading", { name: "Players", exact: true }).waitFor();
+    }
+  },
 };
 
 const chosen = process.argv.slice(2);

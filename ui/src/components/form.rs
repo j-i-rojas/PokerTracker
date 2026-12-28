@@ -60,9 +60,9 @@ fn ErrorNote(form: Form) -> impl IntoView {
     let note = NodeRef::<html::P>::new();
     Effect::new(move || {
         if form.has_bad_amount() {
-            // Once the fields are marked.
+            // Once the fields are marked. By then the screen may be gone.
             request_animation_frame(move || {
-                if let Some(note) = note.get_untracked() {
+                if let Some(note) = note.try_get_untracked().flatten() {
                     focus_first_bad_field(&note);
                 }
             });
