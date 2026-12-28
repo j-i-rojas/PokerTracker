@@ -1,0 +1,106 @@
+use crate::{Cents, ChipKind, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_NAME_CHARS, RuleError};
+
+const SEPARATORS: [char; 2] = ['.', ','];
+
+/// Parses a typed amount such as `10000`, `10.000` or `1,234.50`. The last
+/// separator marks decimals only when one or two digits follow it; otherwise
+/// separators group thousands.
+pub fn parse_money(text: &str) -> Result<Cents, RuleError> {
+    parse_cents(text.trim()).ok_or(RuleError::BadAmount)
+}
+
+fn parse_cents(text: &str) -> Option<Cents> {
+    let (whole, decimal) = match text.rfind(SEPARATORS) {
+        Some(at) if matches!(text.len() - at - 1, 1 | 2) => {
+            let separator = text[at..].chars().next();
+            (&text[..at], separator.map(|c| (c, &text[at + 1..])))
+        }
+        _ => (text, None),
+    };
+
+    let grouping = whole.chars().find(|c| SEPARATORS.contains(c));
+    let digits = match grouping {
+        None => whole.to_string(),
+        Some(grouping) => {
+            if decimal.is_some_and(|(separator, _)| separator == grouping) {
+                return None;
+            }
+            let mut groups = whole.split(grouping);
+            let first = groups.next()?;
+            if !(1..=3).contains(&first.len()) || !groups.all(|group| group.len() == 3) {
+                return None;
+            }
+            whole.replace(grouping, "")
+        }
+    };
+
+    let cents = number(&digits)?.checked_mul(100)?;
+    match decimal {
+        None => Some(cents),
+        Some((_, fraction)) => {
+            let scale = if fraction.len() == 1 { 10 } else { 1 };
+            cents.checked_add(number(fraction)? * scale)
+        }
+    }
+}
+
+/// A non-empty run of ASCII digits that fits in an `i64`.
+fn number(digits: &str) -> Option<i64> {
+    // `parse` alone would accept a sign.
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Formats an amount as `$10,000` or `$10.50`, with `−` before negative ones.
+pub fn format_money(cents: Cents, symbol: &str) -> String {
+    let sign = if cents < 0 { "−" } else { "" };
+    let absolute = cents.unsigned_abs();
+
+    let units = (absolute / 100).to_string();
+    let mut grouped = String::new();
+    for (i, digit) in units.chars().enumerate() {
+        if i > 0 && (units.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+
+    match absolute % 100 {
+        0 => format!("{sign}{symbol}{grouped}"),
+        fraction => format!("{sign}{symbol}{grouped}.{fraction:02}"),
+    }
+}
+
+/// Like [`format_money`], with `+` before positive amounts.
+pub fn format_signed(cents: Cents, symbol: &str) -> String {
+    let sign = if cents > 0 { "+" } else { "" };
+    format!("{sign}{}", format_money(cents, symbol))
+}
+
+/// Checks a chip set: how many chips, their names, colors and values, and that
+/// every value is a multiple of the smallest.
+pub fn check_chip_set(chips: &[ChipKind]) -> Result<(), RuleError> {
+    if chips.len() > MAX_CHIP_KINDS || !chips.iter().all(is_valid_chip) {
+        return Err(RuleError::BadChipSet);
+    }
+    let smallest = chips
+        .iter()
+        .map(|chip| chip.value)
+        .min()
+        .ok_or(RuleError::BadChipSet)?;
+    if chips.iter().any(|chip| chip.value % smallest != 0) {
+        return Err(RuleError::ChipValuesNotMultiples);
+    }
+    Ok(())
+}
+
+fn is_valid_chip(chip: &ChipKind) -> bool {
+    let name = chip.name.trim().chars().count();
+    let color = chip
+        .color
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    (1..=MAX_NAME_CHARS).contains(&name) && color && (1..=MAX_CHIP_VALUE).contains(&chip.value)
+}
