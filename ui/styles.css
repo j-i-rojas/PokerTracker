@@ -1,0 +1,607 @@
+/* The look comes from docs/superpowers/specs/mockups/poker-screens.html. */
+
+@font-face {
+  font-family: Archivo;
+  src: url("/fonts/Archivo.woff2") format("woff2");
+  font-weight: 400 900;
+  font-stretch: 100% 125%;
+}
+
+/* Colors ------------------------------------------------------------------ */
+
+:root {
+  color-scheme: light;
+  --line: #000;
+  --card: #fff;
+  --fg: #000;
+  --dim: #e3e3e3;
+  --focus: #0019b0;
+  --cash: #19b36b;
+  --elimination: #ff6b3d;
+  --board: #7cc4ff;
+  --cash-shadow: #000;
+  --elimination-shadow: #000;
+  --board-shadow: #000;
+
+  /* The same in both themes, always under black text. */
+  --yellow: #ffd60a;
+  --pink: #ff9ed2;
+  --green: #b8f5c9;
+  --red: #ffd0d0;
+}
+
+/* The dark colors appear twice: for phones set to dark, and for people who
+   chose dark in Settings. Keep both the same. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --line: #f5f5f5;
+    --card: #151515;
+    --fg: #fff;
+    --dim: #333;
+    --focus: #7cc4ff;
+    --cash: #04351f;
+    --elimination: #4d1507;
+    --board: #0a2a52;
+    --cash-shadow: #19b36b;
+    --elimination-shadow: #ff6b3d;
+    --board-shadow: #7cc4ff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --line: #f5f5f5;
+  --card: #151515;
+  --fg: #fff;
+  --dim: #333;
+  --focus: #7cc4ff;
+  --cash: #04351f;
+  --elimination: #4d1507;
+  --board: #0a2a52;
+  --cash-shadow: #19b36b;
+  --elimination-shadow: #ff6b3d;
+  --board-shadow: #7cc4ff;
+}
+
+.cash {
+  --ground: var(--cash);
+  --shadow: var(--cash-shadow);
+}
+.elimination {
+  --ground: var(--elimination);
+  --shadow: var(--elimination-shadow);
+}
+.board {
+  --ground: var(--board);
+  --shadow: var(--board-shadow);
+}
+
+/* Page -------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--cash);
+  color: var(--fg);
+  font-family: Archivo, system-ui, sans-serif;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1,
+.sheet h2 {
+  font-size: 27px;
+  line-height: 1.05;
+  font-weight: 900;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+}
+h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+b {
+  font-weight: 800;
+}
+small {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.screen {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+}
+.screen > main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px;
+  /* Keeps a focused field out from under the actions. */
+  scroll-padding: 20px 0 110px;
+}
+.screen > main > * {
+  flex: none;
+}
+.sub {
+  font-weight: 600;
+  margin-top: 5px;
+}
+
+.leader .big {
+  margin-top: 4px;
+}
+.leader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.help {
+  font-size: 14px;
+  font-weight: 500;
+}
+hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 3px solid var(--line);
+}
+
+/* The page's main buttons, always in view at its bottom. */
+.actions {
+  display: grid;
+  gap: 12px;
+}
+.actions > .status {
+  font-weight: 600;
+}
+.actions > .status:empty {
+  display: none;
+}
+.actions > .buttons {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 4px 4px 0;
+}
+.screen > main > .actions {
+  position: sticky;
+  bottom: -20px;
+  margin: auto -16px -20px;
+  padding: 10px 16px 12px;
+  background: var(--ground);
+}
+/* A sheet shows its own errors. */
+body:has(dialog[open]) .screen > main > .actions > .error,
+body:has(dialog[open]) .screen > main > .error {
+  display: none;
+}
+
+nav {
+  flex: none;
+  display: grid;
+  /* Equal, unless large text makes a name need more. */
+  grid-template-columns: repeat(4, minmax(min-content, 1fr));
+  overflow-wrap: normal;
+  background: var(--card);
+  border-top: 3px solid var(--line);
+}
+nav a {
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+nav a[aria-current="page"] {
+  background: var(--line);
+  color: var(--card);
+}
+nav a:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -6px;
+}
+
+/* Little height, as with the keyboard open: the actions scroll with the rest
+   instead of covering it. This must not depend on which field has the focus. A
+   tap on a button takes the focus away first, and the button would move from
+   under the finger. */
+@media (max-height: 600px) {
+  .screen > main > .actions {
+    position: static;
+  }
+}
+/* A phone on its side with the keyboard open. */
+@media (max-height: 240px) {
+  nav {
+    display: none;
+  }
+}
+
+/* Cards and rows ---------------------------------------------------------- */
+
+.card {
+  background: var(--card);
+  border: 3px solid var(--line);
+  box-shadow: 5px 5px 0 var(--shadow);
+}
+.card.pad {
+  padding: 12px;
+}
+.yellow,
+.pink {
+  color: #000;
+}
+.yellow {
+  background: var(--yellow);
+}
+.pink {
+  background: var(--pink);
+}
+.big {
+  font-size: 30px;
+  font-weight: 900;
+  font-stretch: 120%;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.big.long {
+  font-size: 19px;
+  font-stretch: 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 54px;
+  padding: 6px 12px;
+  border-bottom: 3px solid var(--line);
+}
+.row:last-child {
+  border-bottom: 0;
+}
+/* When there is no room for both, the end goes below, still at the right. */
+.row > .start {
+  flex: 1 1 128px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.row > .end {
+  margin-left: auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.place {
+  flex: none;
+  min-width: 24px;
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.amount {
+  padding: 4px 7px;
+  font-weight: 800;
+  background: var(--dim);
+}
+.amount.up {
+  color: #000;
+  background: var(--green);
+}
+.amount.down {
+  color: #000;
+  background: var(--red);
+}
+
+.note {
+  border: 3px solid var(--line);
+  padding: 12px;
+  font-weight: 700;
+}
+
+/* Buttons ----------------------------------------------------------------- */
+
+button {
+  min-height: 48px;
+  padding: 4px 10px;
+  border: 3px solid var(--line);
+  border-radius: 0;
+  background: var(--yellow);
+  box-shadow: 4px 4px 0 var(--shadow);
+  color: #000;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+}
+button.plain {
+  background: var(--card);
+  color: var(--fg);
+}
+button.danger {
+  background: var(--pink);
+}
+button.small {
+  min-width: 48px;
+  box-shadow: 2px 2px 0 var(--shadow);
+}
+button:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+button.small:active {
+  transform: translate(2px, 2px);
+}
+button:disabled {
+  background: #d6d6d6;
+  color: #444;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Fields ------------------------------------------------------------------ */
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.field > label {
+  font-weight: 600;
+}
+input {
+  width: 100%;
+  min-height: 48px;
+  /* Room for the focus ring, and for the hint below an amount. */
+  scroll-margin: 8px 0 32px;
+  padding: 0 10px;
+  border: 3px solid var(--line);
+  border-radius: 0;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 800;
+}
+.money > input {
+  text-align: right;
+}
+.money > .hint {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+}
+.money > .hint.bad {
+  justify-self: end;
+  padding: 2px 6px;
+  color: #000;
+  background: var(--pink);
+}
+.row .money {
+  width: 132px;
+  gap: 2px;
+}
+.sheet .money > input {
+  min-height: 70px;
+  font-size: 34px;
+  font-weight: 900;
+}
+.sheet .money > .hint {
+  font-size: 16px;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One choice of a few, side by side. The radio covers its label unseen. */
+.choices {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.choices > label {
+  position: relative;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  font-weight: 800;
+  text-align: center;
+}
+.choices > label + label {
+  border-left: 3px solid var(--line);
+}
+.choices input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+.choices > label:has(:checked) {
+  background: var(--yellow);
+  color: #000;
+}
+.choices > label:has(:focus-visible) {
+  outline: 3px solid currentcolor;
+  outline-offset: -9px;
+}
+.choices.colors {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.choices.colors > label {
+  min-height: 54px;
+  border: 3px solid transparent;
+}
+.choices.colors > label:has(:checked) {
+  border-color: var(--line);
+}
+.choices.colors > label:has(:focus-visible) {
+  outline-color: var(--focus);
+  outline-offset: 1px;
+}
+
+/* Chips ------------------------------------------------------------------- */
+
+.chip {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--line);
+  border-radius: 50%;
+  background: repeating-conic-gradient(#fff 0 20deg, var(--chip) 20deg 60deg);
+}
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: var(--chip);
+}
+.chip.labeled {
+  width: 66px;
+  height: 66px;
+}
+.chip.labeled::after {
+  content: none;
+}
+.chip > span {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 3px solid #000;
+  border-radius: 50%;
+  background: #fff;
+  color: #000;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+/* Part of a row that opens something. */
+button.open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+}
+button.open small {
+  text-decoration: underline;
+}
+
+/* Sheets ------------------------------------------------------------------ */
+
+.sheet {
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-top: 3px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+.sheet > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px 18px 18px 16px;
+}
+.sheet header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sheet h2 {
+  align-self: center;
+}
+.sheet h2:focus {
+  outline: none;
+}
+.sheet header button {
+  flex: none;
+  font-size: 24px;
+  line-height: 1;
+}
+
+/* Motion ------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: no-preference) {
+  button {
+    transition:
+      transform 60ms,
+      box-shadow 60ms;
+  }
+  .sheet {
+    animation: rise 140ms ease-out;
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(32px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active,
+  button.small:active {
+    transform: none;
+  }
+}

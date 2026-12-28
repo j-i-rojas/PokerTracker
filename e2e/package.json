@@ -1,0 +1,11 @@
+{
+  "name": "poker-tracker-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "players": "node players.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,369 @@
+use leptos::{prelude::*, task::spawn_local};
+use poker_core::{Action, AppData, Cents, Id, Scope, format_signed, leaderboard};
+use uuid::Uuid;
+
+use crate::{
+    components::{
+        Actions, Amount, Big, Button, ButtonKind, Card, CardColor, ChipIcon, Confirm, Empty, Row,
+        Screen, Section, Sheet, TextInput,
+    },
+    state::AppState,
+    text,
+};
+
+/// The color of the chip beside the leader, from the mockups.
+const LEADER_CHIP: &str = "#0a58ff";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    Add,
+    Edit(Id),
+    Delete(Id),
+}
+
+/// A player as listed. Those without a counted game have no `result`.
+#[derive(Clone, PartialEq)]
+struct Line {
+    id: Id,
+    name: String,
+    result: Option<GameResult>,
+}
+
+#[derive(Clone, PartialEq)]
+struct GameResult {
+    place: usize,
+    net: Cents,
+    games: u32,
+}
+
+/// The players to show and the hidden ones. Each list has the leaderboard
+/// first, then those without results by name. Places count everyone.
+fn lines(data: &AppData) -> (Vec<Line>, Vec<Line>) {
+    let board = leaderboard(data, Scope::AllTime);
+    let mut lines: Vec<(bool, Line)> = data
+        .players
+        .iter()
+        .map(|player| {
+            let at = board.iter().position(|row| row.player == player.id);
+            let result = at.map(|at| GameResult {
+                place: at + 1,
+                net: board[at].net,
+                games: board[at].games,
+            });
+            let line = Line {
+                id: player.id,
+                name: player.name.clone(),
+                result,
+            };
+            (player.hidden, line)
+        })
+        .collect();
+    lines.sort_by_key(|(_, line)| {
+        let place = line.result.as_ref().map(|result| result.place);
+        (place.unwrap_or(usize::MAX), line.name.to_lowercase())
+    });
+    let (hidden, shown): (Vec<_>, Vec<_>) = lines.into_iter().partition(|(hidden, _)| *hidden);
+    let strip = |lines: Vec<(bool, Line)>| lines.into_iter().map(|(_, line)| line).collect();
+    (strip(shown), strip(hidden))
+}
+
+#[component]
+pub fn Players() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let open = RwSignal::new(None::<Open>);
+    let show_hidden = RwSignal::new(false);
+    let lines = Memo::new(move |_| lines(&state.data.read()));
+
+    let rows = move |lines: Vec<Line>| {
+        let row = move |line| view! { <PlayerRow line on_edit=move |id| open.set(Some(Open::Edit(id))) /> };
+        view! { <Card>{lines.into_iter().map(row).collect_view()}</Card> }
+    };
+    let list = move || {
+        let (shown, hidden) = lines.get();
+        if shown.is_empty() && hidden.is_empty() {
+            return view! { <Empty title=text::NO_PLAYERS>{text::NO_PLAYERS_HELP}</Empty> }
+                .into_any();
+        }
+        let hidden = (!hidden.is_empty()).then(|| {
+            let is_open = show_hidden.get();
+            view! {
+                <Button
+                    kind=ButtonKind::Plain
+                    on_click=move |_| show_hidden.update(|show| *show = !*show)
+                >
+                    {if is_open { text::CONCEAL_HIDDEN } else { text::SHOW_HIDDEN }}
+                </Button>
+                {is_open.then(|| rows(hidden))}
+            }
+        });
+        view! {
+            {leader(&shown)}
+            {(!shown.is_empty()).then(|| rows(shown))}
+            {hidden}
+        }
+        .into_any()
+    };
+    let close = move |()| open.set(None);
+    let sheet = move || {
+        Some(match open.get()? {
+            Open::Add => view! { <AddSheet on_close=close /> }.into_any(),
+            Open::Edit(id) => view! {
+                <EditSheet id on_close=close on_delete=move |()| open.set(Some(Open::Delete(id))) />
+            }
+            .into_any(),
+            Open::Delete(id) => view! { <DeleteSheet id on_close=close /> }.into_any(),
+        })
+    };
+
+    view! {
+        <Screen section=Section::Board title=text::PLAYERS subtitle=text::ALL_TIME nav=true>
+            {list}
+            <Actions>
+                <Button on_click=move |_| open.set(Some(Open::Add))>{text::ADD_PLAYER}</Button>
+            </Actions>
+            {sheet}
+        </Screen>
+    }
+}
+
+/// The card for whoever is first and ahead.
+fn leader(shown: &[Line]) -> Option<impl IntoView + use<>> {
+    let state = expect_context::<AppState>();
+    let line = shown.first()?;
+    let result = line.result.as_ref()?;
+    if result.place != 1 || result.net <= 0 {
+        return None;
+    }
+    let net = result.net;
+    let leads = text::leads_with(&line.name);
+    Some(view! {
+        <Card color=CardColor::Yellow pad=true>
+            <div class="leader">
+                <div>
+                    <p>{leads}</p>
+                    <Big text=Signal::derive(move || format_signed(net, &state.currency())) />
+                </div>
+                <ChipIcon color=LEADER_CHIP label=text::FIRST />
+            </div>
+        </Card>
+    })
+}
+
+#[component]
+fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
+    let Line { id, name, result } = line;
+    let label = text::edit_player(&name);
+    let place = result.as_ref().map(|result| result.place);
+    let games = result.as_ref().map(|result| result.games);
+    let net = result.map(|result| result.net);
+    let end = move || {
+        view! {
+            {net.map(|net| view! { <Amount cents=net /> })}
+            <Button
+                kind=ButtonKind::Plain
+                small=true
+                label=label.clone()
+                on_click=move |_| on_edit.run(id)
+            >
+                {text::EDIT}
+            </Button>
+        }
+    };
+    view! {
+        <Row end>
+            {place.map(|place| view! { <span class="place">{place}</span> })} <div>
+                <b>{name}</b>
+                <small>{games.map_or(text::NO_RESULTS.into(), text::games)}</small>
+            </div>
+        </Row>
+    }
+}
+
+#[component]
+fn AddSheet(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let name = RwSignal::new(String::new());
+    let added = RwSignal::new(None::<String>);
+    let status = Signal::derive(move || added.read().as_deref().map(text::player_added));
+    // The sheet stays open, because the first time there are many to add.
+    let add = move |()| {
+        let typed = name.get_untracked();
+        let action = Action::AddPlayer {
+            id: Uuid::new_v4(),
+            name: typed.clone(),
+        };
+        spawn_local(async move {
+            added.set(None);
+            if state.run(action).await {
+                added.set(Some(typed.trim().to_string()));
+                name.set(String::new());
+            }
+        });
+    };
+    view! {
+        <Sheet title=text::ADD_A_PLAYER on_close on_submit=add>
+            <TextInput label=text::NAME value=name focus=true />
+            <Actions status>
+                <Button>{text::ADD}</Button>
+            </Actions>
+        </Sheet>
+    }
+}
+
+#[component]
+fn EditSheet(
+    id: Id,
+    #[prop(into)] on_close: Callback<()>,
+    #[prop(into)] on_delete: Callback<()>,
+) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    // As they were when the sheet opened.
+    let data = state.data.get_untracked();
+    let player = data.players.iter().find(|player| player.id == id)?;
+    let hidden = player.hidden;
+    // The rule itself says whether it would allow it.
+    let can_delete = data.clone().apply(Action::DeletePlayer { id }, 0).is_ok();
+    let name = RwSignal::new(player.name.clone());
+
+    let run = move |action| {
+        spawn_local(async move {
+            if state.run(action).await {
+                on_close.run(());
+            }
+        });
+    };
+    let rename = move |()| {
+        run(Action::RenamePlayer {
+            id,
+            name: name.get_untracked(),
+        });
+    };
+    let toggle_hidden = move |_| {
+        run(Action::SetPlayerHidden {
+            id,
+            hidden: !hidden,
+        });
+    };
+    Some(view! {
+        <Sheet title=text::edit_player(&player.name) on_close on_submit=rename>
+            <TextInput label=text::NAME value=name />
+            <Actions>
+                <Button>{text::SAVE_NAME}</Button>
+            </Actions>
+            <hr />
+            <Button kind=ButtonKind::Plain on_click=toggle_hidden>
+                {if hidden { text::UNHIDE_PLAYER } else { text::HIDE_PLAYER }}
+            </Button>
+            <p class="help">{if hidden { text::UNHIDE_HELP } else { text::HIDE_HELP }}</p>
+            {can_delete
+                .then(|| {
+                    view! {
+                        <Button kind=ButtonKind::Danger on_click=move |_| on_delete.run(())>
+                            {text::DELETE_PLAYER}
+                        </Button>
+                    }
+                })}
+        </Sheet>
+    })
+}
+
+#[component]
+fn DeleteSheet(id: Id, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let data = state.data.read_untracked();
+    let name = &data.players.iter().find(|player| player.id == id)?.name;
+    let delete = move |()| {
+        spawn_local(async move {
+            if state.run(Action::DeletePlayer { id }).await {
+                on_close.run(());
+            }
+        });
+    };
+    Some(view! {
+        <Confirm
+            title=text::delete_player(name)
+            action=text::DELETE_PLAYER
+            on_confirm=delete
+            on_close
+        >
+            {text::DELETE_PLAYER_HELP}
+        </Confirm>
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use poker_core::ChipKind;
+
+    use super::*;
+
+    fn apply(data: &mut AppData, action: Action) {
+        data.apply(action, 0).unwrap();
+    }
+
+    #[test]
+    fn results_come_first_and_hidden_players_keep_their_place() {
+        let mut data = AppData::default();
+        let [zoe, ana, beto, caro] = [1, 2, 3, 4].map(Uuid::from_u128);
+        for (id, name) in [(zoe, "Zoe"), (ana, "ana"), (beto, "Beto"), (caro, "Caro")] {
+            let name = name.into();
+            apply(&mut data, Action::AddPlayer { id, name });
+        }
+        // Beto takes 100 from Caro.
+        let game = Uuid::from_u128(5);
+        let chip = ChipKind {
+            name: "White".into(),
+            color: "#d9d9d9".into(),
+            value: 100,
+        };
+        apply(
+            &mut data,
+            Action::CreateCashGame {
+                id: game,
+                date: Default::default(),
+                name: String::new(),
+                bank: beto,
+                tourney: None,
+                chip_set: vec![chip],
+                usual_buy_in: 100,
+                players: vec![beto, caro],
+            },
+        );
+        for (player, chips) in [(beto, 2), (caro, 0)] {
+            let buy_in = Uuid::from_u128(player.as_u128() + 10);
+            let amount = 100;
+            let counts = Some(vec![chips]);
+            apply(
+                &mut data,
+                Action::AddBuyIn {
+                    game,
+                    player,
+                    buy_in,
+                    amount,
+                },
+            );
+            apply(
+                &mut data,
+                Action::SetCount {
+                    game,
+                    player,
+                    counts,
+                },
+            );
+        }
+        apply(&mut data, Action::CloseCashGame { game });
+        for id in [beto, ana] {
+            apply(&mut data, Action::SetPlayerHidden { id, hidden: true });
+        }
+
+        let (shown, hidden) = lines(&data);
+        let seen = |lines: &[Line]| -> Vec<(Id, Option<usize>)> {
+            lines
+                .iter()
+                .map(|line| (line.id, line.result.as_ref().map(|result| result.place)))
+                .collect()
+        };
+        assert_eq!(seen(&shown), [(caro, Some(2)), (zoe, None)]);
+        assert_eq!(seen(&hidden), [(beto, Some(1)), (ana, None)]);
+    }
+}

@@ -22,6 +22,8 @@ if ((${#host[@]})); then
 fi
 
 cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
+# Its logic that needs no page is tested on the host.
+cargo test -p ui
 
 # The app crate is linted for Android, using the NDK compiler for C code.
 toolchain="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"

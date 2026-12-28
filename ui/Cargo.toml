@@ -6,5 +6,15 @@ publish = false
 
 [dependencies]
 leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
+poker-core = { path = "../crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+uuid = { version = "1", features = ["v4", "js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "HtmlDialogElement",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+] }

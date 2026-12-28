@@ -72,6 +72,24 @@ scripts/check.sh
 ```
 
 It checks formatting, runs Clippy with warnings as errors (the UI for
-WebAssembly, the app for Android) and tests the other crates. The app crate is
-never built for the desktop, so it needs no webkit2gtk. A new crate goes in
-both `members` and `default-members` in `Cargo.toml`.
+WebAssembly, the app for Android) and tests every crate but the app. The app
+crate is never built for the desktop, so it needs no webkit2gtk. A new crate
+goes in both `members` and `default-members` in `Cargo.toml`.
+
+### End-to-end tests
+
+These drive the debug build on the `poker_beta` emulator, through the page
+inside the app. They need Node 20 or newer and no browser.
+
+```sh
+(cd e2e && npm ci)   # once
+```
+
+Start the emulator, build and install the app as above, then run a script:
+
+```sh
+node e2e/players.mjs
+```
+
+It prints `players: passed`, or fails at the step that went wrong. The scripts
+**erase the app's data** first, so they refuse any device but that emulator.

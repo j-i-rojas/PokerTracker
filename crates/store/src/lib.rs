@@ -7,6 +7,9 @@ use poker_core::{Action, AppData, Id, RuleError, Settings, validate};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig};
 use serde::{Serialize, de::DeserializeOwned};
 
+/// Tells apart what is inside [`StoreError::Sql`].
+pub use rusqlite::ErrorCode;
+
 /// The `user_version` of the databases written, and the newest one opened.
 const SCHEMA_VERSION: i64 = 1;
 
