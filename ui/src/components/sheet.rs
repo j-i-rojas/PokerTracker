@@ -7,6 +7,8 @@ use wasm_bindgen::prelude::*;
 use super::{
     Actions, Button, ButtonKind,
     form::{Form, OtherwiseError},
+    screen::is_long_title,
+    settle::view_changed,
 };
 use crate::{state::AppState, text};
 
@@ -57,7 +59,6 @@ impl SheetHandle {
 
     /// Shows why a change was not even sent, such as an amount that cannot be
     /// read.
-    #[allow(dead_code, reason = "Task 10 types amounts in sheets")]
     pub fn refuse(self, error: RuleError) {
         self.form.error.set(Some(CommandError::Rule(error)));
     }
@@ -85,6 +86,8 @@ pub fn Sheet<V: IntoView + 'static>(
     on_submit: Option<Callback<SheetHandle>>,
     children: impl FnOnce(SheetHandle) -> V + Send + 'static,
 ) -> impl IntoView {
+    view_changed();
+    on_cleanup(view_changed);
     let state = expect_context::<AppState>();
     state.error.set(None);
     let form = Form::new(RwSignal::new(None));
@@ -123,7 +126,7 @@ pub fn Sheet<V: IntoView + 'static>(
                 <header>
                     // Takes the focus unless a field asks for it: a keyboard
                     // that opens by itself would cover the rest.
-                    <h2 id=title_id tabindex="-1">
+                    <h2 id=title_id tabindex="-1" class:long=move || is_long_title(&title.read())>
                         {title}
                     </h2>
                     <Button
@@ -142,8 +145,8 @@ pub fn Sheet<V: IntoView + 'static>(
     }
 }
 
-/// How long `Confirm` ignores its button. More than between the taps of a
-/// double tap, and less than it takes to read the question.
+/// How long `Confirm` ignores its button: less than it takes to read the
+/// question.
 const CONFIRM_DELAY: Duration = Duration::from_millis(500);
 
 /// Asks before something that cannot be undone. `children` say what will
@@ -160,21 +163,6 @@ pub fn Confirm(
     #[prop(into)] on_close: Callback<()>,
     children: Children,
 ) -> impl IntoView {
-    let ready = StoredValue::new(false);
-    // Counted from when it is seen, which on a slow phone is later than now.
-    request_animation_frame(move || {
-        set_timeout(
-            move || {
-                ready.try_set_value(true);
-            },
-            CONFIRM_DELAY,
-        );
-    });
-    let confirm = move |sheet| {
-        if ready.get_value() {
-            on_confirm.run(sheet);
-        }
-    };
     view! {
         <Sheet title on_close let:sheet>
             <p>{children()}</p>
@@ -182,7 +170,11 @@ pub fn Confirm(
                 <Button kind=ButtonKind::Plain on_click=move |_| sheet.close()>
                     {text::CANCEL}
                 </Button>
-                <Button kind=ButtonKind::Danger on_click=move |_| confirm(sheet)>
+                <Button
+                    kind=ButtonKind::Danger
+                    wait=CONFIRM_DELAY
+                    on_click=move |_| on_confirm.run(sheet)
+                >
                     {action}
                 </Button>
             </Actions>

@@ -1,5 +1,6 @@
 mod app;
 mod backend;
+mod clock;
 mod components;
 mod screens;
 mod state;

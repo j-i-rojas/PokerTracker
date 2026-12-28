@@ -25,6 +25,11 @@ impl Form {
     pub fn has_bad_amount(&self) -> bool {
         *self.error.read() == Some(CommandError::Rule(RuleError::BadAmount))
     }
+
+    /// Whether the save was refused because of what a marked field holds.
+    fn has_bad_field(&self) -> bool {
+        self.has_bad_amount() || *self.error.read() == Some(CommandError::Rule(RuleError::BadCount))
+    }
 }
 
 /// The buttons that save, side by side, under the reason the last try failed.
@@ -59,7 +64,7 @@ fn ErrorNote(form: Form) -> impl IntoView {
     let state = expect_context::<AppState>();
     let note = NodeRef::<html::P>::new();
     Effect::new(move || {
-        if form.has_bad_amount() {
+        if form.has_bad_field() {
             // Once the fields are marked. By then the screen may be gone.
             request_animation_frame(move || {
                 if let Some(note) = note.try_get_untracked().flatten() {

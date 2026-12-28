@@ -1,10 +1,18 @@
-use leptos::{context::Provider, html, prelude::*};
+use leptos::{context::Provider, html, prelude::*, task::spawn_local};
+use poker_core::Action;
 
 use super::{
     form::{Form, OtherwiseError},
     nav::BottomNav,
+    settle::view_changed,
 };
 use crate::state::AppState;
+
+/// Whether a title, with a player's name in it, is made smaller so that it leaves
+/// room for the rest and its words stay whole.
+pub(super) fn is_long_title(title: &str) -> bool {
+    title.chars().count() > "Beto is already counted".chars().count()
+}
 
 /// Sets the color of the ground and of the shadows.
 #[derive(Clone, Copy, PartialEq)]
@@ -18,6 +26,41 @@ pub enum Section {
     Board,
 }
 
+/// A screen that saves and then goes on to something else. By the end of a save
+/// the user may have left, and then nothing more must happen. Sheets have their
+/// own `SheetHandle`.
+#[derive(Clone, Copy)]
+pub struct ScreenHandle {
+    state: AppState,
+    /// Gone once the screen is.
+    alive: StoredValue<()>,
+}
+
+impl ScreenHandle {
+    /// Call it in the body of the screen's component.
+    pub fn new() -> Self {
+        Self {
+            state: expect_context(),
+            alive: StoredValue::new(()),
+        }
+    }
+
+    /// Saves a change. If it fails, the screen shows why.
+    pub fn save(self, action: Action) {
+        self.save_then(action, || ());
+    }
+
+    /// Saves a change and then does `then`, unless the screen is gone. So it
+    /// may use the screen's own signals, and navigate.
+    pub fn save_then(self, action: Action, then: impl FnOnce() + 'static) {
+        spawn_local(async move {
+            if self.state.run(action).await && !self.alive.is_disposed() {
+                then();
+            }
+        });
+    }
+}
+
 /// A whole page. Put its main buttons in `Actions`, as the last child.
 #[component]
 pub fn Screen(
@@ -29,8 +72,12 @@ pub fn Screen(
     /// Shows the bottom navigation, for the places it leads to.
     #[prop(optional)]
     nav: bool,
+    /// A small button beside the title.
+    #[prop(optional, into)]
+    corner: ViewFn,
     children: Children,
 ) -> impl IntoView {
+    view_changed();
     // An error belongs to the screen it happened on.
     let error = expect_context::<AppState>().error;
     error.set(None);
@@ -46,9 +93,12 @@ pub fn Screen(
     view! {
         <div class=format!("screen {section}")>
             <main node_ref=main>
-                <div>
-                    <h1>{title}</h1>
-                    {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
+                <div class="top">
+                    <div>
+                        <h1 class:long=move || is_long_title(&title.read())>{title}</h1>
+                        {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
+                    </div>
+                    {corner.run()}
                 </div>
                 <Provider value=form>{children()}</Provider>
                 <OtherwiseError form />

@@ -287,6 +287,26 @@ fn a_cash_tourney_board_has_only_its_games() {
 }
 
 #[test]
+fn the_board_of_one_event_has_only_its_results() {
+    let mut data = people();
+    let seats = [(BETO, CHIP, 0), (DANI, CHIP, CHIP), (ANA, CHIP, 2 * CHIP)];
+    closed_game(&mut data, 100, 1, None, &seats);
+    duel(&mut data, 101, 2, None, BETO, ANA, CHIP);
+    closed_event(&mut data, 200, 3, CHIP, &[CARO, DANI]);
+    let board = |data: &AppData, event| leaderboard(data, Scope::Event(event));
+    assert_eq!(
+        board(&data, cash(100)),
+        [row(ANA, CHIP, 1), row(DANI, 0, 1), row(BETO, -CHIP, 1)]
+    );
+    assert_eq!(
+        board(&data, elimination(200)),
+        [row(CARO, CHIP, 1), row(DANI, -CHIP, 1)]
+    );
+    apply(&mut data, Action::ReopenCashGame { game: id(100) });
+    assert_eq!(board(&data, cash(100)), [], "an open game has no results");
+}
+
+#[test]
 fn ties_rank_by_fewer_games_then_name_then_id() {
     let mut data = people();
     // Ana and Beto break even: Ana over two games, Beto over one.

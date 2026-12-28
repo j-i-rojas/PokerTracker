@@ -182,8 +182,8 @@ fn all_counted(game: &CashGame) -> bool {
         .all(|seat| seat.buy_ins.is_empty() || seat.count.is_some())
 }
 
-/// The closing rules.
-pub(crate) fn check_closable(game: &CashGame) -> Result<(), RuleError> {
+/// The closing rules: why `game` can't be closed yet, if so.
+pub fn check_closable(game: &CashGame) -> Result<(), RuleError> {
     if !has_buy_ins(game) {
         return Err(RuleError::NoBuyIns);
     }

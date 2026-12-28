@@ -86,6 +86,11 @@ export async function forceStop(device) {
   await shell(device, `am force-stop ${PACKAGE}`);
 }
 
+/** Whether the keyboard is open. */
+export async function keyboardIsOpen(device) {
+  return (await shell(device, "dumpsys input_method")).includes("mInputShown=true");
+}
+
 /** Never picks another device: a phone may hold someone's real data. */
 async function findEmulator() {
   let found;

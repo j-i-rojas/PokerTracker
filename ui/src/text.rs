@@ -1,7 +1,8 @@
 //! All user-facing text.
 
+use chrono::{Datelike, NaiveDate};
 use poker_core::{
-    CommandError, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_CURRENCY_CHARS,
+    Cents, CommandError, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_CURRENCY_CHARS,
     MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
 };
 
@@ -19,12 +20,241 @@ pub const CLOSE: &str = "Close";
 pub const DONE: &str = "Done";
 pub const EDIT: &str = "Edit";
 pub const NAME: &str = "Name";
+pub const SAVE: &str = "Save";
+pub const DELETE: &str = "Delete";
 pub const AMOUNT_BLANK: &str = "Type an amount";
 pub const AMOUNT_UNREADABLE: &str = "Can't read this. Type it like 10,000";
+pub const COUNT_UNREADABLE: &str = "Whole number, 100,000 at most";
+pub const CHOOSE_PLAYER: &str = "Choose a player";
 
-// Games and tourneys
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Such as `25 Dec`, or `25 Dec 2025` outside `this_year`.
+pub fn day(date: NaiveDate, this_year: i32) -> String {
+    let month = MONTHS[date.month0() as usize];
+    if date.year() == this_year {
+        format!("{} {month}", date.day())
+    } else {
+        format!("{} {month} {}", date.day(), date.year())
+    }
+}
+
+// Games
 pub const NO_GAMES: &str = "No games yet";
-pub const NO_GAMES_HELP: &str = "Start by adding the people you play with, in Players.";
+pub const NO_GAMES_HELP: &str = "Start one, and add the people you play with on the way.";
+pub const NEW_GAME: &str = "New game";
+pub const CASH_GAME: &str = "Cash game";
+pub const NOT_HERE: &str = "This game isn't here";
+pub const NOT_HERE_HELP: &str = "It may have been deleted.";
+pub const GO_TO_GAMES: &str = "Go to Games";
+
+pub fn players_open(count: usize) -> String {
+    match count {
+        1 => "1 player, open".into(),
+        _ => format!("{count} players, open"),
+    }
+}
+
+pub fn cash_game_on(day: &str) -> String {
+    format!("{day}, cash game")
+}
+
+// Setting up and editing a cash game
+pub const NEW_CASH_GAME: &str = "New cash game";
+pub const DATE: &str = "Date";
+pub const OPTIONAL_NAME: &str = "Name (optional)";
+pub const NAME_AND_DATE: &str = "Name and date";
+pub const BANK: &str = "Bank";
+pub const BANK_HELP: &str = "Who holds the money and pays at the end. They don't have to play.";
+pub const BANK_MISSING: &str = "Choose who holds the money.";
+pub const WHO_PLAYS: &str = "Who plays";
+pub const NOBODY_TO_PICK: &str = "Nobody to pick yet. Add the first player below.";
+pub const NEW_PLAYER: &str = "New player";
+pub const CHIPS: &str = "Chips";
+pub const CHIPS_UNREADABLE: &str = "Some values need fixing";
+pub const START_GAME: &str = "Start game";
+pub const EDIT_GAME: &str = "Edit game";
+pub const SAVE_CHIPS: &str = "Save chips";
+pub const CHIPS_SAVED: &str = "Chips saved.";
+pub const DELETE_GAME: &str = "Delete game";
+pub const DELETE_GAME_HELP: &str =
+    "Its buy-ins, counts and results are erased. This can't be undone.";
+
+pub fn chips_summary(colors: usize, smallest: &str) -> String {
+    match colors {
+        1 => format!("1 color, worth {smallest}"),
+        _ => format!("{colors} colors, the smallest worth {smallest}"),
+    }
+}
+
+pub fn delete_game(name: &str) -> String {
+    format!("Delete {name}?")
+}
+
+// Cash game
+pub const IN_THE_BANK: &str = "In the bank";
+pub const ADD_MONEY: &str = "Add money";
+pub const COUNT_CHIPS: &str = "Count chips";
+pub const NOBODY_SEATED: &str = "Nobody is playing yet";
+pub const NOBODY_SEATED_HELP: &str = "Add the players first, then the money each one hands over.";
+pub const EVERYONE_SEATED: &str = "Everyone on your list is already in this game.";
+pub const NO_MONEY_IN: &str = "No money in yet";
+pub const CASH_OUT: &str = "Cash out";
+pub const CASH_OUT_HELP: &str = "For someone leaving early: count their chips now.";
+pub const CHANGE_COUNT: &str = "Change count";
+pub const CLEAR_COUNT: &str = "Clear count";
+pub const COUNTED_HELP: &str = "Clear the count to add money or delete a buy-in.";
+pub const CLEAR_COUNT_HELP: &str =
+    "Clear the count to add money. Their chips will have to be counted again at the end.";
+pub const CLEAR_ONLY_HELP: &str = "Their chips will have to be counted again.";
+pub const REMOVE_FROM_GAME: &str = "Remove from game";
+pub const DELETE_BUY_IN: &str = "Delete buy-in";
+
+pub fn is_the_bank(name: &str) -> String {
+    format!("{name} is the bank")
+}
+
+pub fn add_money_for(name: &str) -> String {
+    format!("Add money for {name}")
+}
+
+/// What a player has put in, for a list.
+pub fn put_in(buy_ins: usize, total: &str, counted: Option<&str>) -> String {
+    match (buy_ins, counted) {
+        (0, _) => NO_MONEY_IN.into(),
+        (_, Some(counted)) => format!("{total} in, counted {counted}"),
+        (1, None) => format!("{total} in"),
+        (2, None) => format!("{total} in, 1 rebuy"),
+        (_, None) => format!("{total} in, {} rebuys", buy_ins - 1),
+    }
+}
+
+pub fn already_counted(name: &str) -> String {
+    format!("{name} is already counted")
+}
+
+pub fn clear_count(name: &str) -> String {
+    format!("Clear {name}'s count?")
+}
+
+pub fn delete_amount_from(amount: &str, time: &str) -> String {
+    format!("Delete {amount} from {time}")
+}
+
+pub fn delete_buy_in(amount: &str, name: &str) -> String {
+    format!("Delete {amount} from {name}?")
+}
+
+pub fn delete_buy_in_help(amount: &str, time: &str) -> String {
+    format!("Recorded at {time}. The bank will hold {amount} less.")
+}
+
+// Buy-in
+pub fn adds_money(name: &str) -> String {
+    format!("{name} adds money")
+}
+
+pub fn money_received(currency: &str) -> String {
+    format!("Money received ({currency})")
+}
+
+pub fn not_a_multiple(smallest: &str) -> String {
+    format!("Must be a multiple of {smallest}, the smallest chip.")
+}
+
+pub fn hand_over(amount: &str) -> String {
+    format!("Hand over chips worth {amount}")
+}
+
+pub fn add_amount(amount: &str) -> String {
+    format!("Add {amount}")
+}
+
+// Counting
+pub const COUNT_THE_CHIPS: &str = "Count the chips";
+pub const COUNTED: &str = "Counted";
+pub const NOT_COUNTED: &str = "Not counted";
+pub const SAVE_COUNT: &str = "Save count";
+pub const WHOLE_NUMBERS: &str = "Whole numbers only";
+pub const NOT_FINISHED: &str = "Not finished";
+pub const CAN_CLOSE: &str = "You can close the game.";
+pub const CLOSE_GAME: &str = "Close game";
+
+pub fn is_in_the_bank(amount: &str) -> String {
+    format!("{amount} is in the bank")
+}
+
+pub fn chips_of(name: &str) -> String {
+    format!("{name}'s chips")
+}
+
+pub fn chips_colored(color: &str) -> String {
+    format!("{color} chips")
+}
+
+pub fn player_has(name: &str) -> String {
+    format!("{name} has")
+}
+
+pub fn still_to_count(players: usize, counted: &str) -> String {
+    let players = match players {
+        1 => "1 player".into(),
+        _ => format!("{players} players"),
+    };
+    format!("{players} still to count. {counted} counted so far.")
+}
+
+/// `difference` is the money in the bank minus the value of the chips.
+pub fn difference(difference: Cents, currency: &str) -> String {
+    let amount = format_money(difference.saturating_abs(), currency);
+    if difference > 0 {
+        format!("{amount} missing")
+    } else {
+        format!("{amount} too much")
+    }
+}
+
+pub fn all_match(amount: &str) -> String {
+    format!("All {amount} match")
+}
+
+pub fn counted(amount: &str) -> String {
+    format!("{amount} counted.")
+}
+
+/// Why a game can't be closed yet, next to the figures that show it.
+pub fn cannot_close(error: &RuleError, currency: &str) -> String {
+    match error {
+        RuleError::NoBuyIns => "Nobody has bought in yet.".into(),
+        RuleError::NotEveryoneCounted => "Count everyone before closing.".into(),
+        RuleError::ChipsDoNotMatch { .. } => "Recount before closing.".into(),
+        _ => rule_message(error, currency),
+    }
+}
+
+// Payouts
+pub const NOBODY_TO_PAY: &str = "Nobody to pay";
+pub const EARNINGS_TONIGHT: &str = "Earnings tonight";
+pub const REOPEN_GAME: &str = "Reopen game";
+pub const REOPEN_TITLE: &str = "Reopen this game?";
+pub const REOPEN_HELP: &str = "It leaves the results until you close it again. Payments you \
+                               ticked stay ticked if the amount doesn't change.";
+
+pub fn pays_out(bank: &str) -> String {
+    format!("{bank} pays out")
+}
+
+pub fn keeps(bank: &str) -> String {
+    format!("{bank} keeps")
+}
+
+pub fn sent(sent: &str, to_send: &str) -> String {
+    format!("{sent} of {to_send} sent")
+}
+
+// Tourneys
 pub const NO_TOURNEYS: &str = "No tourneys yet";
 pub const NO_TOURNEYS_HELP: &str = "Start by adding the people you play with, in Players.";
 
@@ -189,15 +419,10 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
             "Some players are not counted yet. Count everyone's chips first, even those with none."
                 .into()
         }
-        RuleError::ChipsDoNotMatch { difference } => {
-            let amount = format_money(difference.saturating_abs(), currency);
-            let problem = if *difference > 0 {
-                "missing"
-            } else {
-                "too much"
-            };
-            format!("{amount} {problem}. Recount the chips before closing.")
-        }
+        RuleError::ChipsDoNotMatch { difference } => format!(
+            "{}. Recount the chips before closing.",
+            self::difference(*difference, currency)
+        ),
         RuleError::AlreadyCounted => {
             "This player's chips are already counted. Clear the count first.".into()
         }
@@ -247,6 +472,22 @@ mod tests {
         assert!(message(100_000).starts_with("€1,000 missing"));
         assert!(message(-100_000).starts_with("€1,000 too much"));
         assert!(rule_message(&RuleError::BadAmount, "€").contains("€0.01 to €10,000,000,000"));
+    }
+
+    #[test]
+    fn a_day_has_its_year_when_it_is_another_one() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        assert_eq!(day(date, 2026), "25 Dec");
+        assert_eq!(day(date, 2027), "25 Dec 2026");
+    }
+
+    #[test]
+    fn what_a_player_put_in() {
+        assert_eq!(put_in(0, "$0", None), NO_MONEY_IN);
+        assert_eq!(put_in(1, "$10", None), "$10 in");
+        assert_eq!(put_in(2, "$20", None), "$20 in, 1 rebuy");
+        assert_eq!(put_in(3, "$30", None), "$30 in, 2 rebuys");
+        assert_eq!(put_in(3, "$30", Some("$0")), "$30 in, counted $0");
     }
 
     #[test]

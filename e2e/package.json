@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "cash": "node cash.mjs",
     "players": "node players.mjs",
     "sheets": "node sheets.mjs"
   },

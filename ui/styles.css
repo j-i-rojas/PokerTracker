@@ -110,6 +110,10 @@ h1,
   font-stretch: 125%;
   letter-spacing: -0.02em;
 }
+h1.long,
+.sheet h2.long {
+  font-size: 20px;
+}
 h2 {
   font-size: 16px;
   font-weight: 700;
@@ -148,10 +152,22 @@ small {
   margin-top: 5px;
 }
 
-.leader .big {
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.top > button {
+  flex: none;
+}
+.figure .big {
   margin-top: 4px;
 }
-.leader {
+a.card .big {
+  margin-top: 12px;
+}
+.figure {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -166,6 +182,14 @@ hr {
   margin: 0;
   border: 0;
   border-top: 3px solid var(--line);
+}
+
+.fields {
+  display: grid;
+  gap: 14px;
+}
+.progress {
+  font-weight: 600;
 }
 
 /* The page's main buttons, always in view at its bottom. */
@@ -271,6 +295,21 @@ nav a:focus-visible {
 .big.long {
   font-size: 19px;
   font-stretch: 100%;
+}
+
+a.card,
+a.row {
+  color: var(--fg);
+  text-decoration: none;
+}
+a.card {
+  display: block;
+}
+a.card.yellow {
+  color: #000;
+}
+a.card .sub {
+  display: block;
 }
 
 .row {
@@ -396,7 +435,8 @@ button:disabled {
 .field > label {
   font-weight: 600;
 }
-input {
+input,
+select {
   width: 100%;
   min-height: 48px;
   /* Room for the focus ring, and for the hint below an amount. */
@@ -412,25 +452,47 @@ input {
 .money > input {
   text-align: right;
 }
-.money > .hint {
-  font-size: 13px;
-  font-weight: 600;
+input::selection {
+  background: var(--yellow);
+  color: #000;
+}
+.count > input {
   text-align: right;
 }
-.money > .hint.bad {
-  justify-self: end;
+.hint {
+  font-size: 13px;
+  font-weight: 600;
+}
+.hint:empty {
+  display: none;
+}
+.hint.bad {
+  justify-self: start;
   padding: 2px 6px;
   color: #000;
   background: var(--pink);
 }
+.money > .hint {
+  text-align: right;
+}
+.money > .hint.bad {
+  justify-self: end;
+}
 .row .money {
   width: 132px;
+  gap: 2px;
+}
+.row .count {
+  width: 112px;
   gap: 2px;
 }
 .sheet .money > input {
   min-height: 70px;
   font-size: 34px;
   font-weight: 900;
+}
+.sheet .money > input.long {
+  font-size: 22px;
 }
 .sheet .money > .hint {
   font-size: 16px;
@@ -442,6 +504,49 @@ input {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* Shortcuts for the amount above them. */
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-right: 2px;
+}
+/* Long amounts take another line rather than being split. */
+.quick > button {
+  flex: 1 1 84px;
+  min-width: max-content;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.hand-over {
+  min-height: 1.2em;
+  font-weight: 600;
+}
+
+/* A row to tick. */
+.tick {
+  cursor: pointer;
+}
+.tick input {
+  flex: none;
+  appearance: none;
+  width: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.tick input:checked {
+  background: var(--yellow);
+  color: #000;
+}
+.tick input:checked::before {
+  content: "✓";
+  font-weight: 900;
+  line-height: 1;
 }
 
 /* One choice of a few, side by side. The radio covers its label, unseen but for
@@ -537,6 +642,15 @@ input {
   color: #000;
   font-size: 15px;
   font-weight: 900;
+}
+
+/* A few chips, each over the one before. */
+.stack {
+  flex: none;
+  display: flex;
+}
+.stack > .chip + .chip {
+  margin-left: -22px;
 }
 
 /* Part of a row that opens something. */

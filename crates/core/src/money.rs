@@ -1,5 +1,6 @@
 use crate::{
-    Cents, ChipKind, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_NAME_CHARS, RuleError,
+    Cents, ChipKind, MAX_BUY_IN, MAX_CHIP_COUNT, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_NAME_CHARS,
+    RuleError,
 };
 
 const SEPARATORS: [char; 2] = ['.', ','];
@@ -59,6 +60,19 @@ fn number(digits: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+/// Parses a typed number of chips of one color. Blank means none. Chips are
+/// whole, so there are no separators, which could be read as decimals.
+pub fn parse_count(text: &str) -> Result<u32, RuleError> {
+    let digits = text.trim();
+    if digits.is_empty() {
+        return Ok(0);
+    }
+    number(digits)
+        .and_then(|count| u32::try_from(count).ok())
+        .filter(|&count| count <= MAX_CHIP_COUNT)
+        .ok_or(RuleError::BadCount)
+}
+
 /// Formats an amount as `$10,000` or `$10.50`, with `−` before negative ones.
 pub fn format_money(cents: Cents, symbol: &str) -> String {
     let sign = if cents < 0 { "−" } else { "" };
@@ -91,11 +105,7 @@ pub fn check_chip_set(chips: &[ChipKind]) -> Result<(), RuleError> {
     if chips.len() > MAX_CHIP_KINDS || !chips.iter().all(is_valid_chip) {
         return Err(RuleError::BadChipSet);
     }
-    let smallest = chips
-        .iter()
-        .map(|chip| chip.value)
-        .min()
-        .ok_or(RuleError::BadChipSet)?;
+    let smallest = smallest_chip(chips).ok_or(RuleError::BadChipSet)?;
     if chips.iter().any(|chip| chip.value % smallest != 0) {
         return Err(RuleError::ChipValuesNotMultiples);
     }
@@ -113,15 +123,30 @@ pub(crate) fn take_chip_set(mut chips: Vec<ChipKind>) -> Result<Vec<ChipKind>, R
 
 /// Checks an amount put in, or the usual one: within limits and a multiple of
 /// the smallest chip.
-pub(crate) fn check_buy_in(chips: &[ChipKind], amount: Cents) -> Result<(), RuleError> {
+pub fn check_buy_in(chips: &[ChipKind], amount: Cents) -> Result<(), RuleError> {
     if !(1..=MAX_BUY_IN).contains(&amount) {
         return Err(RuleError::BadAmount);
     }
-    let smallest = chips.iter().map(|chip| chip.value).min();
-    if smallest.is_none_or(|value| amount % value != 0) {
+    if smallest_chip(chips).is_none_or(|value| amount % value != 0) {
         return Err(RuleError::NotAChipMultiple);
     }
     Ok(())
+}
+
+/// The value every buy-in is a multiple of.
+pub fn smallest_chip(chips: &[ChipKind]) -> Option<Cents> {
+    chips.iter().map(|chip| chip.value).min()
+}
+
+/// Amounts to offer for a buy-in: half, one and two times the usual one,
+/// without those that can't be paid out in `chips`.
+pub fn quick_amounts(chips: &[ChipKind], usual: Cents) -> Vec<Cents> {
+    let half = (usual % 2 == 0).then_some(usual / 2);
+    [half, Some(usual), usual.checked_mul(2)]
+        .into_iter()
+        .flatten()
+        .filter(|&amount| check_buy_in(chips, amount).is_ok())
+        .collect()
 }
 
 fn is_valid_chip(chip: &ChipKind) -> bool {

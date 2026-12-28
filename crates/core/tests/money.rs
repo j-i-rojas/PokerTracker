@@ -98,3 +98,55 @@ fn rejects_grouped_amounts_starting_with_zero() {
         assert_eq!(parse_money(text), Ok(cents), "{text}");
     }
 }
+
+#[test]
+fn quick_amounts_are_half_one_and_two_times_the_usual_one() {
+    let chips = Settings::default().chip_set;
+    assert_eq!(
+        quick_amounts(&chips, 1_000_000),
+        [500_000, 1_000_000, 2_000_000]
+    );
+}
+
+#[test]
+fn quick_amounts_leave_out_what_cannot_be_paid() {
+    let chips = Settings::default().chip_set;
+    // Half of $300 is not a multiple of $100.
+    assert_eq!(quick_amounts(&chips, 30_000), [30_000, 60_000]);
+    let cent = [ChipKind {
+        name: "White".to_string(),
+        color: "#d9d9d9".to_string(),
+        value: 1,
+    }];
+    // Half of 3 cents is not a whole number of cents.
+    assert_eq!(quick_amounts(&cent, 3), [3, 6]);
+    assert_eq!(
+        quick_amounts(&cent, MAX_BUY_IN),
+        [MAX_BUY_IN / 2, MAX_BUY_IN]
+    );
+}
+
+#[test]
+fn counts_are_whole_numbers_and_blank_is_none() {
+    for (typed, count) in [
+        ("", 0),
+        (" ", 0),
+        ("0", 0),
+        (" 12 ", 12),
+        ("100000", 100_000),
+    ] {
+        assert_eq!(parse_count(typed), Ok(count), "{typed:?}");
+    }
+    for typed in [
+        "100001",
+        "99999999999",
+        "1.5",
+        "1,000",
+        "-1",
+        "+1",
+        "1 2",
+        "ten",
+    ] {
+        assert_eq!(parse_count(typed), Err(RuleError::BadCount), "{typed:?}");
+    }
+}

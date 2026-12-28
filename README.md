@@ -89,6 +89,7 @@ Start the emulator, build and install the app as above, then run the scripts:
 
 ```sh
 node e2e/players.mjs
+node e2e/cash.mjs
 node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 ```
 

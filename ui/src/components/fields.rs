@@ -1,8 +1,12 @@
+use chrono::NaiveDate;
+use leptos::html;
 use leptos::prelude::*;
-use poker_core::{Cents, format_money, parse_money};
+use poker_core::{Cents, Id, format_money, parse_count, parse_money};
 use uuid::Uuid;
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlInputElement, ScrollLogicalPosition};
 
-use super::form::Form;
+use super::form::{Form, scroll_to};
 use crate::{state::AppState, text};
 
 /// Text with its label above.
@@ -30,6 +34,159 @@ pub fn TextInput(
     }
 }
 
+/// A day, picked in the phone's calendar. There always is one: clearing it
+/// brings back the one before.
+#[component]
+pub fn DateInput(#[prop(into)] label: Signal<String>, value: RwSignal<NaiveDate>) -> impl IntoView {
+    let id = Uuid::new_v4().to_string();
+    view! {
+        <div class="field">
+            <label for=id.clone()>{label}</label>
+            <input
+                id=id
+                type="date"
+                prop:value=move || value.get().to_string()
+                on:change:target=move |event| {
+                    match event.target().value().parse() {
+                        Ok(date) => value.set(date),
+                        Err(_) => event.target().set_value(&value.get_untracked().to_string()),
+                    }
+                }
+            />
+        </div>
+    }
+}
+
+/// One player of `players`. `problem` says what is wrong with the choice, and
+/// each time it is set the field is brought into view.
+#[component]
+pub fn PlayerSelect(
+    #[prop(into)] label: Signal<String>,
+    value: RwSignal<Option<Id>>,
+    #[prop(into)] players: Signal<Vec<(Id, String)>>,
+    #[prop(optional, into)] problem: Signal<Option<String>>,
+) -> impl IntoView {
+    let id = Uuid::new_v4().to_string();
+    let hint_id = format!("{id}-hint");
+    let select = NodeRef::<html::Select>::new();
+    Effect::new(move || {
+        if problem.read().is_some()
+            && let Some(select) = select.get()
+        {
+            // Fails for nothing that is on the page.
+            let _ = select.focus();
+            scroll_to(&select, ScrollLogicalPosition::Center);
+        }
+    });
+    let options = move || {
+        let option = |(id, name): (Id, String)| {
+            view! {
+                <option value=id.to_string() prop:selected=move || value.get() == Some(id)>
+                    {name}
+                </option>
+            }
+        };
+        players.get().into_iter().map(option).collect_view()
+    };
+    view! {
+        <div class="field">
+            <label for=id.clone()>{label}</label>
+            <select
+                id=id
+                node_ref=select
+                aria-describedby=hint_id.clone()
+                aria-invalid=move || problem.read().is_some().to_string()
+                on:change:target=move |event| value.set(event.target().value().parse().ok())
+            >
+                <option value="" disabled=true prop:selected=move || value.read().is_none()>
+                    {text::CHOOSE_PLAYER}
+                </option>
+                {options}
+            </select>
+            <p id=hint_id class="hint bad" aria-live="polite">
+                {problem}
+            </p>
+        </div>
+    }
+}
+
+/// How many chips of a color, for a `Row`. Holds what was typed: read it with
+/// `parse_count`. Enter goes to the next one.
+#[component]
+pub fn CountInput(#[prop(into)] label: String, value: RwSignal<String>) -> impl IntoView {
+    let hint_id = Uuid::new_v4().to_string();
+    let bad = move || parse_count(&value.read()).is_err();
+    let select = SelectOnTap::new();
+    view! {
+        <div class="field count">
+            <input
+                type="text"
+                inputmode="numeric"
+                enterkeyhint="next"
+                autocomplete="off"
+                placeholder="0"
+                aria-label=label
+                aria-describedby=hint_id.clone()
+                aria-invalid=move || bad().to_string()
+                bind:value=value
+                on:focus=move |_| select.focused()
+                on:click:target=move |event| select.tapped(&event.target())
+                on:keydown:target=move |event| {
+                    if event.key() == "Enter" {
+                        go_to_next_field(&event.target());
+                    }
+                }
+            />
+            <p id=hint_id class="hint bad" aria-live="polite">
+                {move || bad().then_some(text::COUNT_UNREADABLE)}
+            </p>
+        </div>
+    }
+}
+
+/// Puts the cursor in the next `CountInput`, or closes the keyboard after the
+/// last.
+fn go_to_next_field(from: &HtmlInputElement) {
+    let Ok(fields) = document().query_selector_all(".count > input") else {
+        return;
+    };
+    let fields: Vec<HtmlInputElement> = (0..fields.length())
+        .filter_map(|i| fields.get(i)?.dyn_into().ok())
+        .collect();
+    let at = fields.iter().position(|field| field == from);
+    // Neither fails for something that is on the page.
+    let _ = match at.and_then(|at| fields.get(at + 1)) {
+        Some(next) => {
+            next.select();
+            next.focus()
+        }
+        None => from.blur(),
+    };
+}
+
+/// The tap that enters a field selects what it holds, so that typing replaces
+/// it. Later taps move the cursor as usual. Selecting on `focus` alone does not
+/// last: the tap then puts the cursor somewhere.
+#[derive(Clone, Copy)]
+struct SelectOnTap(StoredValue<bool>);
+
+impl SelectOnTap {
+    fn new() -> Self {
+        Self(StoredValue::new(false))
+    }
+
+    fn focused(self) {
+        self.0.set_value(true);
+    }
+
+    fn tapped(self, field: &HtmlInputElement) {
+        if self.0.get_value() {
+            self.0.set_value(false);
+            field.select();
+        }
+    }
+}
+
 /// An amount of money, typed as `10000`, `10.000` or `10,000.50`. Underneath it
 /// says how the amount was understood. `value` is `None` while it cannot be
 /// read. Setting `value` from outside, as a shortcut button does, changes the
@@ -45,6 +202,11 @@ pub fn MoneyInput(
     /// says what it is.
     #[prop(optional)]
     hide_label: bool,
+    /// Says what is wrong with an amount that can be read, if anything. The
+    /// field then only shows problems: saying how the amount was understood is
+    /// left to whoever uses it.
+    #[prop(optional, into)]
+    check: Option<Callback<Cents, Option<String>>>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let id = Uuid::new_v4().to_string();
@@ -56,10 +218,20 @@ pub fn MoneyInput(
             typed.set(value.map(plain).unwrap_or_default());
         }
     });
-    let hint = move || hint(&typed.read(), &state.currency());
+    let problem = Memo::new(move |_| check?.run(value.get()?));
+    let hint = move || {
+        if check.is_some() && value.read().is_some() {
+            return problem.get().unwrap_or_default();
+        }
+        hint(&typed.read(), &state.currency())
+    };
     let form = expect_context::<Form>();
-    let bad =
-        move || is_unreadable(&typed.read()) || (form.has_bad_amount() && value.read().is_none());
+    let bad = move || {
+        is_unreadable(&typed.read())
+            || problem.read().is_some()
+            || (form.has_bad_amount() && value.read().is_none())
+    };
+    let select = SelectOnTap::new();
 
     view! {
         <div class="field money">
@@ -73,7 +245,10 @@ pub fn MoneyInput(
                 autocomplete="off"
                 aria-describedby=hint_id.clone()
                 aria-invalid=move || bad().to_string()
+                class:long=move || { typed.read().chars().count() > "1,000,000".len() }
                 prop:value=typed
+                on:focus=move |_| select.focused()
+                on:click:target=move |event| select.tapped(&event.target())
                 on:input:target=move |event| {
                     let text = event.target().value();
                     value.set(parse_money(&text).ok());

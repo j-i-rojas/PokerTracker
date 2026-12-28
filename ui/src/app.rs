@@ -10,7 +10,9 @@ use web_sys::ScrollLogicalPosition;
 use crate::{
     backend,
     components::{Empty, Screen, Section, scroll_to},
-    screens::{Players, Settings},
+    screens::{
+        CashGame, CashSetup, CountEveryone, CountPlayer, EditCashGame, Games, Players, Settings,
+    },
     state::AppState,
     text,
 };
@@ -46,6 +48,13 @@ fn Ready(data: AppData) -> impl IntoView {
         <Router>
             <FlatRoutes fallback=first_screen>
                 <Route path=path!("/games") view=Games />
+                <Route path=path!("/games/new") view=CashSetup />
+                <Route path=path!("/cash/:id") view=CashGame />
+                <Route path=path!("/cash/:id/edit") view=EditCashGame />
+                <Route path=path!("/cash/:id/count") view=CountEveryone />
+                <Route path=path!("/cash/:id/count/:player") view=CountPlayer />
+                // The same screen: what it shows depends on whether it is closed.
+                <Route path=path!("/cash/:id/payouts") view=CashGame />
                 <Route path=path!("/tourneys") view=Tourneys />
                 <Route path=path!("/players") view=Players />
                 <Route path=path!("/settings") view=Settings />
@@ -90,16 +99,7 @@ fn CannotOpen(error: CommandError) -> impl IntoView {
     }
 }
 
-// Tasks 10 and 11 of the plan replace these two with the real screens.
-
-#[component]
-fn Games() -> impl IntoView {
-    view! {
-        <Screen section=Section::Cash title=text::GAMES nav=true>
-            <Empty title=text::NO_GAMES>{text::NO_GAMES_HELP}</Empty>
-        </Screen>
-    }
-}
+// Task 11 of the plan replaces this with the real screen.
 
 #[component]
 fn Tourneys() -> impl IntoView {

@@ -8,10 +8,8 @@ pub enum CardColor {
     /// The thing to look at first.
     Yellow,
     /// Something is wrong.
-    #[allow(dead_code, reason = "Task 10 shows chips that don't match")]
     Pink,
     /// All is well.
-    #[allow(dead_code, reason = "Task 10 shows chips that match")]
     Green,
 }
 
@@ -21,7 +19,6 @@ pub enum RowColor {
     #[default]
     Plain,
     /// The row that stands out: what the bank keeps, or the winner.
-    #[allow(dead_code, reason = "Task 10 shows what the bank keeps")]
     Yellow,
     /// Out of the game, with the name struck through.
     #[allow(dead_code, reason = "Task 12 shows who is out")]
@@ -67,6 +64,21 @@ pub fn Row(
             <div class="start">{children()}</div>
             <div class="end">{end.run()}</div>
         </div>
+    }
+}
+
+/// A `Row` that leads to another screen, all of it one target.
+#[component]
+pub fn LinkRow(
+    #[prop(into)] href: String,
+    #[prop(optional, into)] end: ViewFn,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <a class="row" href=href>
+            <span class="start">{children()}</span>
+            <span class="end">{end.run()}</span>
+        </a>
     }
 }
 

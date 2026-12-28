@@ -16,6 +16,8 @@ pub enum Scope {
     AllTime,
     /// The cash games of one cash tourney.
     CashTourney(Id),
+    /// One cash game or elimination tourney.
+    Event(EventRef),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +138,7 @@ fn results(data: &AppData, scope: Scope) -> Vec<PlayerResult<'_>> {
                 && match scope {
                     Scope::AllTime => true,
                     Scope::CashTourney(id) => game.tourney == Some(id),
+                    Scope::Event(event) => event == EventRef::Cash(game.id),
                 }
         })
         .flat_map(cash_results);
@@ -143,7 +146,14 @@ fn results(data: &AppData, scope: Scope) -> Vec<PlayerResult<'_>> {
         .eliminations
         .iter()
         .rev()
-        .filter(|event| event.stage == Stage::Closed && scope == Scope::AllTime)
+        .filter(|event| {
+            event.stage == Stage::Closed
+                && match scope {
+                    Scope::AllTime => true,
+                    Scope::CashTourney(_) => false,
+                    Scope::Event(only) => only == EventRef::Elimination(event.id),
+                }
+        })
         .flat_map(elimination_results);
     cash.chain(eliminations).collect()
 }

@@ -1,4 +1,8 @@
+use std::time::Duration;
+
 use leptos::{ev::MouseEvent, prelude::*};
+
+use super::settle::has_settled;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum ButtonKind {
@@ -22,6 +26,11 @@ pub fn Button(
     /// What a screen reader says, when the text alone is not clear.
     #[prop(optional, into)]
     label: Option<Signal<String>>,
+    /// Ignores taps for this long after a screen or sheet opens or closes. With
+    /// `DOUBLE_TAP`, for a button that records, closes or leaves something and
+    /// can appear where the last tap was.
+    #[prop(optional)]
+    wait: Option<Duration>,
     #[prop(optional, into)] on_click: Option<Callback<MouseEvent>>,
     children: Children,
 ) -> impl IntoView {
@@ -34,7 +43,10 @@ pub fn Button(
             disabled=disabled
             aria-label=label
             on:click=move |event| {
-                if let Some(on_click) = on_click {
+                if wait.is_some_and(|wait| !has_settled(wait)) {
+                    // Or it would submit the sheet.
+                    event.prevent_default();
+                } else if let Some(on_click) = on_click {
                     on_click.run(event);
                 }
             }

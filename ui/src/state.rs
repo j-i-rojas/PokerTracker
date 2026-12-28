@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use poker_core::{Action, AppData, CommandError, RuleError};
+use poker_core::{Action, AppData, Cents, CommandError, Id, RuleError, format_money};
 
 use crate::backend;
 
@@ -49,6 +49,31 @@ impl AppState {
     /// Shows why a change made on a screen was not even sent.
     pub fn refuse(&self, error: RuleError) {
         self.error.set(Some(CommandError::Rule(error)));
+    }
+
+    /// Money that is neither won nor lost, such as `$10,000`.
+    pub fn money(&self, cents: Cents) -> String {
+        format_money(cents, &self.data.read().settings.currency)
+    }
+
+    pub fn player_name(&self, id: Id) -> String {
+        let data = self.data.read();
+        let player = data.players.iter().find(|player| player.id == id);
+        player.map(|player| player.name.clone()).unwrap_or_default()
+    }
+
+    /// The players to pick from, by name. The hidden ones are left out, except
+    /// `also`, for a field that already holds one.
+    pub fn players_to_pick(&self, also: Option<Id>) -> Vec<(Id, String)> {
+        let data = self.data.read();
+        let mut players: Vec<(Id, String)> = data
+            .players
+            .iter()
+            .filter(|player| !player.hidden || Some(player.id) == also)
+            .map(|player| (player.id, player.name.clone()))
+            .collect();
+        players.sort_by_key(|(_, name)| name.to_lowercase());
+        players
     }
 
     /// The currency symbol.

@@ -108,7 +108,7 @@ pub fn Players() -> impl IntoView {
     let close = move |()| open.set(None);
     let sheet = move || {
         Some(match open.get()? {
-            Open::Add => view! { <AddSheet on_close=close /> }.into_any(),
+            Open::Add => view! { <AddPlayerSheet on_close=close /> }.into_any(),
             Open::Edit(id) => view! {
                 <EditSheet id on_close=close on_delete=move |()| open.set(Some(Open::Delete(id))) />
             }
@@ -140,7 +140,7 @@ fn leader(shown: &[Line]) -> Option<impl IntoView + use<>> {
     let leads = text::leads_with(&line.name);
     Some(view! {
         <Card color=CardColor::Yellow pad=true>
-            <div class="leader">
+            <div class="figure">
                 <div>
                     <p>{leads}</p>
                     <Big text=Signal::derive(move || format_signed(net, &state.currency())) />
@@ -189,8 +189,15 @@ fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
     }
 }
 
+/// Adds players one after another.
 #[component]
-fn AddSheet(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
+pub fn AddPlayerSheet(
+    #[prop(into)] on_close: Callback<()>,
+    /// Gets each one once saved. If it saves something too, that must go
+    /// through the handle.
+    #[prop(optional, into)]
+    on_added: Option<Callback<(Id, SheetHandle)>>,
+) -> impl IntoView {
     let name = RwSignal::new(String::new());
     let added = RwSignal::new(None::<String>);
     let status = Signal::derive(move || added.read().as_deref().map(text::player_added));
@@ -202,8 +209,9 @@ fn AddSheet(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             return;
         }
         added.set(None);
+        let id = Uuid::new_v4();
         let action = Action::AddPlayer {
-            id: Uuid::new_v4(),
+            id,
             name: typed.clone(),
         };
         sheet.save_then(action, move || {
@@ -211,6 +219,9 @@ fn AddSheet(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             // The next name may have been started already.
             if *name.read_untracked() == typed {
                 name.set(String::new());
+            }
+            if let Some(on_added) = on_added {
+                on_added.run((id, sheet));
             }
         });
     };
