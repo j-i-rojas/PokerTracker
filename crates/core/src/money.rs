@@ -1,4 +1,6 @@
-use crate::{Cents, ChipKind, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_NAME_CHARS, RuleError};
+use crate::{
+    Cents, ChipKind, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_NAME_CHARS, RuleError,
+};
 
 const SEPARATORS: [char; 2] = ['.', ','];
 
@@ -96,6 +98,28 @@ pub fn check_chip_set(chips: &[ChipKind]) -> Result<(), RuleError> {
         .ok_or(RuleError::BadChipSet)?;
     if chips.iter().any(|chip| chip.value % smallest != 0) {
         return Err(RuleError::ChipValuesNotMultiples);
+    }
+    Ok(())
+}
+
+/// A chip set as it is stored: checked, with the names trimmed.
+pub(crate) fn take_chip_set(mut chips: Vec<ChipKind>) -> Result<Vec<ChipKind>, RuleError> {
+    check_chip_set(&chips)?;
+    for chip in &mut chips {
+        chip.name = chip.name.trim().to_string();
+    }
+    Ok(chips)
+}
+
+/// Checks an amount put in, or the usual one: within limits and a multiple of
+/// the smallest chip.
+pub(crate) fn check_buy_in(chips: &[ChipKind], amount: Cents) -> Result<(), RuleError> {
+    if !(1..=MAX_BUY_IN).contains(&amount) {
+        return Err(RuleError::BadAmount);
+    }
+    let smallest = chips.iter().map(|chip| chip.value).min();
+    if smallest.is_none_or(|value| amount % value != 0) {
+        return Err(RuleError::NotAChipMultiple);
     }
     Ok(())
 }

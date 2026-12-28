@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::Cents;
+
 /// Why an action or value was refused. The UI words the message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RuleError {
@@ -15,6 +17,23 @@ pub enum RuleError {
     NotAChipMultiple,
     BadChipSet,
     ChipValuesNotMultiples,
+    AlreadySeated,
+    /// The action needs an open game.
+    GameClosed,
+    /// The action needs a closed game.
+    GameOpen,
+    NoBuyIns,
+    NotEveryoneCounted,
+    /// `difference` is the money in the bank minus the value of the chips.
+    ChipsDoNotMatch {
+        difference: Cents,
+    },
+    AlreadyCounted,
+    ChipSetLocked,
+    HasBuyIns,
+    BadCount,
+    /// The player has nothing to receive.
+    NotAPayout,
 }
 
 /// Why a command of the app failed.
