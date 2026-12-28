@@ -21,12 +21,18 @@ pub fn AppNotice() -> impl IntoView {
         nudge.update(|nudge| *nudge = !*nudge);
         show_focused_field();
     };
+    // At most one is waiting: two nudges in one frame would undo each other. It
+    // counts from the last change.
+    let frames_left = StoredValue::new(0);
     Effect::new(move |before: Option<()>| {
         state.failed_ticks.track();
         if before.is_some() {
             // It moves what is below it, maybe from under a finger.
             view_changed();
-            request_animation_frame(move || request_animation_frame(settle_page));
+            if frames_left.get_value() == 0 {
+                after_frames(frames_left, settle_page);
+            }
+            frames_left.set_value(2);
         }
     });
     view! {
@@ -34,6 +40,18 @@ pub fn AppNotice() -> impl IntoView {
             <Notice />
         </div>
     }
+}
+
+/// Runs `then` once `left`, which goes down by one each frame, is at zero.
+fn after_frames(left: StoredValue<u8>, then: impl FnOnce() + 'static) {
+    request_animation_frame(move || {
+        left.update_value(|left| *left -= 1);
+        if left.get_value() == 0 {
+            then();
+        } else {
+            after_frames(left, then);
+        }
+    });
 }
 
 /// Says which ticks were not saved, if any, and why. It takes its own room, so

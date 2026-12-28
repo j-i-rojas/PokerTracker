@@ -261,13 +261,11 @@ pub fn keeps(bank: &str) -> String {
     format!("{bank} keeps")
 }
 
-/// Marking a payment as sent, or as not `sent`, failed.
+/// Marking a payment as sent, or as not `sent`, failed. The message stays, so it
+/// says what happened and not how things are.
 pub fn payment_not_saved(name: &str, sent: bool) -> String {
-    if sent {
-        format!("{name}'s payment wasn't marked as sent")
-    } else {
-        format!("{name}'s payment is still marked as sent")
-    }
+    let marked = if sent { "marked" } else { "unmarked" };
+    format!("{name}'s payment couldn't be {marked} as sent")
 }
 
 pub fn sent(sent: &str, to_send: &str) -> String {

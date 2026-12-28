@@ -24,7 +24,7 @@ pub struct Tick {
     /// The game or tourney, and the player. With the kind of action, this says
     /// which ticks are the same one.
     pub of: (Id, Id),
-    /// What to say if it fails, such as `Caro's payment wasn't marked as sent`.
+    /// What to say if it fails, such as `Caro's payment couldn't be marked as sent`.
     pub failed: String,
     /// The name and date of the game or tourney.
     pub event: String,

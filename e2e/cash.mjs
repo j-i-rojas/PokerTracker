@@ -628,7 +628,7 @@ const cases = {
     await button("Reopen game").click();
     await inSheet("Reopen game").click();
     // Each says something of its own.
-    await seeNotice(["Beto's payment wasn't marked as sent"], sheet());
+    await seeNotice(["Beto's payment couldn't be marked as sent"], sheet());
     await sheet().getByText(STOPPED).waitFor();
     assert.equal(await sheet().getByText("The phone is full").count(), 1);
     // The other tick is still saved.
@@ -637,11 +637,11 @@ const cases = {
     assert.equal((await game()).closed, true, "not reopened");
     await inSheet("Cancel").click();
     await noSheet();
-    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
     await button("Reopen game").click();
     await inSheet("Reopen game").click();
     await heading("Friday night");
-    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
     assert.deepEqual((await game()).seats.map((seat) => seat.paid), [null, null, TEN]);
   },
 
@@ -656,7 +656,7 @@ const cases = {
     // Longer than the other tick and the new game would take.
     await page.waitForTimeout(8_000);
     assert.equal((await load()).cash_games.length, 1, "not started");
-    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
     await button("Start game").click();
     await see("Ana is the bank");
     assert.equal(await page.getByText(STOPPED).count(), 0);
@@ -678,7 +678,7 @@ const cases = {
     await button("Start game").click();
     await see("Ana is the bank");
     await settle();
-    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
     assert.equal((await load()).cash_games[0].seats[1].paid, null);
   },
 
@@ -698,14 +698,14 @@ const cases = {
     await inSheet("Create tourney").click();
     await heading("Summer");
     await settle();
-    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
   },
 
   async noticeStaysUntilDismissed() {
     await closedWithTicks({ delay: 0, error: FULL, failures: 2 });
     const both = [
-      "Beto's payment wasn't marked as sent",
-      "Caro's payment wasn't marked as sent",
+      "Beto's payment couldn't be marked as sent",
+      "Caro's payment couldn't be marked as sent",
     ];
     await seeNotice(both);
     assert.equal(await notice().getByText("The phone is full").count(), 1, "one reason for both");
@@ -763,7 +763,7 @@ const cases = {
     // The first one appears, a second makes the notice taller.
     for (const name of ["Beto", "Caro"]) {
       await page.getByRole("checkbox", { name: new RegExp(name) }).evaluate((box) => box.click());
-      await notice().getByText(`${name}'s payment wasn't marked as sent`).waitFor();
+      await notice().getByText(`${name}'s payment couldn't be marked as sent`).waitFor();
       await settle();
       await clearOfNotice(button("Reopen game"));
     }
@@ -775,17 +775,40 @@ const cases = {
     assert.ok(y + height <= visible && y + height > visible - 100, "at the bottom again");
   },
 
+  async noticeOfTwoAtOnce() {
+    const all = await seatMany();
+    const seats = Object.fromEntries(all.map((name) => [name, [TEN]]));
+    const counts = Object.fromEntries(all.map((name) => [name, [0, 0, 0, 2]]));
+    await startGame({ seats, counts });
+    await send({ CloseCashGame: { game: (await game()).id } });
+    await page.reload();
+    await heading("Ana pays out");
+    await changeSaves(page, { error: FULL });
+    await settle();
+    // Both fail before the next frame.
+    await page.evaluate(() => {
+      const fail = async () => {
+        throw { Storage: "disk_full" };
+      };
+      Object.defineProperty(window, "__TAURI__", { configurable: true, value: { core: { invoke: fail } } });
+      for (const box of [...document.querySelectorAll("main input")].slice(0, 2)) box.click();
+    });
+    await notice().getByText("Caro's payment couldn't be marked as sent").waitFor();
+    await settle();
+    await clearOfNotice(button("Reopen game"));
+  },
+
   async failedUntick() {
     await closedWithTicks({});
     await see("$20,000 of $20,000 sent");
     await changeSaves(page, { error: FULL, failures: 1 });
     await page.getByRole("checkbox", { name: /Caro/ }).click();
-    await seeNotice(["Caro's payment is still marked as sent"]);
+    await seeNotice(["Caro's payment couldn't be unmarked as sent"]);
     // The same one again: still one line, and gone once it is saved.
     await changeSaves(page, { error: FULL, failures: 1 });
     await page.getByRole("checkbox", { name: /Caro/ }).click();
     await page.waitForTimeout(500);
-    await seeNotice(["Caro's payment is still marked as sent"]);
+    await seeNotice(["Caro's payment couldn't be unmarked as sent"]);
     await page.getByRole("checkbox", { name: /Caro/ }).click();
     await see("$10,000 of $20,000 sent");
     await notice().waitFor({ state: "detached" });
