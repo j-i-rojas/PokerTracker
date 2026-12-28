@@ -1,0 +1,18 @@
+[package]
+name = "poker-store"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "poker_store"
+
+[dependencies]
+poker-core = { path = "../core" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false }
+tempfile = "3"

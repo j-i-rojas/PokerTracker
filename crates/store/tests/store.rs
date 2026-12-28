@@ -1,0 +1,578 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+
+use chrono::NaiveDate;
+use poker_core::*;
+use poker_store::*;
+use rusqlite::{Connection, config::DbConfig};
+use tempfile::TempDir;
+
+fn id(n: u128) -> Id {
+    Id::from_u128(n)
+}
+
+fn temp() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("poker.db");
+    (dir, path)
+}
+
+fn open(path: &Path) -> Store {
+    Store::open(path).unwrap()
+}
+
+/// A second connection, to look at or damage the file behind the store's back.
+fn raw(path: &Path) -> Connection {
+    Connection::open(path).unwrap()
+}
+
+fn sql(path: &Path, statements: &str) {
+    raw(path).execute_batch(statements).unwrap();
+}
+
+fn add_player(n: u128, name: &str) -> Action {
+    Action::AddPlayer {
+        id: id(n),
+        name: name.to_string(),
+    }
+}
+
+fn apply(store: &mut Store, action: Action) -> AppData {
+    store.apply(action, 1_000).unwrap()
+}
+
+/// A store holding one player of each name.
+fn with_players(path: &Path, names: &[&str]) -> Store {
+    let mut store = open(path);
+    for (n, name) in (1..).zip(names) {
+        apply(&mut store, add_player(n, name));
+    }
+    store
+}
+
+fn names(data: &AppData) -> Vec<&str> {
+    data.players.iter().map(|p| p.name.as_str()).collect()
+}
+
+/// At least one record of every kind, and changed settings.
+fn sample() -> AppData {
+    let mut data = AppData::default();
+    let date = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+    let mut settings = data.settings.clone();
+    settings.currency = "€".to_string();
+    let actions = [
+        add_player(1, "Ana"),
+        add_player(2, "Beto"),
+        Action::UpdateSettings { settings },
+        Action::CreateCashTourney {
+            id: id(10),
+            name: "Winter".to_string(),
+        },
+        Action::CreateCashGame {
+            id: id(20),
+            date,
+            name: "Friday".to_string(),
+            bank: id(1),
+            tourney: Some(id(10)),
+            chip_set: Settings::default().chip_set,
+            usual_buy_in: 1_000_000,
+            players: vec![id(1), id(2)],
+        },
+        Action::AddBuyIn {
+            game: id(20),
+            player: id(2),
+            buy_in: id(21),
+            amount: 1_000_000,
+        },
+        Action::CreateElimination {
+            id: id(30),
+            setup: EliminationSetup {
+                date,
+                name: "Christmas".to_string(),
+                bank: id(1),
+                players: vec![id(1), id(2)],
+                buy_in: 1_000_000,
+                starting_chips: 5_000,
+                levels: default_levels(),
+                split: vec![100],
+            },
+        },
+    ];
+    for action in actions {
+        data.apply(action, 1_000).unwrap();
+    }
+    data
+}
+
+/// Logs every row written to `record` from now on.
+fn log_writes(path: &Path) {
+    sql(
+        path,
+        "CREATE TABLE log (what TEXT);
+         CREATE TRIGGER log_insert AFTER INSERT ON record
+           BEGIN INSERT INTO log VALUES ('insert ' || new.kind || ' ' || substr(new.id, -1)); END;
+         CREATE TRIGGER log_update AFTER UPDATE ON record
+           BEGIN INSERT INTO log VALUES ('update ' || new.kind || ' ' || substr(new.id, -1)); END;
+         CREATE TRIGGER log_delete AFTER DELETE ON record
+           BEGIN INSERT INTO log VALUES ('delete ' || old.kind || ' ' || substr(old.id, -1)); END;",
+    );
+}
+
+/// The writes logged since the last call, sorted.
+fn writes(path: &Path) -> Vec<String> {
+    let conn = raw(path);
+    let mut statement = conn.prepare("SELECT what FROM log").unwrap();
+    let rows = statement.query_map([], |row| row.get(0)).unwrap();
+    let mut writes: Vec<String> = rows.map(Result::unwrap).collect();
+    writes.sort();
+    conn.execute("DELETE FROM log", []).unwrap();
+    writes
+}
+
+fn backup_body(path: &Path) -> String {
+    raw(path)
+        .query_row("SELECT body FROM backup", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn files(dir: &TempDir) -> Vec<String> {
+    let entries = fs::read_dir(dir.path()).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[track_caller]
+fn assert_damaged<T: std::fmt::Debug>(result: Result<T, StoreError>) {
+    assert!(matches!(result, Err(StoreError::Damaged(_))), "{result:?}");
+}
+
+#[test]
+fn a_new_database_loads_the_default_data() {
+    let (_dir, path) = temp();
+    let store = open(&path);
+    assert_eq!(store.load().unwrap(), AppData::default());
+    assert!(!store.has_backup().unwrap());
+    let version: i64 = raw(&path)
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+}
+
+#[test]
+fn an_empty_file_is_a_new_database() {
+    let (_dir, path) = temp();
+    fs::write(&path, b"").unwrap();
+    assert_eq!(open(&path).load().unwrap(), AppData::default());
+}
+
+#[test]
+fn actions_survive_closing_and_reopening() {
+    let (_dir, path) = temp();
+    let mut store = open(&path);
+    let mut expected = AppData::default();
+    for action in [add_player(1, "Ana"), add_player(2, "Beto")] {
+        expected.apply(action.clone(), 1_000).unwrap();
+        assert_eq!(apply(&mut store, action), expected);
+    }
+    drop(store);
+    assert_eq!(open(&path).load().unwrap(), expected);
+}
+
+#[test]
+fn a_rejected_action_changes_no_rows() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    log_writes(&path);
+    let result = store.apply(add_player(2, "ana"), 1_000);
+    assert!(
+        matches!(result, Err(StoreError::Rule(RuleError::NameTaken))),
+        "{result:?}"
+    );
+    assert_eq!(writes(&path), Vec::<String>::new());
+}
+
+#[test]
+fn list_order_is_kept_after_a_deletion() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana", "Beto", "Caro", "Dani"]);
+    apply(&mut store, Action::DeletePlayer { id: id(2) });
+    apply(&mut store, add_player(5, "Eli"));
+    drop(store);
+    let data = open(&path).load().unwrap();
+    assert_eq!(names(&data), ["Ana", "Caro", "Dani", "Eli"]);
+}
+
+#[test]
+fn apply_writes_only_the_affected_rows() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana", "Beto", "Caro"]);
+    log_writes(&path);
+
+    apply(&mut store, add_player(4, "Dani"));
+    assert_eq!(writes(&path), ["insert player 4"]);
+
+    let rename = Action::RenamePlayer {
+        id: id(1),
+        name: "Anna".to_string(),
+    };
+    apply(&mut store, rename.clone());
+    assert_eq!(writes(&path), ["update player 1"]);
+
+    apply(&mut store, rename);
+    assert_eq!(writes(&path), Vec::<String>::new());
+
+    // The later players move up.
+    apply(&mut store, Action::DeletePlayer { id: id(2) });
+    assert_eq!(
+        writes(&path),
+        ["delete player 2", "update player 3", "update player 4"]
+    );
+}
+
+#[test]
+fn a_failed_write_leaves_everything_as_it_was() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana", "Beto", "Caro"]);
+    let before = store.load().unwrap();
+    // Deleting Ana moves Beto, then fails on Caro.
+    sql(
+        &path,
+        "CREATE TRIGGER fail BEFORE UPDATE ON record WHEN new.position = 1
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    );
+    let result = store.apply(Action::DeletePlayer { id: id(1) }, 1_000);
+    assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+    assert_eq!(store.load().unwrap(), before);
+}
+
+#[test]
+fn apply_waits_for_another_writer_and_builds_on_its_change() {
+    let (_dir, path) = temp();
+    let mut store = open(&path);
+    let other = raw(&path);
+    other
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             INSERT INTO record VALUES ('player', '{0}', 0,
+               '{{\"id\":\"{0}\",\"name\":\"Ana\",\"hidden\":false}}');",
+            id(1)
+        ))
+        .unwrap();
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let data = apply(&mut store, add_player(2, "Beto"));
+    writer.join().unwrap();
+    assert_eq!(names(&data), ["Ana", "Beto"]);
+}
+
+#[test]
+fn exported_data_imported_into_a_second_store_loads_equal() {
+    let (_dir, path) = temp();
+    let data = sample();
+    let mut first = open(&path);
+    first.replace_all(&data).unwrap();
+    let export = to_export(&first.load().unwrap(), 5);
+
+    let (_dir, path) = temp();
+    let mut second = with_players(&path, &["Zoe"]);
+    let incoming = from_export(&export).unwrap();
+    assert_eq!(second.replace_all(&incoming).unwrap(), data);
+    drop(second);
+    assert_eq!(open(&path).load().unwrap(), data);
+}
+
+#[test]
+fn an_invalid_import_is_refused_and_changes_nothing() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let mut incoming = sample();
+    incoming.players[0].name = String::new();
+    let before = fs::read(&path).unwrap();
+    let result = store.replace_all(&incoming);
+    assert!(
+        matches!(result, Err(StoreError::Rule(RuleError::BadName))),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_failed_import_keeps_the_old_data_and_the_old_backup() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    store.replace_all(&AppData::default()).unwrap();
+    apply(&mut store, add_player(9, "Zoe"));
+    let data = store.load().unwrap();
+    let backup = backup_body(&path);
+    sql(
+        &path,
+        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'cash_game'
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    );
+    let result = store.replace_all(&sample());
+    assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+    assert_eq!(store.load().unwrap(), data);
+    assert_eq!(backup_body(&path), backup);
+}
+
+#[test]
+fn the_backup_is_the_plain_data_and_a_second_import_replaces_it() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let first = store.load().unwrap();
+    store.replace_all(&sample()).unwrap();
+    let backup: AppData = serde_json::from_str(&backup_body(&path)).unwrap();
+    assert_eq!(backup, first);
+
+    store.replace_all(&AppData::default()).unwrap();
+    assert_eq!(store.undo_import().unwrap(), sample());
+}
+
+#[test]
+fn undo_import_restores_the_previous_data_and_removes_the_backup() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let before = store.load().unwrap();
+    store.replace_all(&sample()).unwrap();
+    assert!(store.has_backup().unwrap());
+
+    assert_eq!(store.undo_import().unwrap(), before);
+    assert_eq!(store.load().unwrap(), before);
+    assert!(!store.has_backup().unwrap());
+    assert!(matches!(store.undo_import(), Err(StoreError::NoBackup)));
+    assert_eq!(store.load().unwrap(), before);
+}
+
+#[test]
+fn an_unreadable_backup_is_damaged_and_changes_nothing() {
+    let (_dir, path) = temp();
+    let mut store = open(&path);
+    store.replace_all(&sample()).unwrap();
+    sql(&path, "UPDATE backup SET body = '{'");
+    let before = fs::read(&path).unwrap();
+    assert_damaged(store.undo_import());
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn records_that_cannot_be_loaded_are_damaged_and_never_overwritten() {
+    for damage in [
+        "UPDATE record SET body = 'nonsense' WHERE kind = 'player'",
+        "UPDATE record SET body = '{}' WHERE kind = 'settings'",
+        "DELETE FROM record WHERE kind = 'settings'",
+        "UPDATE record SET kind = 'dealer' WHERE kind = 'player'",
+        "UPDATE record SET id = 'other' WHERE kind = 'player' AND position = 0",
+        "UPDATE record SET id = 'other' WHERE kind = 'cash_game'",
+        "UPDATE record SET id = 'other' WHERE kind = 'cash_tourney'",
+        "UPDATE record SET id = 'other' WHERE kind = 'elimination'",
+        "UPDATE record SET id = 'other' WHERE kind = 'settings'",
+    ] {
+        let (_dir, path) = temp();
+        let mut store = open(&path);
+        // The second import leaves a backup of the sample's records.
+        store.replace_all(&sample()).unwrap();
+        store.replace_all(&sample()).unwrap();
+        sql(&path, damage);
+        let before = fs::read(&path).unwrap();
+
+        assert_damaged(open(&path).load());
+        assert_damaged(store.apply(add_player(9, "Zoe"), 1_000));
+        assert_damaged(store.replace_all(&AppData::default()));
+        assert_damaged(store.undo_import());
+        assert_eq!(fs::read(&path).unwrap(), before, "{damage}");
+    }
+}
+
+#[test]
+fn load_does_not_validate_the_data() {
+    let (_dir, path) = temp();
+    with_players(&path, &["Ana"]);
+    sql(
+        &path,
+        "UPDATE record SET body = replace(body, 'Ana', '') WHERE kind = 'player'",
+    );
+    assert_eq!(names(&open(&path).load().unwrap()), [""]);
+}
+
+/// A database of a later version, in the given journal mode.
+fn newer(path: &Path, journal: &str) -> Connection {
+    let conn = raw(path);
+    conn.execute_batch(&format!(
+        "PRAGMA journal_mode = {journal};
+         CREATE TABLE future (x); PRAGMA user_version = 2;"
+    ))
+    .unwrap();
+    conn
+}
+
+#[test]
+fn a_newer_database_is_left_untouched() {
+    for journal in ["delete", "wal"] {
+        let (dir, path) = temp();
+        drop(newer(&path, journal));
+        let before = fs::read(&path).unwrap();
+        let result = Store::open(&path);
+        assert!(matches!(result, Err(StoreError::NewerDatabase)));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(files(&dir), ["poker.db"], "{journal}");
+    }
+}
+
+#[test]
+fn a_newer_database_with_an_unfinished_log_is_left_untouched() {
+    let (dir, path) = temp();
+    let conn = newer(&path, "wal");
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(conn);
+    let log = dir.path().join("poker.db-wal");
+    let before = (fs::read(&path).unwrap(), fs::read(&log).unwrap());
+    let result = Store::open(&path);
+    assert!(matches!(result, Err(StoreError::NewerDatabase)));
+    assert_eq!((fs::read(&path).unwrap(), fs::read(&log).unwrap()), before);
+}
+
+#[test]
+fn a_database_that_is_not_ours_is_damaged_and_untouched() {
+    for statements in ["CREATE TABLE other (x)", "PRAGMA user_version = -1"] {
+        let (dir, path) = temp();
+        sql(&path, statements);
+        let before = fs::read(&path).unwrap();
+        assert_damaged(Store::open(&path).map(|_| ()));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(files(&dir), ["poker.db"]);
+    }
+}
+
+#[test]
+fn errors_describe_themselves() {
+    let errors: [Box<dyn std::error::Error>; 4] = [
+        Box::new(StoreError::Rule(RuleError::NameTaken)),
+        Box::new(StoreError::NoBackup),
+        Box::new(StoreError::NewerDatabase),
+        Box::new(StoreError::Damaged("no settings".to_string())),
+    ];
+    let texts: Vec<String> = errors.iter().map(|error| error.to_string()).collect();
+    assert!(texts[0].contains("NameTaken"), "{texts:?}");
+    assert!(texts.iter().all(|text| !text.is_empty()));
+    assert!(texts[3].contains("no settings"), "{texts:?}");
+}
+
+/// Names the database of the crash test's child process.
+const CRASH_DB: &str = "POKER_STORE_CRASH_DB";
+/// How many actions that database already holds.
+const CRASH_DONE: &str = "POKER_STORE_CRASH_DONE";
+
+/// The `i`th action of the crash test. Deleting a cash tourney also takes its
+/// six games out of it, so that action writes many rows, and a part of them
+/// alone would show in the data.
+fn crash_action(data: &AppData, i: u128) -> Action {
+    let new = id(i + 1);
+    let Some(player) = data.players.first() else {
+        return add_player(i + 1, "Ana");
+    };
+    let Some(tourney) = data.cash_tourneys.first() else {
+        return Action::CreateCashTourney {
+            id: new,
+            name: "Winter".to_string(),
+        };
+    };
+    let games = data.cash_games.iter();
+    if games.filter(|g| g.tourney == Some(tourney.id)).count() == 6 {
+        return Action::DeleteCashTourney { id: tourney.id };
+    }
+    Action::CreateCashGame {
+        id: new,
+        date: NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+        name: String::new(),
+        bank: player.id,
+        tourney: Some(tourney.id),
+        chip_set: data.settings.chip_set.clone(),
+        usual_buy_in: data.settings.usual_buy_in,
+        players: vec![player.id],
+    }
+}
+
+/// Run by the crash test in a process of its own, until it is killed. Does
+/// nothing in a normal test run.
+#[test]
+fn crash_child() {
+    let Ok(path) = std::env::var(CRASH_DB) else {
+        return;
+    };
+    let done: u128 = std::env::var(CRASH_DONE).unwrap().parse().unwrap();
+    let mut store = open(Path::new(&path));
+    let mut data = store.load().unwrap();
+    // Bounded, so an orphaned child ends by itself.
+    for i in done..done + 2_000 {
+        data = apply(&mut store, crash_action(&data, i));
+        println!("saved {}", i + 1);
+        std::io::stdout().flush().unwrap();
+    }
+}
+
+const ROUNDS: u128 = 40;
+
+#[test]
+fn a_killed_process_leaves_every_saved_action_and_no_half_written_one() {
+    // On the disk the build is on: /tmp may be memory, where syncing is free.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("poker.db");
+    let journal = dir.path().join("poker.db-journal");
+    let mut expected = AppData::default();
+    let mut done: u128 = 0;
+    let mut interrupted = 0;
+
+    for round in 0..ROUNDS {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["crash_child", "--exact", "--nocapture"])
+            .env(CRASH_DB, &path)
+            .env(CRASH_DONE, done.to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut saved = output.lines().filter_map(|line| {
+            let line = line.unwrap();
+            line.split_once("saved ")?.1.parse::<u128>().ok()
+        });
+
+        let target = done + 3 + round % 8;
+        let mut reported = saved
+            .find(|&n| n >= target)
+            .expect("the child stopped early");
+        // A different moment of the next actions each round.
+        thread::sleep(Duration::from_micros(round as u64 * 730 % 9_000));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        reported = saved.last().unwrap_or(reported);
+        interrupted += u32::from(journal.exists());
+
+        let data = open(&path).load().unwrap();
+        assert_eq!(validate(&data), Ok(()));
+        while done < reported {
+            let action = crash_action(&expected, done);
+            expected.apply(action, 1_000).unwrap();
+            done += 1;
+        }
+        // The action in progress may have been committed but not reported.
+        if data != expected {
+            let action = crash_action(&expected, done);
+            expected.apply(action, 1_000).unwrap();
+            done += 1;
+        }
+        assert_eq!(data, expected, "round {round}, {reported} reported");
+    }
+    println!("{done} actions saved, {interrupted} of {ROUNDS} kills left a journal behind");
+}
