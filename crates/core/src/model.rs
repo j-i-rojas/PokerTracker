@@ -17,6 +17,14 @@ pub const MAX_CHIP_VALUE: Cents = 10_000_000_000;
 pub const MAX_CHIP_COUNT: u32 = 100_000;
 /// Largest buy-in. The smallest is 1 cent.
 pub const MAX_BUY_IN: Cents = 1_000_000_000_000;
+/// Starting chips of a new elimination tourney.
+pub const DEFAULT_STARTING_CHIPS: u32 = 5_000;
+/// Most starting chips. The fewest is 1.
+pub const MAX_STARTING_CHIPS: u32 = 1_000_000_000;
+/// Most blind levels. The fewest is 1.
+pub const MAX_LEVELS: usize = 50;
+/// Longest blind level, in minutes. The shortest is 1.
+pub const MAX_LEVEL_MINUTES: u32 = 600;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppData {

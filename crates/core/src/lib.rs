@@ -3,6 +3,7 @@
 
 mod action;
 mod cash;
+mod elimination;
 mod error;
 mod model;
 mod money;
@@ -10,6 +11,10 @@ mod players;
 
 pub use action::Action;
 pub use cash::{CashRow, CashSummary, Payout, PayoutList, cash_payouts, cash_summary, chips_value};
+pub use elimination::{
+    EliminationSetup, Standing, TimerView, default_levels, default_split, elimination_payouts, pot,
+    prizes, standings, timer_view,
+};
 pub use error::{CommandError, RuleError};
 pub use model::*;
 pub use money::{check_chip_set, format_money, format_signed, parse_money};

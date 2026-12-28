@@ -34,6 +34,21 @@ pub enum RuleError {
     BadCount,
     /// The player has nothing to receive.
     NotAPayout,
+    BadLevels,
+    BadSplit,
+    NotEnoughPlayers,
+    BuyInsNotPaid,
+    /// The action needs an event that has not started.
+    NotInSetup,
+    /// The action needs a running event.
+    NotRunning,
+    /// The action needs a closed event.
+    NotClosed,
+    AlreadyOut,
+    OnePlayerLeft,
+    NothingToUndo,
+    /// More than one player is left.
+    StillPlaying,
 }
 
 /// Why a command of the app failed.

@@ -37,9 +37,11 @@ pub struct CashRow {
 /// What the bank sends, and what it keeps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PayoutList {
-    /// Players other than the bank with something to receive, in seat order.
+    /// Players other than the bank with something to receive: in seat order for
+    /// a cash game, best place first for an elimination tourney.
     pub rows: Vec<Payout>,
-    /// The bank's own payout, if it has a buy-in.
+    /// The bank's own payout, if it is playing: with a buy-in in a cash game,
+    /// as an entrant in an elimination tourney.
     pub bank_keeps: Option<Cents>,
     /// Total of the rows ticked as paid.
     pub sent: Cents,
@@ -53,6 +55,44 @@ pub struct Payout {
     pub amount: Cents,
     /// The amount ticked as paid is this one.
     pub paid: bool,
+}
+
+impl Payout {
+    /// A payout of `amount`, with the amount ticked as paid, if any.
+    pub(crate) fn new(player: Id, amount: Cents, ticked: Option<Cents>) -> Self {
+        Self {
+            player,
+            amount,
+            paid: ticked == Some(amount),
+        }
+    }
+}
+
+impl PayoutList {
+    pub(crate) fn new(rows: Vec<Payout>, bank_keeps: Option<Cents>) -> Self {
+        let sent = total(rows.iter().filter(|row| row.paid).map(|row| row.amount));
+        let to_send = total(rows.iter().map(|row| row.amount));
+        Self {
+            rows,
+            bank_keeps,
+            sent,
+            to_send,
+        }
+    }
+
+    /// What `player` receives.
+    pub(crate) fn amount(&self, player: Id) -> Result<Cents, RuleError> {
+        self.rows
+            .iter()
+            .find(|row| row.player == player)
+            .map(|row| row.amount)
+            .ok_or(RuleError::NotAPayout)
+    }
+
+    /// `player` receives something and it is ticked. Other ticks are stale.
+    pub(crate) fn is_paid(&self, player: Id) -> bool {
+        self.rows.iter().any(|row| row.player == player && row.paid)
+    }
 }
 
 /// The value of `counts` chips of each color, in the order of `chips`.
@@ -103,21 +143,10 @@ pub fn cash_payouts(game: &CashGame) -> PayoutList {
                 bank_keeps = Some(amount);
             }
         } else if amount > 0 {
-            rows.push(Payout {
-                player: seat.player,
-                amount,
-                paid: seat.paid == Some(amount),
-            });
+            rows.push(Payout::new(seat.player, amount, seat.paid));
         }
     }
-    let sent = total(rows.iter().filter(|row| row.paid).map(|row| row.amount));
-    let to_send = total(rows.iter().map(|row| row.amount));
-    PayoutList {
-        rows,
-        bank_keeps,
-        sent,
-        to_send,
-    }
+    PayoutList::new(rows, bank_keeps)
 }
 
 /// Sums amounts, none negative. It stops at the largest `Cents` instead of
@@ -357,11 +386,7 @@ impl AppData {
         check_closable(game)?;
         let payouts = cash_payouts(game);
         for seat in &mut game.seats {
-            let still_paid = payouts
-                .rows
-                .iter()
-                .any(|row| row.player == seat.player && row.paid);
-            if !still_paid {
+            if !payouts.is_paid(seat.player) {
                 seat.paid = None;
             }
         }
@@ -381,12 +406,7 @@ impl AppData {
         paid: bool,
     ) -> Result<(), RuleError> {
         let game = self.closed_game_mut(game)?;
-        let amount = cash_payouts(game)
-            .rows
-            .iter()
-            .find(|row| row.player == player)
-            .ok_or(RuleError::NotAPayout)?
-            .amount;
+        let amount = cash_payouts(game).amount(player)?;
         seat_mut(game, player)?.paid = paid.then_some(amount);
         Ok(())
     }

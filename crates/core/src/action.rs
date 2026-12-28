@@ -2,7 +2,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppData, BuyIn, CashGame, Cents, ChipKind, Id, MAX_CURRENCY_CHARS, RuleError, Settings,
+    AppData, BuyIn, CashGame, Cents, ChipKind, EliminationSetup, Id, MAX_CURRENCY_CHARS, RuleError,
+    Settings,
     money::{check_buy_in, take_chip_set},
 };
 
@@ -94,6 +95,65 @@ pub enum Action {
     DeleteCashGame {
         game: Id,
     },
+    CreateElimination {
+        id: Id,
+        setup: EliminationSetup,
+    },
+    /// Allowed until the event starts.
+    EditElimination {
+        id: Id,
+        setup: EliminationSetup,
+    },
+    /// Allowed at any stage.
+    EditEliminationDetails {
+        id: Id,
+        date: NaiveDate,
+        name: String,
+    },
+    SetBuyInPaid {
+        event: Id,
+        player: Id,
+        paid: bool,
+    },
+    StartElimination {
+        event: Id,
+    },
+    KnockOut {
+        event: Id,
+        player: Id,
+    },
+    UndoKnockOut {
+        event: Id,
+    },
+    PauseTimer {
+        event: Id,
+    },
+    ResumeTimer {
+        event: Id,
+    },
+    /// `level` is an index into the event's levels.
+    SetLevel {
+        event: Id,
+        level: usize,
+    },
+    SetSplit {
+        event: Id,
+        split: Vec<u8>,
+    },
+    CloseElimination {
+        event: Id,
+    },
+    ReopenElimination {
+        event: Id,
+    },
+    SetPrizePaid {
+        event: Id,
+        player: Id,
+        paid: bool,
+    },
+    DeleteElimination {
+        event: Id,
+    },
 }
 
 impl AppData {
@@ -165,6 +225,31 @@ impl AppData {
                 next.set_payout_paid(game, player, paid)?;
             }
             Action::DeleteCashGame { game } => next.delete_cash_game(game)?,
+            Action::CreateElimination { id, setup } => next.create_elimination(id, setup)?,
+            Action::EditElimination { id, setup } => next.edit_elimination(id, setup)?,
+            Action::EditEliminationDetails { id, date, name } => {
+                next.edit_elimination_details(id, date, &name)?;
+            }
+            Action::SetBuyInPaid {
+                event,
+                player,
+                paid,
+            } => next.set_buy_in_paid(event, player, paid)?,
+            Action::StartElimination { event } => next.start_elimination(event, now_ms)?,
+            Action::KnockOut { event, player } => next.knock_out(event, player, now_ms)?,
+            Action::UndoKnockOut { event } => next.undo_knock_out(event)?,
+            Action::PauseTimer { event } => next.pause_timer(event, now_ms)?,
+            Action::ResumeTimer { event } => next.resume_timer(event, now_ms)?,
+            Action::SetLevel { event, level } => next.set_level(event, level, now_ms)?,
+            Action::SetSplit { event, split } => next.set_split(event, split)?,
+            Action::CloseElimination { event } => next.close_elimination(event)?,
+            Action::ReopenElimination { event } => next.reopen_elimination(event, now_ms)?,
+            Action::SetPrizePaid {
+                event,
+                player,
+                paid,
+            } => next.set_prize_paid(event, player, paid)?,
+            Action::DeleteElimination { event } => next.delete_elimination(event)?,
         }
         *self = next;
         Ok(())
