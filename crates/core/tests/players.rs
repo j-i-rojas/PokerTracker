@@ -365,3 +365,11 @@ fn chip_set_limits() {
         );
     }
 }
+
+#[test]
+fn settings_store_chip_names_trimmed() {
+    let mut data = AppData::default();
+    let action = settings_with(|s| s.chip_set[0].name = "  White ".to_string());
+    data.apply(action, 0).unwrap();
+    assert_eq!(data.settings.chip_set[0].name, "White");
+}

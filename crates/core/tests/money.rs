@@ -80,3 +80,21 @@ fn formats_cents_grouping_and_extremes() {
     assert_eq!(format_money(i64::MIN, "$"), "−$92,233,720,368,547,758.08");
     assert_eq!(format_signed(i64::MIN, "$"), "−$92,233,720,368,547,758.08");
 }
+
+/// `0.500` could mean half a unit or five hundred, so it is refused.
+#[test]
+fn rejects_grouped_amounts_starting_with_zero() {
+    for text in [
+        "0.500",
+        "0,125",
+        "000.000",
+        "01.000",
+        "0.000,50",
+        "00,500.00",
+    ] {
+        assert_eq!(parse_money(text), Err(RuleError::BadAmount), "{text}");
+    }
+    for (text, cents) in [("0", 0), ("0.50", 50), ("0,5", 50)] {
+        assert_eq!(parse_money(text), Ok(cents), "{text}");
+    }
+}

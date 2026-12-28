@@ -29,6 +29,9 @@ impl AppData {
 
     fn update_settings(&mut self, mut settings: Settings) -> Result<(), RuleError> {
         check_chip_set(&settings.chip_set)?;
+        for chip in &mut settings.chip_set {
+            chip.name = chip.name.trim().to_string();
+        }
 
         settings.currency = settings.currency.trim().to_string();
         if !(1..=MAX_CURRENCY_CHARS).contains(&settings.currency.chars().count()) {

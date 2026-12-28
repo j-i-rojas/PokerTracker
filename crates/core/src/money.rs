@@ -4,7 +4,7 @@ const SEPARATORS: [char; 2] = ['.', ','];
 
 /// Parses a typed amount such as `10000`, `10.000` or `1,234.50`. The last
 /// separator marks decimals only when one or two digits follow it; otherwise
-/// separators group thousands.
+/// separators group thousands, and the first group cannot start with `0`.
 pub fn parse_money(text: &str) -> Result<Cents, RuleError> {
     parse_cents(text.trim()).ok_or(RuleError::BadAmount)
 }
@@ -27,7 +27,11 @@ fn parse_cents(text: &str) -> Option<Cents> {
             }
             let mut groups = whole.split(grouping);
             let first = groups.next()?;
-            if !(1..=3).contains(&first.len()) || !groups.all(|group| group.len() == 3) {
+            // A leading zero, as in `0.500`, suggests decimals were meant.
+            if !(1..=3).contains(&first.len())
+                || first.starts_with('0')
+                || !groups.all(|group| group.len() == 3)
+            {
                 return None;
             }
             whole.replace(grouping, "")
