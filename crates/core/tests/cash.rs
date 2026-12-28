@@ -238,11 +238,17 @@ fn set_paid(player: u128, paid: bool) -> Action {
     }
 }
 
-fn edit(game: u128, name: &str, tourney: Option<u128>) -> Action {
+fn edit(game: u128, name: &str) -> Action {
     Action::EditCashGame {
         id: id(game),
         date: date(1),
         name: name.to_string(),
+    }
+}
+
+fn set_tourney(game: u128, tourney: Option<u128>) -> Action {
+    Action::SetCashGameTourney {
+        game: id(game),
         tourney: tourney.map(id),
     }
 }
@@ -389,8 +395,8 @@ fn game_names_are_trimmed_and_limited() {
             ..NewGame::default()
         });
         assert_eq!(t.game().name.as_deref(), stored, "{typed:?}");
-        t.apply(edit(GAME, "x", None)).unwrap();
-        t.apply(edit(GAME, typed, None)).unwrap();
+        t.apply(edit(GAME, "x")).unwrap();
+        t.apply(edit(GAME, typed)).unwrap();
         assert_eq!(t.game().name.as_deref(), stored, "{typed:?}");
     }
 
@@ -402,22 +408,29 @@ fn game_names_are_trimmed_and_limited() {
         ..NewGame::default()
     };
     t.refused(game.action(), RuleError::BadName);
-    t.refused(edit(GAME, &long, None), RuleError::BadName);
+    t.refused(edit(GAME, &long), RuleError::BadName);
 }
 
 #[test]
 fn a_game_can_be_edited_open_or_closed() {
     for mut t in [friday(), closed_friday()] {
         let closed = t.game().closed;
-        t.apply(edit(GAME, " Late ", Some(TOURNEY))).unwrap();
+        t.apply(set_tourney(GAME, Some(TOURNEY))).unwrap();
+        t.apply(edit(GAME, " Late ")).unwrap();
         assert_eq!(t.game().date, date(1));
         assert_eq!(t.game().name.as_deref(), Some("Late"));
-        assert_eq!(t.game().tourney, Some(id(TOURNEY)));
+        assert_eq!(t.game().tourney, Some(id(TOURNEY)), "left as it was");
         assert_eq!(t.game().closed, closed);
-        t.apply(edit(GAME, "", None)).unwrap();
-        assert_eq!((&t.game().name, t.game().tourney), (&None, None));
-        t.refused(edit(UNKNOWN, "", None), RuleError::NotFound);
-        t.refused(edit(GAME, "", Some(UNKNOWN)), RuleError::NotFound);
+        t.apply(set_tourney(GAME, None)).unwrap();
+        assert_eq!(t.game().tourney, None);
+        assert_eq!(t.game().name.as_deref(), Some("Late"), "left as it was");
+        assert_eq!(t.game().date, date(1), "left as it was");
+        assert_eq!(t.game().closed, closed);
+        t.apply(edit(GAME, "")).unwrap();
+        assert_eq!(t.game().name, None);
+        t.refused(edit(UNKNOWN, ""), RuleError::NotFound);
+        t.refused(set_tourney(UNKNOWN, None), RuleError::NotFound);
+        t.refused(set_tourney(GAME, Some(UNKNOWN)), RuleError::NotFound);
     }
 }
 

@@ -43,6 +43,11 @@ pub enum Action {
         id: Id,
         date: NaiveDate,
         name: String,
+    },
+    /// Moves the game to a cash tourney, or out of the one it is in. Allowed
+    /// whether the game is open or closed.
+    SetCashGameTourney {
+        game: Id,
         tourney: Option<Id>,
     },
     SetCashBank {
@@ -200,12 +205,10 @@ impl AppData {
                 };
                 next.create_cash_game(game, &name, players)?;
             }
-            Action::EditCashGame {
-                id,
-                date,
-                name,
-                tourney,
-            } => next.edit_cash_game(id, date, &name, tourney)?,
+            Action::EditCashGame { id, date, name } => next.edit_cash_game(id, date, &name)?,
+            Action::SetCashGameTourney { game, tourney } => {
+                next.set_cash_game_tourney(game, tourney)?;
+            }
             Action::SetCashBank { game, bank } => next.set_cash_bank(game, bank)?,
             Action::SetChipsAndBuyIn {
                 game,

@@ -1087,7 +1087,7 @@ const TOURNEY_IDS: u128 = 200;
 const EVENT_IDS: u128 = 300;
 const BUY_IN_IDS: u128 = 1_000;
 
-const KINDS: usize = 36;
+const KINDS: usize = 37;
 
 /// Which variant `action` is. A new one fails to compile here, so that the
 /// generator gets it too.
@@ -1130,6 +1130,7 @@ fn kind(action: &Action) -> usize {
         CloseElimination { .. } => 33,
         ReopenElimination { .. } => 34,
         SetPrizePaid { .. } => 35,
+        SetCashGameTourney { .. } => 36,
     }
 }
 
@@ -1283,7 +1284,6 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             id: random.id(GAME_IDS, GAMES),
             date: random.date(),
             name: random.name(),
-            tourney: maybe_tourney,
         },
         7 => SetCashBank { game, bank: player },
         8 => SetChipsAndBuyIn {
@@ -1371,6 +1371,10 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             event,
             player: entrant,
             paid: !random.one_in(4),
+        },
+        36 => SetCashGameTourney {
+            game: random.id(GAME_IDS, GAMES),
+            tourney: maybe_tourney,
         },
         9 => DeleteElimination {
             event: random.id(EVENT_IDS, EVENTS),

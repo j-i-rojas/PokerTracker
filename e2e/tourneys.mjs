@@ -337,6 +337,63 @@ const cases = {
     assert.equal(await chosen.innerText(), "None");
   },
 
+  async editsKeepEachOther() {
+    const winter = await makeTourney("Winter");
+    await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: winter });
+    await page.goto(HOME);
+    await link(/^Friday night/).click();
+    await button("Edit").click();
+    const rename = async (name) => {
+      await button(/^Name and date/).click();
+      await sheet().getByLabel("Name (optional)").fill(name);
+    };
+    const move = async (tourney) => {
+      await button(/^Cash tourney/).click();
+      await sheet().getByLabel("Cash tourney (optional)").selectOption({ label: tourney });
+    };
+    const saveAndClose = async () => {
+      await inSheet("Save").click();
+      await inSheet("Close").click();
+    };
+    const save = async () => {
+      await inSheet("Save").click();
+      await noSheet();
+    };
+
+    // The second sheet opens before the first change is saved.
+    await changeSaves(page, { delay: 2_500 });
+    await rename("Saturday night");
+    await saveAndClose();
+    await move("Summer");
+    await page.waitForTimeout(3_000);
+    await save();
+    assert.deepEqual(await tourneys(), { "Saturday night": "Summer" });
+
+    await move("Winter");
+    await saveAndClose();
+    await rename("Sunday night");
+    await page.waitForTimeout(3_000);
+    await save();
+    assert.deepEqual(await tourneys(), { "Sunday night": "Winter" });
+
+    // Nor does adding it to a tourney bring the old name back.
+    await changeSaves(page, { delay: 8_000 });
+    await rename("Monday night");
+    await saveAndClose();
+    await page.goBack();
+    await page.goBack();
+    await goTo("Tourneys");
+    await link(/^Summer/).click();
+    await button("Add a game").click();
+    await inSheet("Existing game").click();
+    await inSheet("Sunday night 5 Jun, in Winter").click();
+    await page.waitForTimeout(8_000);
+    await inSheet("Move game").click();
+    await noSheet();
+    assert.deepEqual(await tourneys(), { "Monday night": "Summer" });
+  },
+
   async names() {
     await makeTourney("Summer");
     await openTourney("Summer");

@@ -175,16 +175,6 @@ fn AddSheet(
     }
 }
 
-/// `game`, moved to `tourney`.
-fn put_in(game: &CashGame, tourney: Id) -> Action {
-    Action::EditCashGame {
-        id: game.id,
-        date: game.date,
-        name: game.name.clone().unwrap_or_default(),
-        tourney: Some(tourney),
-    }
-}
-
 /// The cash games that are not in this tourney.
 #[component]
 fn ChooseGameSheet(
@@ -226,7 +216,10 @@ fn ChooseGameSheet(
                 if other.is_some() {
                     on_move.run(game.clone());
                 } else {
-                    sheet.save(put_in(&game, tourney));
+                    sheet.save(Action::SetCashGameTourney {
+                        game: game.id,
+                        tourney: Some(tourney),
+                    });
                 }
             };
             view! {
@@ -259,7 +252,12 @@ fn MoveSheet(
         .tourney
         .and_then(|id| untrack(|| state.tourney_name(id)));
     let to = tourney.get_untracked();
-    let move_it = move |sheet: SheetHandle| sheet.save(put_in(&game, to.id));
+    let move_it = move |sheet: SheetHandle| {
+        sheet.save(Action::SetCashGameTourney {
+            game: game.id,
+            tourney: Some(to.id),
+        });
+    };
     view! {
         <Confirm title action=text::MOVE_GAME on_confirm=move_it on_close>
             {text::move_game_help(&from.unwrap_or_default(), &to.name)}

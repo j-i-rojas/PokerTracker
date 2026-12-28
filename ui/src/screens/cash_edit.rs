@@ -161,13 +161,7 @@ fn LockedChips(game: Memo<CashGame>) -> impl IntoView {
 
 #[component]
 fn DetailsSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
-    let CashGame {
-        id,
-        date,
-        name,
-        tourney,
-        ..
-    } = game.get_untracked();
+    let CashGame { id, date, name, .. } = game.get_untracked();
     let date = RwSignal::new(date);
     let name = RwSignal::new(name.unwrap_or_default());
     let save = move |sheet: SheetHandle| {
@@ -175,7 +169,6 @@ fn DetailsSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> i
             id,
             date: date.get_untracked(),
             name: name.get_untracked(),
-            tourney,
         });
     };
     view! {
@@ -193,20 +186,12 @@ fn DetailsSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> i
 #[component]
 fn TourneySheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let CashGame {
-        id,
-        date,
-        name,
-        tourney,
-        ..
-    } = game.get_untracked();
+    let CashGame { id, tourney, .. } = game.get_untracked();
     let chosen = RwSignal::new(tourney);
     let tourneys = Signal::derive(move || state.tourneys_to_pick());
     let save = move |sheet: SheetHandle| {
-        sheet.save(Action::EditCashGame {
-            id,
-            date,
-            name: name.clone().unwrap_or_default(),
+        sheet.save(Action::SetCashGameTourney {
+            game: id,
             tourney: chosen.get_untracked(),
         });
     };

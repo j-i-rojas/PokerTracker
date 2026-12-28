@@ -271,13 +271,20 @@ impl AppData {
         id: Id,
         date: NaiveDate,
         name: &str,
-        tourney: Option<Id>,
     ) -> Result<(), RuleError> {
-        self.check_tourney(tourney)?;
         let game = self.game_mut(id)?;
         game.name = game_name(name)?;
         game.date = date;
-        game.tourney = tourney;
+        Ok(())
+    }
+
+    pub(crate) fn set_cash_game_tourney(
+        &mut self,
+        game: Id,
+        tourney: Option<Id>,
+    ) -> Result<(), RuleError> {
+        self.check_tourney(tourney)?;
+        self.game_mut(game)?.tourney = tourney;
         Ok(())
     }
 
