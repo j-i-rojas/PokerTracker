@@ -1,0 +1,10 @@
+[workspace]
+members = ["src-tauri", "ui"]
+# src-tauri needs webkit2gtk to build for the desktop, so plain `cargo build`
+# and `cargo test` leave it out. Add new crates here as well as to `members`.
+default-members = ["ui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
