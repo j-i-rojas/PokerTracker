@@ -5,13 +5,14 @@ use std::{collections::HashSet, hash::Hash};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, value::RawValue};
 
 use crate::{
     AppData, CashGame, Elimination, Id, RuleError, Settings, Stage,
     action::take_settings,
     cash::{check_closable, check_count, game_name},
     cash_payouts,
-    elimination::{UNSTARTED_TIMER, check_places, check_stakes},
+    elimination::{UNSTARTED_TIMER, check_stakes, check_start},
     elimination_payouts,
     money::{check_buy_in, take_chip_set},
     players::{name_key, required_name},
@@ -62,14 +63,19 @@ struct ExportFile<'a> {
 
 /// Read first: a newer version may hold `data` of another shape.
 #[derive(Deserialize)]
-struct Header {
+struct Header<'a> {
     app: String,
-    format_version: u32,
+    /// As written, since a whole number may not fit any integer type.
+    #[serde(borrow)]
+    format_version: &'a RawValue,
 }
 
+/// The rest of a file of our version.
 #[derive(Deserialize)]
-struct Body {
-    data: AppData,
+struct Body<T> {
+    #[serde(rename = "exported_at_ms")]
+    _exported_at_ms: i64,
+    data: T,
 }
 
 /// The export file of `data`.
@@ -92,19 +98,51 @@ pub fn from_export(text: &str) -> Result<AppData, ImportError> {
         return Err(ImportError::NotOurFile);
     }
 
-    let header: Header = serde_json::from_str(text).map_err(|_| ImportError::NotOurFile)?;
-    if header.app != APP || header.format_version == 0 {
+    let header: Header = parse(text)?;
+    let version = whole_number(header.format_version.get()).ok_or(ImportError::NotOurFile)?;
+    if header.app != APP || version == 0 {
         return Err(ImportError::NotOurFile);
     }
-    if header.format_version > FORMAT_VERSION {
-        return Err(ImportError::NewerVersion {
-            found: header.format_version,
-        });
+    if version > FORMAT_VERSION {
+        return Err(ImportError::NewerVersion { found: version });
     }
 
-    let body: Body = serde_json::from_str(text).map_err(|_| ImportError::NotOurFile)?;
-    validate(&body.data).map_err(ImportError::Damaged)?;
-    Ok(body.data)
+    // Read straight into the data, which refuses a key written twice, and again
+    // as plain JSON to see that nothing was filled in or reshaped on the way.
+    let data = parse::<Body<AppData>>(text)?.data;
+    let written = parse::<Body<Value>>(text)?.data;
+    let read = serde_json::to_value(&data).expect("the data has nothing JSON cannot hold");
+    if !holds(&written, &read) {
+        return Err(ImportError::NotOurFile);
+    }
+    validate(&data).map_err(ImportError::Damaged)?;
+    Ok(data)
+}
+
+fn parse<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, ImportError> {
+    serde_json::from_str(text).map_err(|_| ImportError::NotOurFile)
+}
+
+/// The value of a JSON whole number of zero or more, or `u32::MAX` if it does
+/// not fit.
+fn whole_number(json: &str) -> Option<u32> {
+    let digits = json.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then(|| json.parse().unwrap_or(u32::MAX))
+}
+
+/// `written` has everything in `ours`: every key of each object, maybe among
+/// others, the same items in each array and the same values. serde alone would
+/// read a missing optional field as empty, and a struct from an array.
+fn holds(written: &Value, ours: &Value) -> bool {
+    match (written, ours) {
+        (Value::Object(written), Value::Object(ours)) => ours
+            .iter()
+            .all(|(key, ours)| written.get(key).is_some_and(|value| holds(value, ours))),
+        (Value::Array(written), Value::Array(ours)) => {
+            written.len() == ours.len() && written.iter().zip(ours).all(|(w, o)| holds(w, o))
+        }
+        _ => written == ours,
+    }
 }
 
 /// Checks that `data` is something the actions could have produced.
@@ -290,13 +328,7 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
         return Ok(());
     }
 
-    if event.entrants.len() < 2 {
-        return Err(RuleError::NotEnoughPlayers);
-    }
-    if !event.entrants.iter().all(|entrant| entrant.buy_in_paid) {
-        return Err(RuleError::BuyInsNotPaid);
-    }
-    check_places(&event.split, event.entrants.len())?;
+    check_start(event)?;
 
     let entered: HashSet<Id> = entrants.collect();
     for &player in &event.knocked_out {

@@ -2,6 +2,7 @@ use std::{collections::HashSet, mem};
 
 use chrono::NaiveDate;
 use poker_core::*;
+use serde_json::{Value, json};
 
 const ANA: u128 = 1;
 const BETO: u128 = 2;
@@ -703,6 +704,197 @@ fn summarizes_what_a_file_holds() {
 
     let empty = summarize(&AppData::default());
     assert_eq!((empty.players, empty.latest), (0, None));
+}
+
+/// `sample` with a game that has no name and no tourney, so that every
+/// optional field is written both filled and empty.
+fn every_field() -> AppData {
+    let mut data = sample();
+    apply(
+        &mut data,
+        Action::CreateCashGame {
+            id: id(700),
+            date: date(2),
+            name: String::new(),
+            bank: id(ANA),
+            tourney: None,
+            chip_set: chips(),
+            usual_buy_in: 1_000_000,
+            players: ids(&[BETO]),
+        },
+    );
+    let games = &data.cash_games;
+    let seats = || games.iter().flat_map(|game| &game.seats);
+    let events = &data.eliminations;
+    let entrants = || events.iter().flat_map(|event| &event.entrants);
+    for filled in [true, false] {
+        assert!(games.iter().any(|game| game.name.is_some() == filled));
+        assert!(games.iter().any(|game| game.tourney.is_some() == filled));
+        assert!(seats().any(|seat| seat.count.is_some() == filled));
+        assert!(seats().any(|seat| seat.paid.is_some() == filled));
+        assert!(entrants().any(|entrant| entrant.prize_paid.is_some() == filled));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.timer.running_since.is_some() == filled)
+        );
+    }
+    data
+}
+
+/// The JSON pointer of every object in `value`, itself at `path`.
+fn objects(value: &Value, path: String, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, field) in fields {
+                objects(field, format!("{path}/{key}"), found);
+            }
+            found.push(path);
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                objects(item, format!("{path}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The export of `every_field` as JSON, and where its objects are.
+fn exported_objects() -> (Value, Vec<String>) {
+    let file: Value = serde_json::from_str(&export(&every_field())).unwrap();
+    let mut found = Vec::new();
+    objects(&file, String::new(), &mut found);
+    (file, found)
+}
+
+#[test]
+fn refuses_a_file_missing_any_key_we_write() {
+    let (file, paths) = exported_objects();
+    let mut tried = HashSet::new();
+    let mut passed = Vec::new();
+    for path in &paths {
+        let keys = file.pointer(path).unwrap().as_object().unwrap().keys();
+        for key in keys {
+            for renamed in [false, true] {
+                let mut other = file.clone();
+                let fields = other.pointer_mut(path).unwrap().as_object_mut().unwrap();
+                let value = fields.remove(key).unwrap();
+                if renamed {
+                    fields.insert(format!("{key}_"), value);
+                }
+                if from_export(&other.to_string()) != Err(ImportError::NotOurFile) {
+                    passed.push(format!("{path}/{key} renamed: {renamed}"));
+                }
+            }
+            tried.insert(key.clone());
+        }
+    }
+    assert!(
+        passed.is_empty(),
+        "{} accepted: {:#?}",
+        passed.len(),
+        &passed[..passed.len().min(20)]
+    );
+    for key in [
+        "exported_at_ms",
+        "name",
+        "tourney",
+        "count",
+        "paid",
+        "prize_paid",
+        "running_since",
+        "theme",
+        "at_ms",
+        "minutes",
+    ] {
+        assert!(tried.contains(key), "{key}");
+    }
+}
+
+#[test]
+fn ignores_extra_keys_at_every_level() {
+    let (mut file, paths) = exported_objects();
+    for path in &paths {
+        let fields = file.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        fields.insert("extra".to_string(), json!([{ "deep": null }]));
+    }
+    assert_eq!(from_export(&file.to_string()), Ok(every_field()));
+}
+
+#[test]
+fn refuses_records_written_as_arrays() {
+    let file: Value = serde_json::from_str(&export(&sample())).unwrap();
+    for (path, fields) in [
+        (
+            "/data",
+            &[
+                "players",
+                "cash_games",
+                "cash_tourneys",
+                "eliminations",
+                "settings",
+            ][..],
+        ),
+        ("/data/players/0", &["id", "name", "hidden"]),
+        (
+            "/data/settings",
+            &["currency", "theme", "chip_set", "usual_buy_in"],
+        ),
+    ] {
+        let mut other = file.clone();
+        let record = other.pointer_mut(path).unwrap();
+        *record = fields.iter().map(|&field| record[field].clone()).collect();
+        assert_eq!(
+            from_export(&other.to_string()),
+            Err(ImportError::NotOurFile),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_key_written_twice() {
+    let text = export(&sample());
+    let twice = text.replacen(r#""paid":1500000"#, r#""paid":1500000,"paid":null"#, 1);
+    assert_ne!(twice, text);
+    assert_eq!(from_export(&twice), Err(ImportError::NotOurFile));
+}
+
+#[test]
+fn any_larger_whole_version_is_newer() {
+    let version = |version: &str| {
+        from_export(&format!(
+            r#"{{"app":"poker-tracker","format_version":{version}}}"#
+        ))
+    };
+    let huge = "9".repeat(400);
+    for (written, found) in [
+        ("4294967295", u32::MAX),
+        ("4294967296", u32::MAX),
+        ("99999999999999999999", u32::MAX),
+        (huge.as_str(), u32::MAX),
+        ("3", 3),
+    ] {
+        assert_eq!(
+            version(written),
+            Err(ImportError::NewerVersion { found }),
+            "{written}"
+        );
+    }
+    for written in [
+        "-2",
+        "-99999999999999999999",
+        "2.5",
+        "2.0",
+        "2e3",
+        "\"2\"",
+        "null",
+        "true",
+        "[2]",
+    ] {
+        assert_eq!(version(written), Err(ImportError::NotOurFile), "{written}");
+    }
 }
 
 /// A small fixed-seed generator (xorshift), so failures repeat.

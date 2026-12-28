@@ -209,9 +209,21 @@ fn check_split(split: &[u8]) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(crate) fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
+fn check_places(split: &[u8], players: usize) -> Result<(), RuleError> {
     if split.len() > players {
         return Err(RuleError::BadSplit);
+    }
+    Ok(())
+}
+
+/// What an event needs to start, and keeps from then on.
+pub(crate) fn check_start(event: &Elimination) -> Result<(), RuleError> {
+    if event.entrants.len() < 2 {
+        return Err(RuleError::NotEnoughPlayers);
+    }
+    check_places(&event.split, event.entrants.len())?;
+    if !event.entrants.iter().all(|entrant| entrant.buy_in_paid) {
+        return Err(RuleError::BuyInsNotPaid);
     }
     Ok(())
 }
@@ -367,13 +379,7 @@ impl AppData {
 
     pub(crate) fn start_elimination(&mut self, event: Id, now_ms: i64) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Setup)?;
-        if event.entrants.len() < 2 {
-            return Err(RuleError::NotEnoughPlayers);
-        }
-        check_places(&event.split, event.entrants.len())?;
-        if !event.entrants.iter().all(|entrant| entrant.buy_in_paid) {
-            return Err(RuleError::BuyInsNotPaid);
-        }
+        check_start(event)?;
         event.stage = Stage::Running;
         event.timer = Timer {
             level: 0,
