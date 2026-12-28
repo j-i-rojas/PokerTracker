@@ -868,12 +868,12 @@ fn any_larger_whole_version_is_newer() {
             r#"{{"app":"poker-tracker","format_version":{version}}}"#
         ))
     };
-    let huge = "9".repeat(400);
+    let largest = u128::MAX.to_string();
     for (written, found) in [
         ("4294967295", u32::MAX),
         ("4294967296", u32::MAX),
         ("99999999999999999999", u32::MAX),
-        (huge.as_str(), u32::MAX),
+        (largest.as_str(), u32::MAX),
         ("3", 3),
     ] {
         assert_eq!(
@@ -882,7 +882,12 @@ fn any_larger_whole_version_is_newer() {
             "{written}"
         );
     }
+    // Too large for the parser to tell from a number like 1e400.
+    let huge = "9".repeat(400);
     for written in [
+        huge.as_str(),
+        "1e20",
+        "1e400",
         "-2",
         "-99999999999999999999",
         "2.5",
@@ -895,6 +900,76 @@ fn any_larger_whole_version_is_newer() {
     ] {
         assert_eq!(version(written), Err(ImportError::NotOurFile), "{written}");
     }
+}
+
+/// The key serde_json's `Value` reads as "parse this string", when its
+/// `raw_value` feature is on. The app's builds have it on, through Tauri, and so
+/// do these tests.
+const TOKEN: &str = "$serde_json::private::RawValue";
+
+/// `levels` of token objects, each holding the next as a string of JSON inside
+/// 100 arrays. Read as ordinary JSON it is shallow. Read as the token asks, it
+/// is 100 times `levels` deep.
+fn token_chain(key: &str, levels: usize) -> String {
+    let mut inner = "0".to_string();
+    let mut object = String::new();
+    for _ in 0..levels {
+        object = format!(r#"{{"{key}":{}}}"#, Value::from(inner));
+        inner = format!("{}{object}{}", "[".repeat(100), "]".repeat(100));
+    }
+    object
+}
+
+/// `TOKEN` with every character written as a `\u` escape.
+fn escaped_token() -> String {
+    TOKEN
+        .chars()
+        .map(|c| format!("\\u{:04x}", u32::from(c)))
+        .collect()
+}
+
+/// `sample`'s export with `value` under an extra key of the file, of `data` and
+/// of a player.
+fn with_extra(value: &str) -> [String; 3] {
+    let text = export(&sample());
+    let extra = format!(r#""extra":{value},"#);
+    ["{", r#""data":{"#, r#""players":[{"#].map(|before| {
+        let other = text.replacen(before, &format!("{before}{extra}"), 1);
+        assert_ne!(other, text);
+        other
+    })
+}
+
+#[test]
+fn the_raw_value_token_is_a_key_like_any_other() {
+    // Without the feature this test would prove nothing.
+    let special: Value = serde_json::from_str(&format!(r#"{{"{TOKEN}":"1"}}"#)).unwrap();
+    assert_eq!(special, json!(1));
+
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for key in [TOKEN.to_string(), escaped_token()] {
+        let values = [
+            token_chain(&key, 16),
+            format!(r#"{{"{key}":"not json"}}"#),
+            format!(r#"{{"{key}":"{deep}"}}"#),
+            format!(r#"{{"{key}":7,"other":[]}}"#),
+        ];
+        for value in values {
+            for text in with_extra(&value) {
+                assert_eq!(from_export(&text), Ok(sample()), "{key} {value:.80}");
+            }
+        }
+    }
+}
+
+#[test]
+fn refuses_data_nested_past_the_limit() {
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let [file, data, player] = with_extra(&deep);
+    // Extra keys beside `data` are skipped without recursion.
+    assert_eq!(from_export(&file), Ok(sample()));
+    assert_eq!(from_export(&data), Err(ImportError::NotOurFile));
+    assert_eq!(from_export(&player), Err(ImportError::NotOurFile));
 }
 
 /// A small fixed-seed generator (xorshift), so failures repeat.

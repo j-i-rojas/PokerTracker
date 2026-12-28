@@ -1,11 +1,18 @@
 //! The export file and the checks an imported one must pass. Importing replaces
 //! everything, so nothing the actions could not have produced gets through.
 
-use std::{collections::HashSet, hash::Hash};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+    hash::Hash,
+};
 
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{MapAccess, SeqAccess, Visitor},
+};
+use serde_json::Value;
 
 use crate::{
     AppData, CashGame, Elimination, Id, RuleError, Settings, Stage,
@@ -63,11 +70,11 @@ struct ExportFile<'a> {
 
 /// Read first: a newer version may hold `data` of another shape.
 #[derive(Deserialize)]
-struct Header<'a> {
+struct Header {
     app: String,
-    /// As written, since a whole number may not fit any integer type.
-    #[serde(borrow)]
-    format_version: &'a RawValue,
+    /// Wide, so that a version too large for `u32` still counts as newer. The
+    /// parser takes only whole numbers of zero or more here.
+    format_version: u128,
 }
 
 /// The rest of a file of our version.
@@ -99,7 +106,7 @@ pub fn from_export(text: &str) -> Result<AppData, ImportError> {
     }
 
     let header: Header = parse(text)?;
-    let version = whole_number(header.format_version.get()).ok_or(ImportError::NotOurFile)?;
+    let version = u32::try_from(header.format_version).unwrap_or(u32::MAX);
     if header.app != APP || version == 0 {
         return Err(ImportError::NotOurFile);
     }
@@ -110,7 +117,7 @@ pub fn from_export(text: &str) -> Result<AppData, ImportError> {
     // Read straight into the data, which refuses a key written twice, and again
     // as plain JSON to see that nothing was filled in or reshaped on the way.
     let data = parse::<Body<AppData>>(text)?.data;
-    let written = parse::<Body<Value>>(text)?.data;
+    let written = parse::<Body<Json>>(text)?.data;
     let read = serde_json::to_value(&data).expect("the data has nothing JSON cannot hold");
     if !holds(&written, &read) {
         return Err(ImportError::NotOurFile);
@@ -123,25 +130,85 @@ fn parse<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, ImportError> {
     serde_json::from_str(text).map_err(|_| ImportError::NotOurFile)
 }
 
-/// The value of a JSON whole number of zero or more, or `u32::MAX` if it does
-/// not fit.
-fn whole_number(json: &str) -> Option<u32> {
-    let digits = json.bytes().all(|byte| byte.is_ascii_digit());
-    digits.then(|| json.parse().unwrap_or(u32::MAX))
+/// A file's JSON as it is written. `Value` would not do: with serde_json's
+/// `raw_value` feature, which Tauri turns on for the whole app, it reads an
+/// object with a certain key as JSON hidden in a string.
+enum Json {
+    Scalar(Value),
+    Array(Vec<Json>),
+    Object(BTreeMap<String, Json>),
+}
+
+/// Nesting stays within serde_json's limit, which covers any visitor.
+impl<'de> Deserialize<'de> for Json {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(JsonVisitor)
+    }
+}
+
+struct JsonVisitor;
+
+impl<'de> Visitor<'de> for JsonVisitor {
+    type Value = Json;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("JSON")
+    }
+
+    fn visit_unit<E>(self) -> Result<Json, E> {
+        Ok(Json::Scalar(Value::Null))
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Json, E> {
+        Ok(Json::Scalar(value.into()))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Json, E> {
+        Ok(Json::Scalar(value.into()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Json, E> {
+        Ok(Json::Scalar(value.into()))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Json, E> {
+        Ok(Json::Scalar(value.into()))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Json, E> {
+        Ok(Json::Scalar(value.into()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Json, A::Error> {
+        let mut array = Vec::new();
+        while let Some(item) = items.next_element()? {
+            array.push(item);
+        }
+        Ok(Json::Array(array))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Json, A::Error> {
+        let mut object = BTreeMap::new();
+        while let Some((key, value)) = entries.next_entry()? {
+            object.insert(key, value);
+        }
+        Ok(Json::Object(object))
+    }
 }
 
 /// `written` has everything in `ours`: every key of each object, maybe among
 /// others, the same items in each array and the same values. serde alone would
 /// read a missing optional field as empty, and a struct from an array.
-fn holds(written: &Value, ours: &Value) -> bool {
+fn holds(written: &Json, ours: &Value) -> bool {
     match (written, ours) {
-        (Value::Object(written), Value::Object(ours)) => ours
+        (Json::Object(written), Value::Object(ours)) => ours
             .iter()
             .all(|(key, ours)| written.get(key).is_some_and(|value| holds(value, ours))),
-        (Value::Array(written), Value::Array(ours)) => {
+        (Json::Array(written), Value::Array(ours)) => {
             written.len() == ours.len() && written.iter().zip(ours).all(|(w, o)| holds(w, o))
         }
-        _ => written == ours,
+        (Json::Scalar(written), ours) => written == ours,
+        _ => false,
     }
 }
 
