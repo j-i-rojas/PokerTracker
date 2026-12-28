@@ -5,8 +5,8 @@ use super::shared::{game_title, go_back, title_and_day, with_game};
 use crate::{
     components::{
         Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipIcon, Confirm, DateInput,
-        MoneyInput, PlayerSelect, Row, Screen, ScreenHandle, Section, Sheet, SheetHandle,
-        TextInput, read_chips,
+        MoneyInput, Row, Screen, ScreenHandle, Section, Select, Sheet, SheetHandle, TextInput,
+        read_chips,
     },
     state::AppState,
     text,
@@ -15,11 +15,12 @@ use crate::{
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
     Details,
+    Tourney,
     Bank,
     Delete,
 }
 
-/// A closed game only has its name and date.
+/// A closed game only has its name, date and cash tourney.
 #[component]
 pub fn EditCashGame() -> impl IntoView {
     with_game(|game| view! { <Edit game /> })
@@ -43,13 +44,21 @@ fn Edit(game: Memo<CashGame>) -> impl IntoView {
             </Row>
         }
     };
-    let details = Signal::derive(move || title_and_day(&game.read()));
+    let details = Signal::derive(move || {
+        let game = game.read();
+        title_and_day(game.name.as_deref(), game.date)
+    });
+    let tourney = Signal::derive(move || {
+        let name = game.read().tourney.and_then(|id| state.tourney_name(id));
+        name.unwrap_or_else(|| text::NONE.into())
+    });
     let bank = Signal::derive(move || state.player_name(game.read().bank));
 
     let close = move |()| open.set(None);
     let sheet = move || {
         Some(match open.get()? {
             Open::Details => view! { <DetailsSheet game on_close=close /> }.into_any(),
+            Open::Tourney => view! { <TourneySheet game on_close=close /> }.into_any(),
             Open::Bank => view! { <BankSheet game on_close=close /> }.into_any(),
             Open::Delete => view! { <DeleteSheet game on_close=close /> }.into_any(),
         })
@@ -58,6 +67,7 @@ fn Edit(game: Memo<CashGame>) -> impl IntoView {
         <Screen section=Section::Cash title=text::EDIT_GAME>
             <Card>
                 {line(Open::Details, text::NAME_AND_DATE.into(), details)}
+                {line(Open::Tourney, text::CASH_TOURNEY.into(), tourney)}
                 {is_open
                     .then(|| line(Open::Bank, text::BANK.into(), bank))}
             </Card>
@@ -179,6 +189,43 @@ fn DetailsSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> i
     }
 }
 
+/// Puts the game in a cash tourney, or takes it out of the one it is in.
+#[component]
+fn TourneySheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let CashGame {
+        id,
+        date,
+        name,
+        tourney,
+        ..
+    } = game.get_untracked();
+    let chosen = RwSignal::new(tourney);
+    let tourneys = Signal::derive(move || state.tourneys_to_pick());
+    let save = move |sheet: SheetHandle| {
+        sheet.save(Action::EditCashGame {
+            id,
+            date,
+            name: name.clone().unwrap_or_default(),
+            tourney: chosen.get_untracked(),
+        });
+    };
+    view! {
+        <Sheet title=text::CASH_TOURNEY on_close on_submit=save let:_sheet>
+            <Select
+                label=text::OPTIONAL_CASH_TOURNEY
+                value=chosen
+                options=tourneys
+                none=text::NONE
+                optional=true
+            />
+            <Actions>
+                <Button>{text::SAVE}</Button>
+            </Actions>
+        </Sheet>
+    }
+}
+
 #[component]
 fn BankSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let state = expect_context::<AppState>();
@@ -193,7 +240,7 @@ fn BankSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl
     };
     view! {
         <Sheet title=text::BANK on_close on_submit=save let:_sheet>
-            <PlayerSelect label=text::BANK value=chosen players />
+            <Select label=text::BANK value=chosen options=players none=text::CHOOSE_PLAYER />
             <p class="help">{text::BANK_HELP}</p>
             <Actions>
                 <Button>{text::SAVE}</Button>

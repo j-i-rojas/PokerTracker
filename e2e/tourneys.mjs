@@ -1,0 +1,535 @@
+// Cash tourneys and the page of each player. Give the names of cases to run
+// only those.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+import { changeSaves, closeApp, disconnect, doubleTap, openApp } from "./device.mjs";
+
+const HOME = "http://tauri.localhost/";
+const SLOW = 1_000;
+/** Presses are ignored for a moment after something opens or closes. */
+const SETTLE = 400;
+/** Dates of this year are shown without it. */
+const YEAR = new Date().getFullYear();
+const { device, page } = await openApp({ fresh: true });
+
+const sheet = () => page.getByRole("dialog");
+const button = (name) => page.getByRole("button", { name, exact: true });
+const inSheet = (name) => sheet().getByRole("button", { name, exact: true });
+const link = (name) => page.getByRole("link", { name });
+const goTo = (name) => page.getByRole("link", { name, exact: true }).click();
+const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const see = (text, exact = true) => page.getByText(text, { exact }).first().waitFor();
+const missing = async (text) => assert.equal(await page.getByText(text).count(), 0, text);
+const noSheet = () => sheet().waitFor({ state: "detached" });
+const settle = () => page.waitForTimeout(SETTLE);
+
+const load = () =>
+  page.evaluate(() => (window.realInvoke ?? window.__TAURI__.core.invoke)("load"));
+
+const send = (action) =>
+  page.evaluate(
+    (action) => (window.realInvoke ?? window.__TAURI__.core.invoke)("apply", { action }),
+    action,
+  );
+
+/** The texts of the rows of the card at `at`. */
+async function rows(at) {
+  const texts = await page.locator("main .card").nth(at).locator(".row").allInnerTexts();
+  return texts.map((text) => text.replace(/\s+/g, " ").trim());
+}
+
+/** Waits until the rows of the card at `at` are `expected`. */
+async function seeRows(at, expected) {
+  for (let tries = 0; tries < 30; tries++) {
+    if (JSON.stringify(await rows(at)) === JSON.stringify(expected)) return;
+    await page.waitForTimeout(100);
+  }
+  assert.deepEqual(await rows(at), expected);
+}
+
+/** The name of the tourney that each game is in, by the name of the game. */
+async function tourneys() {
+  const { cash_games, cash_tourneys } = await load();
+  const name = (id) => cash_tourneys.find((tourney) => tourney.id === id)?.name ?? null;
+  return Object.fromEntries(cash_games.map((game) => [game.name, name(game.tourney)]));
+}
+
+/** Makes a tourney without the screens. */
+async function makeTourney(name) {
+  const id = randomUUID();
+  await send({ CreateCashTourney: { id, name } });
+  return id;
+}
+
+/**
+ * Makes a game without the screens. `seats` has what each player put in and
+ * took out, in dollars, such as `{ Ana: [100, 200] }`.
+ */
+async function makeGame(name, day, seats, { tourney = null, open = false } = {}) {
+  const { players, settings } = await load();
+  const id = (name) => players.find((player) => player.name === name).id;
+  const game = randomUUID();
+  await send({
+    CreateCashGame: {
+      id: game,
+      date: `${YEAR}-${day}`,
+      name,
+      bank: id("Ana"),
+      tourney,
+      chip_set: settings.chip_set,
+      usual_buy_in: settings.usual_buy_in,
+      players: Object.keys(seats).map(id),
+    },
+  });
+  for (const [name, [paid, got]] of Object.entries(seats)) {
+    const player = id(name);
+    await send({ AddBuyIn: { game, player, buy_in: randomUUID(), amount: paid * 100 } });
+    await send({ SetCount: { game, player, counts: [got / 100, 0, 0, 0] } });
+  }
+  if (!open) await send({ CloseCashGame: { game } });
+  return game;
+}
+
+const FRIDAY = {
+  Ana: [10_000, 12_000],
+  Beto: [20_000, 0],
+  Caro: [10_000, 26_000],
+  Dani: [10_000, 12_000],
+};
+
+/** Shows what was made without the screens. */
+async function openTourney(name) {
+  await page.goto(HOME);
+  await goTo("Tourneys");
+  await heading("Tourneys");
+  await link(new RegExp(name)).click();
+  await heading(name);
+}
+
+/** Goes to an address that no part of the app leads to. */
+async function visit(path) {
+  await settle();
+  await page.evaluate((path) => {
+    const away = document.createElement("a");
+    away.href = path;
+    document.body.append(away);
+    away.click();
+    away.remove();
+  }, path);
+}
+
+/** Every case starts on Games, with Ana, Beto, Caro and Dani and nothing else. */
+const cases = {
+  async summer() {
+    await makeGame("Friday night", "06-05", FRIDAY);
+    await page.goto(HOME);
+    await goTo("Tourneys");
+    await see("No tourneys yet");
+    await button("New tourney").click();
+    await sheet().getByLabel("Name").fill("Summer 2027");
+    await inSheet("Create tourney").click();
+    await heading("Summer 2027");
+    await see("Cash tourney, 0 games");
+    await see("No games here yet");
+
+    // A game that was already played.
+    await button("Add a game").click();
+    await inSheet("Existing game").click();
+    await inSheet("Friday night 5 Jun").click();
+    await noSheet();
+    await see("Cash tourney, 1 game");
+    await see("Caro leads with");
+    await seeRows(1, [
+      "1 Caro 1 game +$16,000",
+      "2 Ana 1 game +$2,000",
+      "3 Dani 1 game +$2,000",
+      "4 Beto 1 game −$20,000",
+    ]);
+
+    // A new game, already in the tourney. Back leads here, not to the form.
+    await button("Add a game").click();
+    await inSheet("New game").click();
+    await heading("New cash game");
+    const chosen = page.getByLabel("Cash tourney (optional)").locator("option:checked");
+    assert.equal(await chosen.innerText(), "Summer 2027");
+    await page.getByLabel("Name (optional)").fill("Pool night");
+    await page.getByLabel("Bank").selectOption({ label: "Beto" });
+    for (const name of ["Beto", "Caro"]) await page.getByRole("checkbox", { name }).check();
+    await button("Start game").click();
+    await heading("Pool night");
+    await see("Cash tourney: Summer 2027");
+    await page.goBack();
+    await heading("Summer 2027");
+
+    // It is listed, but only counts once it is closed.
+    await see("Cash tourney, 2 games");
+    await see("Open games count once they are closed.");
+    assert.equal((await rows(1))[0], "1 Caro 1 game +$16,000");
+    await link(/^Pool night.*Open/).click();
+    for (const name of ["Beto", "Caro"]) {
+      await button(`Add money for ${name}`).click();
+      await inSheet("Add $10,000").click();
+      await noSheet();
+    }
+    await button("Count chips").click();
+    for (const [name, black] of [["Beto", "4"], ["Caro", "0"]]) {
+      await link(new RegExp(`^${name}`)).click();
+      await page.getByLabel("Black chips").fill(black);
+      await button("Save count").click();
+      await heading("Count the chips");
+    }
+    await button("Close game").click();
+    await heading("Beto pays out");
+    await see("Cash tourney: Summer 2027");
+    await page.goBack();
+    await heading("Summer 2027");
+    await missing("Open games count once they are closed.");
+    await seeRows(1, [
+      "1 Caro 2 games +$6,000",
+      "2 Ana 1 game +$2,000",
+      "3 Dani 1 game +$2,000",
+      "4 Beto 2 games −$10,000",
+    ]);
+
+    // Friday leaves, from its own screens although it is closed.
+    await link(/^Friday night/).click();
+    await heading("Ana pays out");
+    await button("Edit").click();
+    await button("Cash tourney Summer 2027").click();
+    await sheet().getByLabel("Cash tourney (optional)").selectOption({ label: "None" });
+    await inSheet("Save").click();
+    await noSheet();
+    await button("Cash tourney None").waitFor();
+    await page.goBack();
+    await heading("Ana pays out");
+    await missing("Cash tourney: Summer 2027");
+    await page.goBack();
+    await heading("Summer 2027");
+    await seeRows(1, ["1 Beto 1 game +$10,000", "2 Caro 1 game −$10,000"]);
+
+    // The tourney goes, the games stay.
+    await button("Edit").click();
+    await inSheet("Delete tourney").click();
+    await sheet().getByText("Its games are kept", { exact: false }).waitFor();
+    await inSheet("Delete tourney").click();
+    await heading("Tourneys");
+    await see("No tourneys yet");
+    await goTo("Games");
+    await link(/^Friday night/).waitFor();
+    await link(/^Pool night/).waitFor();
+
+    // The page of a player.
+    await goTo("Players");
+    await link(/^1 Caro/).click();
+    await heading("Caro");
+    await see("+$6,000");
+    await seeRows(1, [
+      "Games played 2",
+      "Total in $20,000",
+      "Total out $26,000",
+      "Best night Friday night, 5 Jun +$16,000",
+      `Worst night Pool night, ${await today()} −$10,000`,
+    ]);
+    await seeRows(2, [
+      `Pool night ${await today()} −$10,000`,
+      "Friday night 5 Jun +$16,000",
+    ]);
+    await link(/^Friday night/).click();
+    await heading("Ana pays out");
+    await page.goBack();
+    await heading("Caro");
+  },
+
+  async list() {
+    const winter = await makeTourney("Winter");
+    await makeTourney("Spring");
+    const autumn = await makeTourney("Autumn");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: winter });
+    await makeGame("Even night", "06-06", { Ana: [100, 100] }, { tourney: autumn });
+    await page.goto(HOME);
+    await goTo("Tourneys");
+    const cards = await page.locator("main .card").allInnerTexts();
+    assert.deepEqual(cards.map((text) => text.replace(/\s+/g, " ").trim()), [
+      "Autumn 1 game Nobody is ahead",
+      "Spring 0 games No results yet",
+      "Winter 1 game Caro leads with +$16,000",
+    ]);
+  },
+
+  async moveFromAnother() {
+    const winter = await makeTourney("Winter");
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: winter });
+    await makeGame("Beach night", "07-05", FRIDAY, { tourney: summer });
+    await makeGame("Old night", "01-05", FRIDAY);
+    await makeGame("Late night", "08-05", FRIDAY, { open: true });
+    await openTourney("Summer");
+    await button("Add a game").click();
+    await inSheet("Existing game").click();
+    await sheet().getByRole("heading", { name: "Choose a game" }).waitFor();
+    const listed = await sheet().locator(".row").allInnerTexts();
+    assert.deepEqual(listed.map((text) => text.replace(/\s+/g, " ").trim()), [
+      "Late night 5 Aug Open",
+      "Friday night 5 Jun, in Winter",
+      "Old night 5 Jan",
+    ]);
+
+    // It asks, and can be left as it was.
+    await inSheet("Friday night 5 Jun, in Winter").click();
+    await sheet().getByRole("heading", { name: "Move Friday night?" }).waitFor();
+    await inSheet("Cancel").click();
+    await noSheet();
+    assert.equal((await tourneys())["Friday night"], "Winter");
+    await button("Add a game").click();
+    await inSheet("Existing game").click();
+    await inSheet("Friday night 5 Jun, in Winter").click();
+    await inSheet("Move game").click();
+    await noSheet();
+    await see("Cash tourney, 2 games");
+    await see("+$32,000");
+    assert.equal((await tourneys())["Friday night"], "Summer");
+    const { cash_games } = await load();
+    assert.equal(cash_games[0].date, `${YEAR}-06-05`, "the rest of the game stays");
+    await page.goBack();
+    await link(/^Winter 0 games/).waitFor();
+  },
+
+  async nothingToAdd() {
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: summer });
+    await openTourney("Summer");
+    await button("Add a game").click();
+    await inSheet("Existing game").click();
+    await sheet().getByText("There are no other cash games.").waitFor();
+    await inSheet("New game").click();
+    await heading("New cash game");
+    // Leaving the form without starting anything.
+    await page.goBack();
+    await heading("Summer");
+    assert.equal(await sheet().count(), 0);
+  },
+
+  async editOpenGame() {
+    const winter = await makeTourney("Winter");
+    await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: winter, open: true });
+    await page.goto(HOME);
+    await link(/Friday night/).click();
+    await see("Cash tourney: Winter");
+    await button("Edit").click();
+    await button("Cash tourney Winter").click();
+    await sheet().getByLabel("Cash tourney (optional)").selectOption({ label: "Summer" });
+    await inSheet("Save").click();
+    await noSheet();
+    assert.deepEqual(await tourneys(), { "Friday night": "Summer" });
+    // Changing its name leaves it where it is.
+    await button("Name and date Friday night, 5 Jun").click();
+    await sheet().getByLabel("Name (optional)").fill("Saturday night");
+    await inSheet("Save").click();
+    await noSheet();
+    assert.deepEqual(await tourneys(), { "Saturday night": "Summer" });
+
+    // From Games, no tourney is chosen.
+    await page.goto(HOME);
+    await button("New game").click();
+    const chosen = page.getByLabel("Cash tourney (optional)").locator("option:checked");
+    assert.equal(await chosen.innerText(), "None");
+  },
+
+  async names() {
+    await makeTourney("Summer");
+    await openTourney("Summer");
+    await button("Edit").click();
+    const name = sheet().getByLabel("Name");
+    assert.equal(await name.inputValue(), "Summer");
+    await name.fill("  ");
+    await inSheet("Save name").click();
+    await sheet().getByRole("alert").getByText("Type a name of 1 to 30 characters.").waitFor();
+    await name.fill("Autumn");
+    await inSheet("Save name").click();
+    await noSheet();
+    await heading("Autumn");
+    await page.goBack();
+    await link(/^Autumn 0 games/).waitFor();
+
+    // A new one needs a name too, and what was typed survives a failure.
+    await button("New tourney").click();
+    await inSheet("Create tourney").click();
+    await sheet().getByRole("alert").waitFor();
+    await changeSaves(page, { error: { Storage: "disk_full" }, failures: 1 });
+    await sheet().getByLabel("Name").fill("Winter");
+    await inSheet("Create tourney").click();
+    await sheet().getByText("The phone is full", { exact: false }).waitFor();
+    assert.equal(await sheet().getByLabel("Name").inputValue(), "Winter");
+    await inSheet("Create tourney").click();
+    await heading("Winter");
+  },
+
+  async hiddenPlayer() {
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: summer });
+    const { players } = await load();
+    const caro = players.find((player) => player.name === "Caro").id;
+    await send({ SetPlayerHidden: { id: caro, hidden: true } });
+    await openTourney("Summer");
+    await see("Caro leads with");
+    assert.equal((await rows(1))[0], "1 Caro 1 game Hidden +$16,000");
+    // The board leads to the players.
+    await link(/^1 Caro/).click();
+    await heading("Caro");
+    await see("+$16,000");
+    await page.goBack();
+    await heading("Summer");
+  },
+
+  async players() {
+    await makeGame("Friday night", "06-05", { Caro: [100, 200], Beto: [100, 0] });
+    await page.goto(HOME);
+    await goTo("Players");
+    await link(/^Dani/).click();
+    await heading("Dani");
+    await see("No results yet");
+    assert.equal(await page.getByText("$0").count(), 0, "no zeros");
+    await page.goBack();
+    await heading("Players");
+    // The other target of the row.
+    await button("Edit Dani").click();
+    await sheet().getByRole("heading", { name: "Edit Dani" }).waitFor();
+    await inSheet("Close").click();
+    await noSheet();
+    // One night is both the best and the worst.
+    await link(/^2 Beto/).click();
+    await heading("Beto");
+    assert.deepEqual((await rows(1)).slice(3), [
+      "Best night Friday night, 5 Jun −$100",
+      "Worst night Friday night, 5 Jun −$100",
+    ]);
+  },
+
+  async notHere() {
+    const nobody = randomUUID();
+    await visit(`/tourneys/cash/${nobody}`);
+    await see("This tourney isn't here");
+    await button("Go to Tourneys").click();
+    await heading("Tourneys");
+    await visit(`/players/${nobody}`);
+    await see("This player isn't here");
+    await button("Go to Players").click();
+    await heading("Players");
+    await visit("/players/nonsense");
+    await see("This player isn't here");
+    // A game can still be started when the tourney asked for is gone.
+    await visit(`/games/new?tourney=${nobody}`);
+    await page.getByLabel("Bank").selectOption({ label: "Ana" });
+    await button("Start game").click();
+    await see("Ana is the bank");
+  },
+
+  async doubleTaps() {
+    // Low enough for rows to be under what opens over them.
+    await page.setViewportSize({ width: await page.evaluate(() => innerWidth), height: 640 });
+    for (const day of [1, 2, 3, 4, 5, 6]) await makeGame(`Night ${day}`, `06-0${day}`, FRIDAY);
+    await page.goto(HOME);
+    await goTo("Tourneys");
+    const nothingOpens = async (where) => {
+      await settle();
+      assert.equal(await sheet().count(), 0);
+      await heading(where);
+    };
+
+    await doubleTap(page, button("New tourney"));
+    await settle();
+    await sheet().getByLabel("Name").fill("Summer");
+    await changeSaves(page, { delay: SLOW });
+    await doubleTap(page, inSheet("Create tourney"));
+    await heading("Summer");
+    await nothingOpens("Summer");
+    await changeSaves(page, {});
+    assert.equal((await load()).cash_tourneys.length, 1);
+
+    // Each game that is chosen makes the list shorter, over the page's rows.
+    for (const day of [6, 5, 4, 3, 2]) {
+      await doubleTap(page, button("Add a game"));
+      await settle();
+      await inSheet("New game").waitFor();
+      await doubleTap(page, inSheet("Existing game"));
+      await settle();
+      assert.equal(Object.values(await tourneys()).filter(Boolean).length, 6 - day);
+      await doubleTap(page, inSheet(`Night ${day} ${day} Jun`), { across: 0.2 });
+      await noSheet();
+      await nothingOpens("Summer");
+    }
+    assert.deepEqual(await tourneys(), {
+      "Night 1": null,
+      ...Object.fromEntries([2, 3, 4, 5, 6].map((day) => [`Night ${day}`, "Summer"])),
+    });
+
+    // Rows that lead away: one step, so that one Back returns.
+    for (const [row, there] of [[/^1 Caro/, "Caro"], [/^4 Beto/, "Beto"], [/^Night 2/, "Ana pays out"]]) {
+      await doubleTap(page, link(row), { across: 0.2 });
+      await nothingOpens(there);
+      await page.goBack();
+      await heading("Summer");
+    }
+    await goTo("Players");
+    for (const name of ["Caro", "Ana", "Dani", "Beto"]) {
+      await doubleTap(page, link(new RegExp(`^\\d ${name}`)), { across: 0.2 });
+      await nothingOpens(name);
+      await page.goBack();
+      await heading("Players");
+    }
+    await goTo("Tourneys");
+    await doubleTap(page, link(/^Summer/), { across: 0.2 });
+    await nothingOpens("Summer");
+
+    await doubleTap(page, button("Add a game"));
+    await settle();
+    await doubleTap(page, inSheet("New game"));
+    await nothingOpens("New cash game");
+    assert.equal((await load()).cash_games.length, 6);
+    await page.goBack();
+    await heading("Summer");
+
+    // Neither "Edit" nor "Delete tourney" deletes with its second tap.
+    await doubleTap(page, button("Edit"));
+    await settle();
+    await doubleTap(page, inSheet("Delete tourney"), { across: 0.75 });
+    await settle();
+    await sheet().getByRole("heading", { name: "Delete Summer?" }).waitFor();
+    assert.equal((await load()).cash_tourneys.length, 1);
+    await doubleTap(page, inSheet("Delete tourney"));
+    await heading("Tourneys");
+    await nothingOpens("Tourneys");
+    assert.equal((await load()).cash_games.length, 6);
+  },
+};
+
+/** Today, as the app shows it. */
+function today() {
+  return page.evaluate(() =>
+    new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" }).replace("Sept", "Sep"),
+  );
+}
+
+const chosen = process.argv.slice(2);
+try {
+  for (const name of chosen.length ? chosen : Object.keys(cases)) {
+    const { players, cash_games, cash_tourneys } = await load();
+    for (const { id } of cash_games) await send({ DeleteCashGame: { game: id } });
+    for (const { id } of cash_tourneys) await send({ DeleteCashTourney: { id } });
+    for (const { id } of players) await send({ DeletePlayer: { id } });
+    for (const name of ["Ana", "Beto", "Caro", "Dani"]) {
+      await send({ AddPlayer: { id: randomUUID(), name } });
+    }
+    await page.goto(HOME);
+    await heading("Games");
+    await cases[name]();
+    console.log(`tourneys: ${name} passed`);
+  }
+  await closeApp({ device, page });
+  console.log("tourneys: passed");
+} catch (error) {
+  await disconnect(device);
+  throw error;
+}

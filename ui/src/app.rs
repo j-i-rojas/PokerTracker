@@ -12,9 +12,10 @@ use web_sys::ScrollLogicalPosition;
 
 use crate::{
     backend,
-    components::{Empty, Screen, Section, ignore_double_taps, scroll_to},
+    components::{ignore_double_taps, scroll_to},
     screens::{
-        CashGame, CashSetup, CountEveryone, CountPlayer, EditCashGame, Games, Players, Settings,
+        CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame, Games, Player,
+        Players, Settings, Tourneys,
     },
     state::AppState,
     text,
@@ -61,7 +62,9 @@ fn Ready(data: AppData) -> impl IntoView {
                 // The same screen: what it shows depends on whether it is closed.
                 <Route path=path!("/cash/:id/payouts") view=CashGame />
                 <Route path=path!("/tourneys") view=Tourneys />
+                <Route path=path!("/tourneys/cash/:id") view=CashTourney />
                 <Route path=path!("/players") view=Players />
+                <Route path=path!("/players/:id") view=Player />
                 <Route path=path!("/settings") view=Settings />
             </FlatRoutes>
         </Router>
@@ -133,16 +136,5 @@ fn CannotOpen(error: CommandError) -> impl IntoView {
                 </p>
             </main>
         </div>
-    }
-}
-
-// Task 11 of the plan replaces this with the real screen.
-
-#[component]
-fn Tourneys() -> impl IntoView {
-    view! {
-        <Screen section=Section::Board title=text::TOURNEYS nav=true>
-            <Empty title=text::NO_TOURNEYS>{text::NO_TOURNEYS_HELP}</Empty>
-        </Screen>
     }
 }

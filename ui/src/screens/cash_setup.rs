@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use leptos_router::hooks::use_query_map;
 use poker_core::{Action, Id, RuleError, check_chip_set, smallest_chip};
 use uuid::Uuid;
 
@@ -7,11 +8,16 @@ use crate::{
     clock,
     components::{
         Actions, Button, ButtonKind, Card, ChipDraft, ChipEditor, ChipStack, DateInput, MoneyInput,
-        PlayerSelect, Row, Screen, ScreenHandle, Section, TextInput, TickRow, read_chips,
+        Row, Screen, ScreenHandle, Section, Select, TextInput, TickRow, read_chips,
     },
     state::AppState,
     text,
 };
+
+/// The address of `CashSetup` with a cash tourney already chosen.
+pub fn setup_in(tourney: Id) -> String {
+    format!("/games/new?tourney={tourney}")
+}
 
 #[component]
 pub fn CashSetup() -> impl IntoView {
@@ -25,6 +31,8 @@ pub fn CashSetup() -> impl IntoView {
     let name = RwSignal::new(String::new());
     let bank = RwSignal::new(None::<Id>);
     let bank_refused = RwSignal::new(false);
+    let asked = use_query_map().with_untracked(|query| query.get("tourney")?.parse::<Id>().ok());
+    let tourney = RwSignal::new(asked.filter(|id| untrack(|| state.tourney_name(*id)).is_some()));
     let playing = RwSignal::new(Vec::<Id>::new());
     let usual_buy_in = RwSignal::new(Some(settings.usual_buy_in));
     let chips = RwSignal::new(
@@ -70,7 +78,7 @@ pub fn CashSetup() -> impl IntoView {
             date: date.get_untracked(),
             name: name.get_untracked(),
             bank,
-            tourney: None,
+            tourney: tourney.get_untracked(),
             chip_set,
             usual_buy_in,
             players: seated.filter(|id| playing.contains(id)).collect(),
@@ -118,8 +126,21 @@ pub fn CashSetup() -> impl IntoView {
                 <div class="fields">
                     <DateInput label=text::DATE value=date />
                     <TextInput label=text::OPTIONAL_NAME value=name />
-                    <PlayerSelect label=text::BANK value=bank players problem=bank_problem />
+                    <Select
+                        label=text::BANK
+                        value=bank
+                        options=players
+                        none=text::CHOOSE_PLAYER
+                        problem=bank_problem
+                    />
                     <p class="help">{text::BANK_HELP}</p>
+                    <Select
+                        label=text::OPTIONAL_CASH_TOURNEY
+                        value=tourney
+                        options=Signal::derive(move || state.tourneys_to_pick())
+                        none=text::NONE
+                        optional=true
+                    />
                 </div>
             </Card>
             <h2>{text::WHO_PLAYS}</h2>

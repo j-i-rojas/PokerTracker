@@ -4,7 +4,7 @@ use poker_core::{
     Action, CashGame, EventRef, Id, LeaderRow, PayoutList, Scope, cash_payouts, leaderboard,
 };
 
-use super::shared::title_and_day;
+use super::shared::{title_and_day, tourney_line};
 use crate::{
     components::{
         Actions, Amount, Button, ButtonKind, Card, Confirm, Row, RowColor, Screen, Section,
@@ -74,7 +74,11 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
         <Screen
             section=Section::Cash
             title=Signal::derive(move || text::pays_out(&bank.read()))
-            subtitle=Signal::derive(move || title_and_day(&game.read()))
+            subtitle=Signal::derive(move || {
+                let game = game.read();
+                title_and_day(game.name.as_deref(), game.date)
+            })
+            detail=tourney_line(state, game)
             corner=edit
         >
             <PayoutView payouts bank on_paid=pay />

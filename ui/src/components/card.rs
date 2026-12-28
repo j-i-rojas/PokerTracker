@@ -72,10 +72,13 @@ pub fn Row(
 pub fn LinkRow(
     #[prop(into)] href: String,
     #[prop(optional, into)] end: ViewFn,
+    /// The name comes after a place, so it needs more room beside `end`.
+    #[prop(optional)]
+    placed: bool,
     children: Children,
 ) -> impl IntoView {
     view! {
-        <a class="row" href=href>
+        <a class="row" class:placed=placed href=href>
             <span class="start">{children()}</span>
             <span class="end">{end.run()}</span>
         </a>

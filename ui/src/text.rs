@@ -26,6 +26,17 @@ pub const AMOUNT_BLANK: &str = "Type an amount";
 pub const AMOUNT_UNREADABLE: &str = "Can't read this. Type it like 10,000";
 pub const COUNT_UNREADABLE: &str = "Whole number, 100,000 at most";
 pub const CHOOSE_PLAYER: &str = "Choose a player";
+pub const NONE: &str = "None";
+
+// Something that is no longer there
+pub const NOT_HERE_HELP: &str = "It may have been deleted.";
+pub const GAME_NOT_HERE: &str = "This game isn't here";
+pub const GO_TO_GAMES: &str = "Go to Games";
+pub const TOURNEY_NOT_HERE: &str = "This tourney isn't here";
+pub const GO_TO_TOURNEYS: &str = "Go to Tourneys";
+pub const PLAYER_NOT_HERE: &str = "This player isn't here";
+pub const PLAYER_NOT_HERE_HELP: &str = "They may have been deleted.";
+pub const GO_TO_PLAYERS: &str = "Go to Players";
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -46,9 +57,7 @@ pub const NO_GAMES: &str = "No games yet";
 pub const NO_GAMES_HELP: &str = "Start one, and add the people you play with on the way.";
 pub const NEW_GAME: &str = "New game";
 pub const CASH_GAME: &str = "Cash game";
-pub const NOT_HERE: &str = "This game isn't here";
-pub const NOT_HERE_HELP: &str = "It may have been deleted.";
-pub const GO_TO_GAMES: &str = "Go to Games";
+pub const OPEN: &str = "Open";
 
 pub fn players_open(count: usize) -> String {
     match count {
@@ -256,7 +265,49 @@ pub fn sent(sent: &str, to_send: &str) -> String {
 
 // Tourneys
 pub const NO_TOURNEYS: &str = "No tourneys yet";
-pub const NO_TOURNEYS_HELP: &str = "Start by adding the people you play with, in Players.";
+pub const NO_TOURNEYS_HELP: &str =
+    "A tourney adds up the results of several cash games, such as all those of a summer.";
+pub const NEW_TOURNEY: &str = "New tourney";
+pub const CREATE_TOURNEY: &str = "Create tourney";
+pub const NOBODY_AHEAD: &str = "Nobody is ahead";
+pub const CASH_TOURNEY: &str = "Cash tourney";
+pub const OPTIONAL_CASH_TOURNEY: &str = "Cash tourney (optional)";
+pub const EMPTY_TOURNEY: &str = "No games here yet";
+pub const EMPTY_TOURNEY_HELP: &str = "Add a new cash game, or one you already played.";
+pub const OPEN_GAMES_HELP: &str = "Open games count once they are closed.";
+pub const ADD_A_GAME: &str = "Add a game";
+pub const EXISTING_GAME: &str = "Existing game";
+pub const CHOOSE_GAME: &str = "Choose a game";
+pub const NO_OTHER_GAMES: &str = "There are no other cash games.";
+pub const MOVE_GAME: &str = "Move game";
+pub const EDIT_TOURNEY: &str = "Edit tourney";
+pub const DELETE_TOURNEY: &str = "Delete tourney";
+pub const DELETE_TOURNEY_HELP: &str = "Its leaderboard goes away. Its games are kept.";
+
+pub fn cash_tourney_with(games: usize) -> String {
+    format!("Cash tourney, {}", self::games(games))
+}
+
+pub fn in_cash_tourney(name: &str) -> String {
+    format!("Cash tourney: {name}")
+}
+
+/// When a game was, and the tourney it is in.
+pub fn day_in(day: &str, tourney: &str) -> String {
+    format!("{day}, in {tourney}")
+}
+
+pub fn move_game(name: &str) -> String {
+    format!("Move {name}?")
+}
+
+pub fn move_game_help(from: &str, to: &str) -> String {
+    format!("It is in {from} now. It will count in {to} instead.")
+}
+
+pub fn delete_tourney(name: &str) -> String {
+    format!("Delete {name}?")
+}
 
 // Players
 pub const ALL_TIME: &str = "All-time results";
@@ -283,7 +334,7 @@ pub fn leads_with(name: &str) -> String {
     format!("{name} leads with")
 }
 
-pub fn games(count: u32) -> String {
+pub fn games(count: usize) -> String {
     match count {
         1 => "1 game".into(),
         _ => format!("{count} games"),
@@ -301,6 +352,15 @@ pub fn edit_player(name: &str) -> String {
 pub fn delete_player(name: &str) -> String {
     format!("Delete {name}?")
 }
+
+// One player
+pub const NO_NIGHTS_HELP: &str = "The games they play show up here once they are closed.";
+pub const TOTAL_EARNINGS: &str = "Total earnings";
+pub const GAMES_PLAYED: &str = "Games played";
+pub const TOTAL_IN: &str = "Total in";
+pub const TOTAL_OUT: &str = "Total out";
+pub const BEST_NIGHT: &str = "Best night";
+pub const WORST_NIGHT: &str = "Worst night";
 
 // Settings
 pub const THEME: &str = "Theme";

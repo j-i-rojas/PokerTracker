@@ -311,6 +311,14 @@ a.card.yellow {
 a.card .sub {
   display: block;
 }
+a.card > .leader {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
 
 .row {
   display: flex;
@@ -320,6 +328,9 @@ a.card .sub {
   min-height: 54px;
   padding: 6px 12px;
   border-bottom: 3px solid var(--line);
+  /* Holds what is laid over it. */
+  position: relative;
+  isolation: isolate;
 }
 .row:last-child {
   border-bottom: 0;
@@ -337,6 +348,9 @@ a.card .sub {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.row.placed > .start {
+  flex-basis: 168px;
 }
 .row > .end {
   margin-left: auto;
@@ -654,20 +668,36 @@ input::selection {
 }
 
 /* Part of a row that opens something. */
-button.open {
+.open {
   flex: 1;
   min-width: 0;
+  min-height: 48px;
   display: flex;
   align-items: center;
   gap: 10px;
+  color: inherit;
+}
+a.open {
+  text-decoration: none;
+}
+/* The link takes the whole row, but for the row's buttons. */
+a.open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.row > .end > button {
+  position: relative;
+  z-index: 1;
+}
+button.open {
   padding: 0;
   border: 0;
   background: none;
   box-shadow: none;
-  color: inherit;
   text-align: left;
 }
-button.open small {
+.open small {
   text-decoration: underline;
 }
 

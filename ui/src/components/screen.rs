@@ -65,6 +65,9 @@ pub fn Screen(
     /// A line under the title.
     #[prop(optional, into)]
     subtitle: Option<Signal<String>>,
+    /// Another line under that one, if there is anything to say.
+    #[prop(optional, into)]
+    detail: Signal<Option<String>>,
     /// Shows the bottom navigation, for the places it leads to.
     #[prop(optional)]
     nav: bool,
@@ -93,6 +96,7 @@ pub fn Screen(
                     <div>
                         <h1 class:long=move || is_long_title(&title.read())>{title}</h1>
                         {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
+                        {move || detail.get().map(|detail| view! { <p class="sub">{detail}</p> })}
                     </div>
                     {corner.run()}
                 </div>

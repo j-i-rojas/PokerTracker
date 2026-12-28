@@ -8,7 +8,7 @@ use poker_core::{
 };
 use web_sys::ScrollLogicalPosition;
 
-use super::shared::{NotHere, go_back, use_replace, with_game};
+use super::shared::{GameNotHere, go_back, use_replace, with_game};
 use crate::{
     components::{
         Actions, Big, Button, Card, CardColor, ChipIcon, CountInput, LinkRow, Row, Screen,
@@ -173,7 +173,7 @@ pub fn CountPlayer() -> impl IntoView {
         Some(if game.read_untracked().seats.iter().any(has_seat) {
             view! { <PlayerChips game player /> }.into_any()
         } else {
-            view! { <NotHere /> }.into_any()
+            view! { <GameNotHere /> }.into_any()
         })
     })
 }

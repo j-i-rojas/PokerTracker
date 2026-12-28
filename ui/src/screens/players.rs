@@ -1,18 +1,16 @@
 use leptos::prelude::*;
-use poker_core::{Action, AppData, Cents, Id, Scope, format_signed, leaderboard};
+use poker_core::{Action, AppData, Cents, Id, Scope, leaderboard};
 use uuid::Uuid;
 
+use super::board::{LeaderCard, PlayerLine};
 use crate::{
     components::{
-        Actions, Amount, Big, Button, ButtonKind, Card, CardColor, ChipIcon, Confirm, Empty, Row,
-        Screen, Section, Sheet, SheetHandle, TextInput,
+        Actions, Amount, Button, ButtonKind, Card, Confirm, Empty, Row, Screen, Section, Sheet,
+        SheetHandle, TextInput,
     },
     state::AppState,
     text,
 };
-
-/// The color of the chip beside the leader, from the mockups.
-const LEADER_CHIP: &str = "#0a58ff";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
@@ -34,7 +32,7 @@ struct Line {
 struct GameResult {
     place: usize,
     net: Cents,
-    games: u32,
+    games: usize,
 }
 
 /// The players to show, and those only shown on request: the hidden ones
@@ -50,7 +48,7 @@ fn lines(data: &AppData) -> (Vec<Line>, Vec<Line>) {
             let result = at.map(|at| GameResult {
                 place: at + 1,
                 net: board[at].net,
-                games: board[at].games,
+                games: board[at].games as usize,
             });
             Line {
                 id: player.id,
@@ -99,7 +97,7 @@ pub fn Players() -> impl IntoView {
             }
         });
         view! {
-            {leader(&shown)}
+            <LeaderCard board=leaderboard(&state.data.read(), Scope::AllTime) />
             {(!shown.is_empty()).then(|| rows(shown))}
             {hidden}
         }
@@ -128,29 +126,7 @@ pub fn Players() -> impl IntoView {
     }
 }
 
-/// The card for whoever is first and ahead.
-fn leader(shown: &[Line]) -> Option<impl IntoView + use<>> {
-    let state = expect_context::<AppState>();
-    let line = shown.first()?;
-    let result = line.result.as_ref()?;
-    let net = result.net;
-    if net <= 0 {
-        return None;
-    }
-    let leads = text::leads_with(&line.name);
-    Some(view! {
-        <Card color=CardColor::Yellow pad=true>
-            <div class="figure">
-                <div>
-                    <p>{leads}</p>
-                    <Big text=Signal::derive(move || format_signed(net, &state.currency())) />
-                </div>
-                <ChipIcon color=LEADER_CHIP label=text::FIRST />
-            </div>
-        </Card>
-    })
-}
-
+/// Leads to the page of the player, but for its button.
 #[component]
 fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
     let Line {
@@ -178,13 +154,9 @@ fn PlayerRow(line: Line, #[prop(into)] on_edit: Callback<Id>) -> impl IntoView {
     };
     view! {
         <Row end>
-            {place.map(|place| view! { <span class="place">{place}</span> })} <div>
-                <b>{name}</b>
-                <small>
-                    {games.map_or(text::NO_RESULTS.into(), text::games)}
-                    {hidden.then(|| view! { " " <span class="tag">{text::HIDDEN}</span> })}
-                </small>
-            </div>
+            <a class="open" href=format!("/players/{id}")>
+                <PlayerLine name hidden place games />
+            </a>
         </Row>
     }
 }

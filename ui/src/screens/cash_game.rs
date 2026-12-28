@@ -6,7 +6,7 @@ use super::{
     buy_in::BuyInSheet,
     payouts::Payouts,
     players::AddPlayerSheet,
-    shared::{game_title, with_game},
+    shared::{game_title, tourney_line, with_game},
 };
 use crate::{
     clock,
@@ -156,6 +156,7 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
             subtitle=Signal::derive(move || {
                 text::is_the_bank(&state.player_name(game.read().bank))
             })
+            detail=tourney_line(state, game)
             corner=edit
         >
             <Card pad=true>

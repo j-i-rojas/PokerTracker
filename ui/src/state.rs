@@ -118,6 +118,22 @@ impl AppState {
         player.map(|player| player.name.clone()).unwrap_or_default()
     }
 
+    pub fn tourney_name(&self, id: Id) -> Option<String> {
+        let data = self.data.read();
+        let mut tourneys = data.cash_tourneys.iter();
+        let tourney = tourneys.find(|tourney| tourney.id == id)?;
+        Some(tourney.name.clone())
+    }
+
+    /// The cash tourneys to pick from, the one created last first.
+    pub fn tourneys_to_pick(&self) -> Vec<(Id, String)> {
+        let data = self.data.read();
+        let tourneys = data.cash_tourneys.iter().rev();
+        tourneys
+            .map(|tourney| (tourney.id, tourney.name.clone()))
+            .collect()
+    }
+
     /// The players to pick from, by name. The hidden ones are left out, except
     /// `also`, for a field that already holds one.
     pub fn players_to_pick(&self, also: Option<Id>) -> Vec<(Id, String)> {

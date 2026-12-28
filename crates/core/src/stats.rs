@@ -34,10 +34,10 @@ pub struct PlayerHistory {
     /// Payouts and prizes.
     pub total_out: Cents,
     pub net: Cents,
-    /// The highest net of a single game.
-    pub best: Option<Cents>,
-    /// The lowest net of a single game.
-    pub worst: Option<Cents>,
+    /// The game with the highest net, and of equal ones the first in `games`.
+    pub best: Option<HistoryRow>,
+    /// The game with the lowest net, chosen likewise.
+    pub worst: Option<HistoryRow>,
     /// Newest date first. On the same date cash games come before eliminations,
     /// and in each the one created later comes first.
     pub games: Vec<HistoryRow>,
@@ -97,21 +97,23 @@ pub fn player_history(data: &AppData, player: Id) -> PlayerHistory {
         .collect();
     // Stable, so games of one date keep the order of `results`.
     results.sort_by_key(|result| Reverse(result.date));
+    let games: Vec<HistoryRow> = results
+        .iter()
+        .map(|result| HistoryRow {
+            event: result.event,
+            date: result.date,
+            name: result.name.map(str::to_string),
+            net: result.net,
+        })
+        .collect();
     PlayerHistory {
         total_in: sum(results.iter().map(|result| result.total_in)),
         total_out: sum(results.iter().map(|result| result.total_out)),
         net: sum(results.iter().map(|result| result.net)),
-        best: results.iter().map(|result| result.net).max(),
-        worst: results.iter().map(|result| result.net).min(),
-        games: results
-            .into_iter()
-            .map(|result| HistoryRow {
-                event: result.event,
-                date: result.date,
-                name: result.name.map(str::to_string),
-                net: result.net,
-            })
-            .collect(),
+        // Both take the first of equal ones.
+        best: games.iter().min_by_key(|game| Reverse(game.net)).cloned(),
+        worst: games.iter().min_by_key(|game| game.net).cloned(),
+        games,
     }
 }
 

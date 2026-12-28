@@ -1,13 +1,11 @@
-use std::cmp::Reverse;
-
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-use poker_core::{AppData, CashGame, EventRef, Scope, cash_summary, format_signed, leaderboard};
+use poker_core::{AppData, CashGame, cash_summary};
 
-use super::shared::game_title;
+use super::shared::{GameRow, game_title, newest_first};
 use crate::{
     clock,
-    components::{Actions, Big, Button, Card, ChipStack, Empty, LinkRow, Screen, Section},
+    components::{Actions, Big, Button, Card, ChipStack, Empty, Screen, Section},
     state::AppState,
     text,
 };
@@ -15,9 +13,8 @@ use crate::{
 /// The open games and the closed ones, each from the newest date. On the same
 /// date, the one created later comes first.
 fn in_order(data: &AppData) -> (Vec<CashGame>, Vec<CashGame>) {
-    let mut games: Vec<CashGame> = data.cash_games.iter().rev().cloned().collect();
-    games.sort_by_key(|game| Reverse(game.date));
-    games.into_iter().partition(|game| !game.closed)
+    let games = newest_first(&data.cash_games).into_iter();
+    games.partition(|game| !game.closed)
 }
 
 #[component]
@@ -30,7 +27,14 @@ pub fn Games() -> impl IntoView {
             return view! { <Empty title=text::NO_GAMES>{text::NO_GAMES_HELP}</Empty> }.into_any();
         }
         let closed = (!closed.is_empty()).then(|| {
-            let rows = closed.into_iter().map(|game| view! { <ClosedGame game /> });
+            let row = |game: CashGame| {
+                let about = match game.name {
+                    Some(_) => text::cash_game_on(&clock::day(game.date)),
+                    None => text::CASH_GAME.into(),
+                };
+                view! { <GameRow game about /> }
+            };
+            let rows = closed.into_iter().map(row);
             view! { <Card>{rows.collect_view()}</Card> }
         });
         let open = open.into_iter().map(|game| view! { <OpenGame game /> });
@@ -69,29 +73,6 @@ fn OpenGame(game: CashGame) -> impl IntoView {
                 <ChipStack chips=game.chip_set />
             </span>
         </a>
-    }
-}
-
-#[component]
-fn ClosedGame(game: CashGame) -> impl IntoView {
-    let state = expect_context::<AppState>();
-    let about = match game.name {
-        Some(_) => text::cash_game_on(&clock::day(game.date)),
-        None => text::CASH_GAME.into(),
-    };
-    let top = move || {
-        let board = leaderboard(&state.data.read(), Scope::Event(EventRef::Cash(game.id)));
-        let first = board.first()?;
-        let net = format_signed(first.net, &state.currency());
-        Some(format!("{} {net}", state.player_name(first.player)))
-    };
-    view! {
-        <LinkRow href=format!("/cash/{}", game.id) end=top>
-            <span>
-                <b>{game_title(&game)}</b>
-                <small>{about}</small>
-            </span>
-        </LinkRow>
     }
 }
 

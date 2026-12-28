@@ -430,8 +430,8 @@ fn history_has_totals_best_and_worst() {
             total_in: 4 * CHIP,
             total_out: 5 * CHIP,
             net: CHIP,
-            best: Some(3 * CHIP),
-            worst: Some(-2 * CHIP),
+            best: Some(played(cash(100), 1, None, 3 * CHIP)),
+            worst: Some(played(elimination(200), 2, Some("Cup"), -2 * CHIP)),
             games: vec![
                 played(elimination(200), 2, Some("Cup"), -2 * CHIP),
                 played(cash(100), 1, None, 3 * CHIP),
@@ -440,6 +440,20 @@ fn history_has_totals_best_and_worst() {
     );
     // Prizes count as money out.
     assert_eq!(player_history(&data, id(BETO)).total_out, 5 * CHIP);
+}
+
+#[test]
+fn of_equal_nights_the_newest_is_the_best_and_the_worst() {
+    let mut data = people();
+    let won = |data: &mut AppData, game, day| duel(data, game, day, None, ANA, BETO, CHIP);
+    won(&mut data, 100, 3);
+    won(&mut data, 101, 5);
+    won(&mut data, 102, 1);
+    let newest = |net| Some(played(cash(101), 5, None, net));
+    for (player, net) in [(ANA, CHIP), (BETO, -CHIP)] {
+        let history = player_history(&data, id(player));
+        assert_eq!((history.best, history.worst), (newest(net), newest(net)));
+    }
 }
 
 #[test]

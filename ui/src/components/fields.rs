@@ -57,13 +57,19 @@ pub fn DateInput(#[prop(into)] label: Signal<String>, value: RwSignal<NaiveDate>
     }
 }
 
-/// One player of `players`. `problem` says what is wrong with the choice, and
-/// each time it is set the field is brought into view.
+/// One of `options`, such as a player: an ID and its name each. `problem` says
+/// what is wrong with the choice, and each time it is set the field is brought
+/// into view.
 #[component]
-pub fn PlayerSelect(
+pub fn Select(
     #[prop(into)] label: Signal<String>,
     value: RwSignal<Option<Id>>,
-    #[prop(into)] players: Signal<Vec<(Id, String)>>,
+    #[prop(into)] options: Signal<Vec<(Id, String)>>,
+    /// What it says while nothing is chosen.
+    none: &'static str,
+    /// Lets the user choose `none`.
+    #[prop(optional)]
+    optional: bool,
     #[prop(optional, into)] problem: Signal<Option<String>>,
 ) -> impl IntoView {
     let id = Uuid::new_v4().to_string();
@@ -78,7 +84,7 @@ pub fn PlayerSelect(
             scroll_to(&select, ScrollLogicalPosition::Center);
         }
     });
-    let options = move || {
+    let list = move || {
         let option = |(id, name): (Id, String)| {
             view! {
                 <option value=id.to_string() prop:selected=move || value.get() == Some(id)>
@@ -86,7 +92,7 @@ pub fn PlayerSelect(
                 </option>
             }
         };
-        players.get().into_iter().map(option).collect_view()
+        options.get().into_iter().map(option).collect_view()
     };
     view! {
         <div class="field">
@@ -98,10 +104,10 @@ pub fn PlayerSelect(
                 aria-invalid=move || problem.read().is_some().to_string()
                 on:change:target=move |event| value.set(event.target().value().parse().ok())
             >
-                <option value="" disabled=true prop:selected=move || value.read().is_none()>
-                    {text::CHOOSE_PLAYER}
+                <option value="" disabled=!optional prop:selected=move || value.read().is_none()>
+                    {none}
                 </option>
-                {options}
+                {list}
             </select>
             <p id=hint_id class="hint bad" aria-live="polite">
                 {problem}
