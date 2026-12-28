@@ -6,6 +6,8 @@ use poker_core::{
     MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
 };
 
+use crate::state::SaveError;
+
 // Places
 pub const GAMES: &str = "Games";
 pub const TOURNEYS: &str = "Tourneys";
@@ -259,6 +261,15 @@ pub fn keeps(bank: &str) -> String {
     format!("{bank} keeps")
 }
 
+/// Marking a payment as sent, or as not `sent`, failed.
+pub fn payment_not_saved(name: &str, sent: bool) -> String {
+    if sent {
+        format!("{name}'s payment wasn't marked as sent")
+    } else {
+        format!("{name}'s payment is still marked as sent")
+    }
+}
+
 pub fn sent(sent: &str, to_send: &str) -> String {
     format!("{sent} of {to_send} sent")
 }
@@ -396,6 +407,9 @@ pub fn chip_value(name: &str) -> String {
 }
 
 // Errors
+pub const STOPPED: &str =
+    "This wasn't done, because the change before it couldn't be saved. Try again.";
+pub const DISMISS: &str = "Dismiss message";
 pub const CANNOT_OPEN: &str = "Your data can't be opened";
 
 /// What went wrong and how to fix it.
@@ -404,6 +418,13 @@ pub fn error_message(error: &CommandError, currency: &str) -> String {
         CommandError::Rule(rule) => rule_message(rule, currency),
         CommandError::Storage(code) => storage_message(code).into(),
         CommandError::File(code) => file_message(code).into(),
+    }
+}
+
+pub fn save_error(error: &SaveError, currency: &str) -> String {
+    match error {
+        SaveError::Command(error) => error_message(error, currency),
+        SaveError::Stopped => STOPPED.into(),
     }
 }
 

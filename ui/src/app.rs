@@ -8,11 +8,10 @@ use leptos_router::{
 };
 use poker_core::{AppData, CommandError, Theme};
 use wasm_bindgen::JsValue;
-use web_sys::ScrollLogicalPosition;
 
 use crate::{
     backend,
-    components::{ignore_double_taps, scroll_to},
+    components::{AppNotice, ignore_double_taps, show_focused_field},
     screens::{
         CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame, Games, Player,
         Players, Settings, Tourneys,
@@ -52,21 +51,24 @@ fn Ready(data: AppData) -> impl IntoView {
     view! {
         <Router>
             <CompleteHistory />
-            <FlatRoutes fallback=first_screen>
-                <Route path=path!("/games") view=Games />
-                <Route path=path!("/games/new") view=CashSetup />
-                <Route path=path!("/cash/:id") view=CashGame />
-                <Route path=path!("/cash/:id/edit") view=EditCashGame />
-                <Route path=path!("/cash/:id/count") view=CountEveryone />
-                <Route path=path!("/cash/:id/count/:player") view=CountPlayer />
-                // The same screen: what it shows depends on whether it is closed.
-                <Route path=path!("/cash/:id/payouts") view=CashGame />
-                <Route path=path!("/tourneys") view=Tourneys />
-                <Route path=path!("/tourneys/cash/:id") view=CashTourney />
-                <Route path=path!("/players") view=Players />
-                <Route path=path!("/players/:id") view=Player />
-                <Route path=path!("/settings") view=Settings />
-            </FlatRoutes>
+            <div class="app">
+                <AppNotice />
+                <FlatRoutes fallback=first_screen>
+                    <Route path=path!("/games") view=Games />
+                    <Route path=path!("/games/new") view=CashSetup />
+                    <Route path=path!("/cash/:id") view=CashGame />
+                    <Route path=path!("/cash/:id/edit") view=EditCashGame />
+                    <Route path=path!("/cash/:id/count") view=CountEveryone />
+                    <Route path=path!("/cash/:id/count/:player") view=CountPlayer />
+                    // The same screen: what it shows depends on whether it is closed.
+                    <Route path=path!("/cash/:id/payouts") view=CashGame />
+                    <Route path=path!("/tourneys") view=Tourneys />
+                    <Route path=path!("/tourneys/cash/:id") view=CashTourney />
+                    <Route path=path!("/players") view=Players />
+                    <Route path=path!("/players/:id") view=Player />
+                    <Route path=path!("/settings") view=Settings />
+                </FlatRoutes>
+            </div>
         </Router>
     }
 }
@@ -101,14 +103,6 @@ fn CompleteHistory() -> impl IntoView {
             }
         });
     });
-}
-
-/// The page gets smaller when the keyboard opens. The browser then brings the
-/// cursor into view, but on a phone on its side not all of the field.
-fn show_focused_field() {
-    if let Ok(Some(field)) = document().query_selector("input:focus") {
-        scroll_to(&field, ScrollLogicalPosition::Nearest);
-    }
 }
 
 /// The styles follow the phone unless the page names a theme.

@@ -10,7 +10,7 @@ use crate::{
         Actions, Amount, Button, ButtonKind, Card, Confirm, Row, RowColor, Screen, Section,
         SheetHandle, TickRow,
     },
-    state::AppState,
+    state::{AppState, Tick},
     text,
 };
 
@@ -24,11 +24,19 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
     let bank = Signal::derive(move || state.player_name(game.read().bank));
     let payouts = Memo::new(move |_| cash_payouts(&game.read()));
     let pay = move |(player, paid)| {
-        state.save_in_turn(Action::SetPayoutPaid {
+        let action = Action::SetPayoutPaid {
             game: id,
             player,
             paid,
-        });
+        };
+        let game = game.read_untracked();
+        let name = untrack(|| state.player_name(player));
+        let tick = Tick {
+            of: (id, player),
+            failed: text::payment_not_saved(&name, paid),
+            event: title_and_day(game.name.as_deref(), game.date),
+        };
+        state.save_in_turn(action, tick);
     };
     let board =
         Memo::new(move |_| leaderboard(&state.data.read(), Scope::Event(EventRef::Cash(id))));

@@ -5,12 +5,15 @@ use poker_core::{Action, CommandError, Id, RuleError};
 use wasm_bindgen::prelude::*;
 
 use super::{
-    Actions, Button, ButtonKind,
+    Actions, Button, ButtonKind, Notice,
     form::{Form, OtherwiseError},
     screen::is_long_title,
     settle::view_changed,
 };
-use crate::{state::AppState, text};
+use crate::{
+    state::{AppState, SaveError},
+    text,
+};
 
 #[wasm_bindgen]
 extern "C" {
@@ -62,7 +65,9 @@ impl SheetHandle {
     /// Shows why a change was not even sent, such as an amount that cannot be
     /// read.
     pub fn refuse(self, error: RuleError) {
-        self.form.error.set(Some(CommandError::Rule(error)));
+        self.form
+            .error
+            .set(Some(SaveError::Command(CommandError::Rule(error))));
     }
 
     pub fn close(self) {
@@ -95,7 +100,9 @@ pub fn Sheet<V: IntoView + 'static>(
     view_changed();
     on_cleanup(view_changed);
     let state = expect_context::<AppState>();
-    state.forget_errors();
+    state.error.set(None);
+    state.sheet_open.set(true);
+    on_cleanup(move || state.sheet_open.set(false));
     let form = Form::new(RwSignal::new(None));
     let sheet = SheetHandle {
         state,
@@ -151,6 +158,8 @@ pub fn Sheet<V: IntoView + 'static>(
                 <Provider value=form>{children(sheet)}</Provider>
                 <OtherwiseError form />
             </form>
+            // Shown first. Here it doesn't get the focus when the sheet opens.
+            <Notice />
         </dialog>
     }
 }

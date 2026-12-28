@@ -127,6 +127,16 @@ small {
   font-weight: 500;
 }
 
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app > .screen {
+  flex: 1;
+  min-height: 0;
+}
+
 .screen {
   height: 100%;
   display: flex;
@@ -392,6 +402,51 @@ a.card > .leader {
   border: 3px solid var(--line);
   padding: 12px;
   font-weight: 700;
+}
+
+/* Ticks that were not saved, above the screen or at the top of a sheet. The
+   rest gets less room, so nothing is covered. */
+.app-notice {
+  flex: none;
+}
+.app-notice.covered > .notice > * {
+  visibility: hidden;
+}
+/* Too little to see, but enough to have the actions put in place again. */
+.app-notice.nudge + .screen > main > .actions {
+  bottom: -20.02px;
+}
+.notice {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  --height: 40vh;
+  max-height: var(--height);
+  padding: 8px 16px 10px;
+  border-bottom: 3px solid var(--line);
+  font-size: 14px;
+  font-weight: 500;
+}
+/* With the keyboard open: leaves room for a sheet's field and its button. */
+@media (max-height: 600px) {
+  .notice {
+    --height: max(72px, 19vh);
+  }
+}
+.notice > .lines {
+  flex: 1;
+  min-width: 0;
+  /* Even with many, the rest of the page can be used. */
+  max-height: calc(var(--height) - 21px);
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+.notice > button {
+  flex: none;
+  font-size: 24px;
+  line-height: 1;
 }
 
 /* Buttons ----------------------------------------------------------------- */
@@ -710,16 +765,24 @@ button.open small {
   max-height: 100%;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   border: 0;
   border-top: 3px solid var(--line);
   background: var(--card);
   color: var(--fg);
 }
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.sheet > .notice {
+  order: -1;
+}
 .sheet::backdrop {
   background: rgb(0 0 0 / 0.55);
 }
 .sheet > form {
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;

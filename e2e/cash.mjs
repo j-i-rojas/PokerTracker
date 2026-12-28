@@ -118,6 +118,31 @@ async function seatMany() {
 
 const settle = () => page.waitForTimeout(SETTLE);
 
+const FULL = { Storage: "disk_full" };
+const STOPPED = "This wasn't done, because the change before it couldn't be saved. Try again.";
+
+/** What says that ticks were not saved. */
+const notice = (where = page) => where.getByRole("alert").filter({ hasText: "payment" });
+
+/** Waits for the notice, in the sheet if given, to have these lines and no others. */
+async function seeNotice(lines, where = page) {
+  await notice(where).getByText(lines.at(-1)).waitFor();
+  assert.deepEqual(await notice(where).locator("b").allInnerTexts(), lines);
+  assert.ok(await notice(where).isVisible());
+}
+
+/** Asserts that all of these can be seen, and are not under the notice. */
+async function clearOfNotice(...elements) {
+  // The one of an open sheet comes last.
+  const shown = notice().last();
+  const box = await shown.boundingBox();
+  const visible = await page.evaluate(() => innerHeight);
+  for (const element of elements) {
+    const { y, height } = await element.boundingBox();
+    assert.ok(y >= box.y + box.height && y + height <= visible, `${element}`);
+  }
+}
+
 /** A closed game on its payouts page, with both ticks being saved. */
 async function closedWithTicks(saves) {
   const each = [0, 0, 0, 2];
@@ -599,40 +624,171 @@ const cases = {
   },
 
   async failedTickStopsReopen() {
-    await closedWithTicks({ delay: 2_500, error: { Storage: "disk_full" }, failures: 1 });
+    await closedWithTicks({ delay: 2_500, error: FULL, failures: 1 });
     await button("Reopen game").click();
     await inSheet("Reopen game").click();
-    await sheet().getByRole("alert").getByText("The phone is full").waitFor();
-    await sheet().getByText("Reopen this game?").waitFor();
+    // Each says something of its own.
+    await seeNotice(["Beto's payment wasn't marked as sent"], sheet());
+    await sheet().getByText(STOPPED).waitFor();
+    assert.equal(await sheet().getByText("The phone is full").count(), 1);
     // The other tick is still saved.
     await page.getByText("$10,000 of $20,000 sent").waitFor();
     await settle();
     assert.equal((await game()).closed, true, "not reopened");
-    // Once the sheet is gone, the screen still says why.
     await inSheet("Cancel").click();
     await noSheet();
-    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await seeNotice(["Beto's payment wasn't marked as sent"]);
     await button("Reopen game").click();
     await inSheet("Reopen game").click();
     await heading("Friday night");
+    await seeNotice(["Beto's payment wasn't marked as sent"]);
     assert.deepEqual((await game()).seats.map((seat) => seat.paid), [null, null, TEN]);
   },
 
   async failedTickStopsNewGame() {
-    await closedWithTicks({ delay: 3_000, error: { Storage: "disk_full" }, failures: 1 });
+    await closedWithTicks({ delay: 3_000, error: FULL, failures: 1 });
     await page.goBack();
     await button("New game").click();
     await field("Bank").selectOption({ label: "Ana" });
     await button("Start game").click();
-    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await page.getByText(STOPPED).waitFor();
     await heading("New cash game");
     // Longer than the other tick and the new game would take.
     await page.waitForTimeout(8_000);
     assert.equal((await load()).cash_games.length, 1, "not started");
-    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await seeNotice(["Beto's payment wasn't marked as sent"]);
     await button("Start game").click();
     await see("Ana is the bank");
+    assert.equal(await page.getByText(STOPPED).count(), 0);
     assert.equal((await load()).cash_games.length, 2);
+  },
+
+  async failedTickBesideFormError() {
+    await closedWithTicks({ delay: 3_000, error: FULL, failures: 1 });
+    await page.goBack();
+    await button("New game").click();
+    await field("Bank").selectOption({ label: "Ana" });
+    await field("Usual buy-in").fill("");
+    await button("Start game").click();
+    await page.getByRole("alert").getByText("Check the amounts.").waitFor();
+    await page.getByRole("alert").getByText("The phone is full").waitFor();
+    await page.getByRole("alert").getByText("Check the amounts.").waitFor();
+    await page.waitForTimeout(3_500);
+    await field("Usual buy-in").fill("10,000");
+    await button("Start game").click();
+    await see("Ana is the bank");
+    await settle();
+    await seeNotice(["Beto's payment wasn't marked as sent"]);
+    assert.equal((await load()).cash_games[0].seats[1].paid, null);
+  },
+
+  async failedTickBesideSheetError() {
+    await closedWithTicks({ delay: 4_000, error: FULL, failures: 1 });
+    await page.goBack();
+    await page.getByRole("link", { name: "Tourneys", exact: true }).click();
+    await button("New tourney").click();
+    await inSheet("Create tourney").click();
+    await sheet().getByRole("alert").getByText("The phone is full").waitFor();
+    // Once the other tick is saved too, the sheet gets an error of its own.
+    await page.waitForTimeout(4_500);
+    await inSheet("Create tourney").click();
+    await sheet().getByText("Type a name of 1 to 30 characters.").waitFor();
+    assert.equal(await sheet().getByText("The phone is full").count(), 1);
+    await sheet().getByLabel("Name").fill("Summer");
+    await inSheet("Create tourney").click();
+    await heading("Summer");
+    await settle();
+    await seeNotice(["Beto's payment wasn't marked as sent"]);
+  },
+
+  async noticeStaysUntilDismissed() {
+    await closedWithTicks({ delay: 0, error: FULL, failures: 2 });
+    const both = [
+      "Beto's payment wasn't marked as sent",
+      "Caro's payment wasn't marked as sent",
+    ];
+    await seeNotice(both);
+    assert.equal(await notice().getByText("The phone is full").count(), 1, "one reason for both");
+    assert.equal(await notice().getByText("Friday night, 25 Dec").count(), 1);
+
+    // Other screens, a sheet and another save leave it alone.
+    await page.goBack();
+    await heading("Games");
+    await page.getByRole("link", { name: "Players", exact: true }).click();
+    await heading("Players");
+    await seeNotice(both);
+    await button("Edit Dani").click();
+    await sheet().waitFor();
+    await seeNotice(both, sheet());
+    await sheet().getByLabel("Name").fill("Daniela");
+    await clearOfNotice(sheet().getByLabel("Name"), inSheet("Save name"));
+    await inSheet("Save name").click();
+    await noSheet();
+    await button("Edit Daniela").waitFor();
+    await seeNotice(both);
+    await clearOfNotice(button("Add player"));
+
+    // Saving one of them only takes that one away.
+    await page.getByRole("link", { name: "Games", exact: true }).click();
+    await link(/^Friday night/).click();
+    await page.getByRole("checkbox", { name: /Caro/ }).click();
+    await see("$10,000 of $20,000 sent");
+    await seeNotice(both.slice(0, 1));
+
+    // From inside a sheet, which stays open.
+    await button("Reopen game").click();
+    const dismiss = inSheet("Dismiss message");
+    const { width, height } = await dismiss.boundingBox();
+    assert.ok(Math.round(width) >= 48 && Math.round(height) >= 48, `${width} x ${height}`);
+    await dismiss.click();
+    await notice().waitFor({ state: "detached" });
+    await sheet().getByText("Reopen this game?").waitFor();
+    await inSheet("Cancel").click();
+    await noSheet();
+    assert.equal(await notice().count(), 0);
+  },
+
+  async noticeMovesActions() {
+    const all = await seatMany();
+    const seats = Object.fromEntries(all.map((name) => [name, [TEN]]));
+    const counts = Object.fromEntries(all.map((name) => [name, [0, 0, 0, 2]]));
+    await startGame({ seats, counts });
+    await send({ CloseCashGame: { game: (await game()).id } });
+    await page.reload();
+    await heading("Ana pays out");
+    await changeSaves(page, { delay: 0, error: FULL, failures: 2 });
+    await settle();
+    const main = page.locator("main");
+    assert.ok(await main.evaluate((main) => main.scrollHeight > main.clientHeight + 100));
+    // The first one appears, a second makes the notice taller.
+    for (const name of ["Beto", "Caro"]) {
+      await page.getByRole("checkbox", { name: new RegExp(name) }).evaluate((box) => box.click());
+      await notice().getByText(`${name}'s payment wasn't marked as sent`).waitFor();
+      await settle();
+      await clearOfNotice(button("Reopen game"));
+    }
+    await button("Dismiss message").click();
+    await notice().waitFor({ state: "detached" });
+    await settle();
+    const { y, height } = await button("Reopen game").boundingBox();
+    const visible = await page.evaluate(() => innerHeight);
+    assert.ok(y + height <= visible && y + height > visible - 100, "at the bottom again");
+  },
+
+  async failedUntick() {
+    await closedWithTicks({});
+    await see("$20,000 of $20,000 sent");
+    await changeSaves(page, { error: FULL, failures: 1 });
+    await page.getByRole("checkbox", { name: /Caro/ }).click();
+    await seeNotice(["Caro's payment is still marked as sent"]);
+    // The same one again: still one line, and gone once it is saved.
+    await changeSaves(page, { error: FULL, failures: 1 });
+    await page.getByRole("checkbox", { name: /Caro/ }).click();
+    await page.waitForTimeout(500);
+    await seeNotice(["Caro's payment is still marked as sent"]);
+    await page.getByRole("checkbox", { name: /Caro/ }).click();
+    await see("$10,000 of $20,000 sent");
+    await notice().waitFor({ state: "detached" });
   },
 
   async cancelledReopen() {

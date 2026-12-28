@@ -3,18 +3,21 @@ use poker_core::{CommandError, RuleError};
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 
-use crate::{state::AppState, text};
+use crate::{
+    state::{AppState, SaveError},
+    text,
+};
 
 /// What a `Screen` or `Sheet` shares with what is inside it.
 #[derive(Clone, Copy)]
 pub(super) struct Form {
     /// Why its last save failed.
-    pub error: RwSignal<Option<CommandError>>,
+    pub error: RwSignal<Option<SaveError>>,
     has_actions: RwSignal<bool>,
 }
 
 impl Form {
-    pub fn new(error: RwSignal<Option<CommandError>>) -> Self {
+    pub fn new(error: RwSignal<Option<SaveError>>) -> Self {
         Self {
             error,
             has_actions: RwSignal::new(false),
@@ -23,12 +26,16 @@ impl Form {
 
     /// Whether the save was refused because an amount cannot be read.
     pub fn has_bad_amount(&self) -> bool {
-        *self.error.read() == Some(CommandError::Rule(RuleError::BadAmount))
+        self.is_refused_for(RuleError::BadAmount)
     }
 
     /// Whether the save was refused because of what a marked field holds.
     fn has_bad_field(&self) -> bool {
-        self.has_bad_amount() || *self.error.read() == Some(CommandError::Rule(RuleError::BadCount))
+        self.has_bad_amount() || self.is_refused_for(RuleError::BadCount)
+    }
+
+    fn is_refused_for(&self, rule: RuleError) -> bool {
+        *self.error.read() == Some(SaveError::Command(CommandError::Rule(rule)))
     }
 }
 
@@ -74,8 +81,7 @@ fn ErrorNote(form: Form) -> impl IntoView {
         }
     });
     move || {
-        let error = form.error.get().or_else(|| state.tick_error.get())?;
-        let message = text::error_message(&error, &state.currency());
+        let message = text::save_error(&form.error.get()?, &state.currency());
         Some(view! {
             <p class="note pink" role="alert" node_ref=note>
                 {message}
