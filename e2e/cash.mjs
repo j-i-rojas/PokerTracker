@@ -648,6 +648,37 @@ const cases = {
     assert.equal((await game()).usual_buy_in, 120_000);
   },
 
+  async sameGameTwice() {
+    const openAndBack = async (name) => {
+      await link(new RegExp(name)).click();
+      await heading(name);
+      await page.waitForTimeout(100);
+      // Or Back would leave from Games instead of the game.
+      assert.match(await page.evaluate(() => location.pathname), /^\/cash\//);
+      await page.goBack();
+      await heading("Games");
+    };
+    // Its form was replaced by the game, and then Back led to Games.
+    await button("New game").click();
+    await field("Name (optional)").fill("Friday night");
+    await field("Bank").selectOption({ label: "Ana" });
+    await button("Start game").click();
+    await heading("Friday night");
+    await page.goBack();
+    await heading("Games");
+    await openAndBack("Friday night");
+    await openAndBack("Friday night");
+
+    // Deleting a game goes back two screens at once.
+    await startGame({ name: "Pizza night", seats: {} });
+    await button("Edit").click();
+    await button("Delete game").click();
+    await inSheet("Delete game").click();
+    await heading("Games");
+    await openAndBack("Friday night");
+    await openAndBack("Friday night");
+  },
+
   async deleteGame() {
     await startGame({ seats: ALL_IN });
     await button("Edit").click();

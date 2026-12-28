@@ -2,9 +2,12 @@ use leptos::{ev, prelude::*, task::spawn_local};
 use leptos_router::{
     NavigateOptions,
     components::{FlatRoutes, Redirect, Route, Router},
+    hooks::use_location,
+    location::Location,
     path,
 };
 use poker_core::{AppData, CommandError, Theme};
+use wasm_bindgen::JsValue;
 use web_sys::ScrollLogicalPosition;
 
 use crate::{
@@ -47,6 +50,7 @@ fn Ready(data: AppData) -> impl IntoView {
     };
     view! {
         <Router>
+            <CompleteHistory />
             <FlatRoutes fallback=first_screen>
                 <Route path=path!("/games") view=Games />
                 <Route path=path!("/games/new") view=CashSetup />
@@ -62,6 +66,38 @@ fn Ready(data: AppData) -> impl IntoView {
             </FlatRoutes>
         </Router>
     }
+}
+
+/// Adds the screens to the history that the router leaves out, so that Back
+/// doesn't skip them. The router (0.8.17) doesn't add an address if it is the
+/// last one it remembers, and what it remembers is wrong once a screen was
+/// replaced, or left by more than one step. So opening a new game, going back
+/// and opening it again would leave no trace.
+#[component]
+fn CompleteHistory() -> impl IntoView {
+    let Location {
+        pathname, search, ..
+    } = use_location();
+    let address = Memo::new(move |_| match search.read().as_str() {
+        "" => pathname.get(),
+        search => format!("{}?{search}", pathname.get()),
+    });
+    Effect::new(move || {
+        address.track();
+        // By then the router is done.
+        request_animation_frame(move || {
+            let address = address.get_untracked();
+            let location = window().location();
+            let shown =
+                location.pathname().unwrap_or_default() + &location.search().unwrap_or_default();
+            if shown != address
+                && let Ok(history) = window().history()
+            {
+                // Fails for no address of this app.
+                let _ = history.push_state_with_url(&JsValue::NULL, "", Some(&address));
+            }
+        });
+    });
 }
 
 /// The page gets smaller when the keyboard opens. The browser then brings the
