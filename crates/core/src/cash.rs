@@ -121,7 +121,7 @@ pub fn cash_payouts(game: &CashGame) -> PayoutList {
 }
 
 /// Sums amounts, none negative. It stops at the largest `Cents` instead of
-/// overflowing, which no bank can match.
+/// overflowing. Real amounts are far too small to get there.
 fn total(amounts: impl Iterator<Item = Cents>) -> Cents {
     amounts.fold(0, Cents::saturating_add)
 }

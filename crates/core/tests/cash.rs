@@ -1058,15 +1058,23 @@ fn generated_balanced_nights_always_add_up() {
         assert_eq!(t.nets().iter().sum::<Cents>(), 0, "night {night}");
 
         let list = cash_payouts(t.game());
+        let rows: Vec<_> = players
+            .iter()
+            .zip(&payouts)
+            .filter(|&(&player, &amount)| player != bank && amount > 0)
+            .map(|(&player, &amount)| payout(player, amount, false))
+            .collect();
+        assert_eq!(list.rows, rows, "night {night}");
+        let seat = players.iter().position(|&player| player == bank);
+        assert_eq!(
+            list.bank_keeps,
+            seat.map(|seat| payouts[seat]),
+            "night {night}"
+        );
         let kept = list.bank_keeps.unwrap_or(0);
         assert_eq!(list.to_send + kept, in_bank, "night {night}");
-        let rows: Cents = list.rows.iter().map(|row| row.amount).sum();
-        assert_eq!(rows, list.to_send, "night {night}");
-        assert!(
-            list.rows
-                .iter()
-                .all(|row| row.amount > 0 && row.player != id(bank))
-        );
+        let sum: Cents = rows.iter().map(|row| row.amount).sum();
+        assert_eq!(list.to_send, sum, "night {night}");
     }
 }
 
