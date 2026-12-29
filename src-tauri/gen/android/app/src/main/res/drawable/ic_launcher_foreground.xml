@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A poker chip with a hard shadow. It stays inside the 66dp every mask shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M26.6,55.9a29.3,29.3 0 1,0 58.6,0a29.3,29.3 0 1,0 -58.6,0z" />
+    <path
+        android:fillColor="#FFD60A"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round"
+        android:pathData="M24.5,52.5a28,28 0 1,0 56,0a28,28 0 1,0 -56,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M45.25,25.45A28,28 0 0,1 59.75,25.45L57.29,34.63A18.5,18.5 0 0,0 47.71,34.63z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M72.3,32.7A28,28 0 0,1 79.55,45.25L70.37,47.71A18.5,18.5 0 0,0 65.58,39.42z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M79.55,59.75A28,28 0 0,1 72.3,72.3L65.58,65.58A18.5,18.5 0 0,0 70.37,57.29z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M59.75,79.55A28,28 0 0,1 45.25,79.55L47.71,70.37A18.5,18.5 0 0,0 57.29,70.37z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M32.7,72.3A28,28 0 0,1 25.45,59.75L34.63,57.29A18.5,18.5 0 0,0 39.42,65.58z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M25.45,45.25A28,28 0 0,1 32.7,32.7L39.42,39.42A18.5,18.5 0 0,0 34.63,47.71z" />
+    <path
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round"
+        android:pathData="M24.5,52.5a28,28 0 1,0 56,0a28,28 0 1,0 -56,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round"
+        android:pathData="M35,52.5a17.5,17.5 0 1,0 35,0a17.5,17.5 0 1,0 -35,0z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M52.5,40.4C55.25,45.68 63.5,49.2 63.5,55.14C63.5,60.42 57.12,61.74 54.26,57.56C54.48,60.86 55.58,62.62 57.56,63.94L47.44,63.94C49.42,62.62 50.52,60.86 50.74,57.56C47.88,61.74 41.5,60.42 41.5,55.14C41.5,49.2 49.75,45.68 52.5,40.4z" />
+</vector>
