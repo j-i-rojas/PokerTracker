@@ -70,7 +70,7 @@ pub fn Tourneys() -> impl IntoView {
         })
     };
     view! {
-        <Screen section=Section::Board title=text::TOURNEYS nav=true>
+        <Screen section=Section::Board title=text::TOURNEYS main_place=true>
             {list}
             <Actions>
                 <Button on_click=move |_| creating.set(Some(Creating::Any))>

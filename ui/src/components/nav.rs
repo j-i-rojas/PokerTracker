@@ -3,7 +3,7 @@ use leptos_router::{components::A, hooks::use_location};
 
 use crate::text;
 
-/// The four main places. `Screen` shows it with `nav=true`.
+/// The four main places. `Screen` shows it with `main_place=true`, or `nav=true`.
 #[component]
 pub fn BottomNav() -> impl IntoView {
     let path = use_location().pathname;

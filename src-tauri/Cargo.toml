@@ -15,6 +15,12 @@ tauri-build = { version = "2", features = [] }
 chrono = { version = "0.4", default-features = false }
 poker-core = { path = "../crates/core" }
 poker-store = { path = "../crates/store" }
+poker-update = { path = "../crates/update" }
 tauri = { version = "2", features = [] }
 # Used from Rust only, so its JavaScript commands are left out.
 tauri-plugin-android-fs = { version = "31.0.1", default-features = false }
+
+# For the desktop it needs crates that nobody maintains, and we never build for that.
+[target.'cfg(target_os = "android")'.dependencies]
+# Used from Rust only too: no capability lets the page call it.
+tauri-plugin-opener = "2"

@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
 
+scripts/ci/test.sh
 cargo fmt --all --check
 
 # Host checks cover every crate except the app (no desktop webkit) and the UI

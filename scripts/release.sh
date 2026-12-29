@@ -1,20 +1,36 @@
 #!/usr/bin/env bash
 # Builds the APK for friends and checks it. If a check fails, there is no APK.
+# `release.sh` builds the stable app, and `release.sh pre <number>` the PRE one.
+# With `--unsigned` before those, it needs no signing key and leaves an APK that no phone
+# takes. Deploy signs that one where nothing else runs, and then checks it.
 set -euo pipefail
+unsigned=
+if [[ ${1:-} == --unsigned ]]; then
+    unsigned=yes
+    shift
+fi
 cd "$(dirname "$0")/.."
 . scripts/env.sh
+plan=$(scripts/app-plan.py "$@") || exit 2
+{ read -r id; read -r code; read -r version; read -r config; } <<<"$plan"
 
 out=src-tauri/gen/android/app/build/outputs/apk/universal/release
-apk=$out/app-universal-release.apk
-tools=$ANDROID_HOME/build-tools/36.0.0
-readelf=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+apk=$out/app-universal-release${unsigned:+-unsigned}.apk
+# Gradle names both apps' APKs alike, so each is copied to its own name.
+name=poker-tracker${1:+-pre}.apk
+folder=release-apk
+[[ ! $unsigned ]] || folder=unsigned-apk
+final=target/$folder/$name
 
 fail() {
     echo "NOT A RELEASE: $*" >&2
     exit 1
 }
 
-# Before anything is removed or built. The result must be what a commit has.
+# A run that fails, however early, leaves no APK of an earlier one.
+rm -f "$final" "$final.sha256"
+
+# Before anything is built. The result must be what a commit has.
 commit=$(git rev-parse HEAD) || fail "this is not a Git repository"
 check_committed() {
     local changes
@@ -23,66 +39,42 @@ check_committed() {
     [[ $(git rev-parse HEAD) == "$commit" ]] || fail "another commit was made during the build. Run it again"
 }
 check_committed "commit or remove these changes first:"
-expected=$(grep -xE ' *[0-9a-f]{64}' README.md | tr -d ' ' || true)
-[[ $(wc -w <<<"$expected") == 1 ]] ||
-    fail "README.md must have the SHA-256 digest of the certificate exactly once, alone on a line
-of 64 small hexadecimal digits. Without it nothing tells whether phones will accept the
-update. Restore the line from Git: git log -p README.md"
+scripts/certificate.sh >/dev/null || fail "see above"
 
 scratch=$(mktemp -d)
 passed=
 finish() {
     rm -rf "$scratch"
     # Nor one of an earlier build, which has the same name.
-    [[ $passed ]] || rm -f "$out"/*.apk
+    [[ $passed ]] || rm -f "$out"/*.apk "$final" "$final.sha256"
 }
 trap finish EXIT
 
 rm -f "$out"/*.apk
-RELEASE_SCRIPT=1 cargo tauri android build --apk \
+RELEASE_SCRIPT=1 UNSIGNED_RELEASE=$unsigned cargo tauri android build --apk --config "$config" \
     --target aarch64 --target armv7 --target x86_64
 [[ -f $apk ]] || fail "the build made no $apk"
+# Checked and kept is this copy, which another build can't replace.
+cp "$apk" "$scratch/$name"
+apk=$scratch/$name
 
-echo "Checking the APK."
-# The page is compressed inside the libraries, so its files are searched before.
-python3 scripts/check-private.py "$apk" ui/dist || fail "see above"
-
-signed=$("$tools/apksigner" verify --min-sdk-version 24 --print-certs "$apk") || fail "its signature is not valid"
-[[ $(grep -c 'certificate SHA-256 digest' <<<"$signed") == 1 && $signed == *"SHA-256 digest: $expected"* ]] ||
-    fail "it is signed with another key than the one in README.md. Phones would refuse it"
-
-about=$("$tools/aapt2" dump badging "$apk")
-wanted=$(python3 - <<'PYTHON'
-import json
-version = json.load(open("src-tauri/tauri.conf.json"))["version"]
-major, minor, patch = map(int, version.split("."))
-code = major * 1_000_000 + minor * 1_000 + patch
-print(f"package: name='io.pokertracker.mobile' versionCode='{code}' versionName='{version}'")
-PYTHON
-)
-[[ $about == "$wanted "* ]] || fail "it should be $wanted, but it is ${about%%$'\n'*}"
-
-permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' || true)
-[[ $permissions == "uses-permission: name='io.pokertracker.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
-    fail "it has other permissions: $permissions"
-manifest=$("$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
-[[ $manifest != *:debuggable* ]] || fail "it can be debugged"
-[[ $manifest == *:allowBackup\(*\)=false* ]] || fail "allowBackup must be false"
-[[ $manifest == *:usesCleartextTraffic\(*\)=false* ]] || fail "cleartext must be off"
-
-# Newer phones may only load libraries aligned to 16 KB.
-"$tools/zipalign" -c -P 16 4 "$apk" || fail "it is not aligned"
-unzip -q "$apk" 'lib/*' -d "$scratch"
-[[ $(ls "$scratch/lib" | xargs) == "arm64-v8a armeabi-v7a x86_64" ]] || fail "it is not for all phones"
-for library in "$scratch"/lib/{arm64-v8a,x86_64}/*.so; do
-    aligned=$("$readelf" -lW "$library" | awk '$1 == "LOAD" { print $NF }' | sort -u)
-    [[ $aligned == 0x4000 ]] || fail "$library is aligned to $aligned"
-done
+if [[ $unsigned ]]; then
+    # The page is compressed inside the libraries, so its files are searched here. All
+    # the other checks are for the signed file.
+    python3 scripts/check-private.py "$apk" ui/dist || fail "see above"
+else
+    python3 scripts/check-private.py ui/dist || fail "see above"
+    scripts/check-apk.sh "$apk" "$@" || exit 1
+fi
 
 check_committed "these files changed during the build. Run it again:"
+mkdir -p "${final%/*}"
+cp "$apk" "$final"
+sum=$(sha256sum "$final" | cut -d' ' -f1)
+echo "$sum  $name" >"$final.sha256"
 passed=yes
-echo "Version, signature, manifest and alignment are right."
-echo "$PWD/$apk"
-echo "${wanted#package: }"
+[[ ! $unsigned ]] || echo "NOT SIGNED, so no phone takes it."
+echo "$PWD/$final"
+echo "$id $version, build $code"
 echo "Commit $commit"
-echo "$(stat -c %s "$apk") bytes, SHA-256 $(sha256sum "$apk" | cut -d' ' -f1)"
+echo "$(stat -c %s "$final") bytes, SHA-256 $sum"
