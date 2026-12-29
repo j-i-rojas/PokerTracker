@@ -1,8 +1,13 @@
 //! The bank leaving a cash game: it hands the money over to a new bank.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::{
     AppData, CashGame, CashOut, Cents, Handover, Id, RuleError, Seat, SeatMark,
-    cash::{cashed_out, check_leaving, in_bank, latest, seat_mut, total},
+    cash::{
+        bought_in, cashed_out, check_leaving, check_left_table, in_bank, latest, seat_mut, total,
+        value_of,
+    },
 };
 
 /// What a transfer would be if the bank left now.
@@ -41,6 +46,10 @@ pub fn preview_handover(
     let kept = seat
         .map_or(0, |seat| cashed_out(game, seat))
         .saturating_add(last);
+    transfer(held, kept)
+}
+
+fn transfer(held: Cents, kept: Cents) -> Result<HandoverPreview, RuleError> {
     let amount = held.saturating_sub(kept);
     if amount < 0 {
         return Err(RuleError::BankIsShort);
@@ -57,7 +66,8 @@ pub fn undo_handover_returns(game: &CashGame) -> Option<Cents> {
     game.handovers.last()?;
     let mut seats = game.seats.iter();
     let own = seats.find(|seat| seat.player == game.bank);
-    Some(bank_holds(game) - own.map_or(0, |seat| latest(&seat.sent)))
+    let own = own.map_or(0, |seat| latest(&seat.sent));
+    Some(bank_holds(game).saturating_sub(own))
 }
 
 /// How many of the player's entries the latest handover counted, always the first
@@ -66,12 +76,16 @@ pub fn undo_handover_returns(game: &CashGame) -> Option<Cents> {
 pub(crate) fn locked(game: &CashGame, player: Id) -> SeatMark {
     let marks = game.handovers.last().map(|last| last.before.iter());
     let mark = marks.and_then(|mut marks| marks.find(|mark| mark.player == player));
-    mark.cloned().unwrap_or(SeatMark {
+    mark.cloned().unwrap_or(no_mark(player))
+}
+
+fn no_mark(player: Id) -> SeatMark {
+    SeatMark {
         player,
         buy_ins: 0,
         cash_outs: 0,
         sent: 0,
-    })
+    }
 }
 
 fn mark(seat: &Seat) -> SeatMark {
@@ -81,6 +95,142 @@ fn mark(seat: &Seat) -> SeatMark {
         cash_outs: seat.cash_outs.len(),
         sent: seat.sent.len(),
     }
+}
+
+/// Someone without buy-ins can still have been sent money.
+fn is_recorded(mark: &SeatMark) -> bool {
+    mark.buy_ins > 0 || mark.sent > 0
+}
+
+/// Checks the handovers of an imported `game` whose seats have been checked.
+///
+/// What a handover counted can't change while it stands, so the marks of each give
+/// back the game as it was then, and its sums must come out again. Running totals
+/// go from one to the next: adding everything up each time would let a file with
+/// many handovers keep the phone busy for minutes.
+pub(crate) fn check_handovers(game: &CashGame) -> Result<(), RuleError> {
+    let Some(last) = game.handovers.last() else {
+        return Ok(());
+    };
+    let bad = RuleError::BadHandover;
+    let places = game.seats.iter().enumerate();
+    let places: HashMap<Id, usize> = places.map(|(at, seat)| (seat.player, at)).collect();
+    let cash_outs = game.seats.iter().flat_map(|seat| &seat.cash_outs);
+    let cash_outs: HashSet<Id> = cash_outs.map(|cash_out| cash_out.id).collect();
+
+    // As of the handover before: what each seat had, the value of its cash-outs, and
+    // how many seats had something.
+    let mut marks: Vec<SeatMark> = game.seats.iter().map(|seat| no_mark(seat.player)).collect();
+    let mut cashed = vec![0; game.seats.len()];
+    let mut recorded = 0;
+    // Totals of all seats. What was sent may not fit in `Cents`.
+    let (mut bought, mut left, mut sent) = (0, 0, 0_i128);
+
+    let mut previous: Option<&Handover> = None;
+    for handover in &game.handovers {
+        if handover.from == handover.to || previous.is_some_and(|other| other.to != handover.from) {
+            return Err(bad);
+        }
+        let from = places.get(&handover.from).copied();
+        let from_before = from.map(|at| marks[at].clone());
+
+        let (mut next, mut again) = (0, 0);
+        for mark in &handover.before {
+            // In the order of the seats, which stay once they are marked.
+            let at = places.get(&mark.player).copied();
+            let at = at.filter(|&at| at >= next).ok_or(bad.clone())?;
+            next = at + 1;
+            let (seat, before) = (&game.seats[at], &marks[at]);
+            if !is_recorded(mark)
+                || !(before.buy_ins..=seat.buy_ins.len()).contains(&mark.buy_ins)
+                || !(before.cash_outs..=seat.cash_outs.len()).contains(&mark.cash_outs)
+                || !(before.sent..=seat.sent.len()).contains(&mark.sent)
+            {
+                return Err(bad);
+            }
+            let new = &seat.cash_outs[before.cash_outs..mark.cash_outs];
+            // Their buy-ins go up, so the first and the last are enough.
+            if new.first().is_some_and(|c| c.buy_ins < before.buy_ins)
+                || new.last().is_some_and(|c| c.buy_ins > mark.buy_ins)
+            {
+                return Err(bad);
+            }
+            let value = value_of(game, new);
+            cashed[at] += value;
+            left += value;
+            bought += bought_in(&seat.buy_ins[before.buy_ins..mark.buy_ins]);
+            sent += i128::from(latest(&seat.sent[..mark.sent]));
+            sent -= i128::from(latest(&seat.sent[..before.sent]));
+            again += usize::from(is_recorded(before));
+            marks[at] = mark.clone();
+        }
+        if again != recorded {
+            return Err(bad);
+        }
+        recorded = handover.before.len();
+
+        let (mut kept, mut own_sent) = (0, 0);
+        let mut own = None;
+        let mut from_sent = 0;
+        if let (Some(at), Some(before)) = (from, from_before) {
+            let (seat, now) = (&game.seats[at], &marks[at]);
+            let had_left = seat.cash_outs[..now.cash_outs].last();
+            // The bank has no chips once it has handed over.
+            if had_left.map_or(0, |cash_out| cash_out.buy_ins) != now.buy_ins {
+                return Err(bad);
+            }
+            own = had_left.filter(|cash_out| cash_out.id == handover.id);
+            kept = cashed[at];
+            own_sent = latest(&seat.sent[..now.sent]);
+            from_sent = handover.from_sent;
+            if !(before.sent..=now.sent).contains(&from_sent) {
+                return Err(bad);
+            }
+            // A bank that got it by a handover can't be paid, nor leave otherwise.
+            if previous.is_some()
+                && (from_sent != before.sent
+                    || now.cash_outs != before.cash_outs + usize::from(own.is_some()))
+            {
+                return Err(bad);
+            }
+            // As in `hand_over_bank`: what they keep is marked, unless it was already.
+            let marked = latest(&seat.sent[..from_sent]) != kept;
+            if now.sent != from_sent + usize::from(marked) || own_sent != kept {
+                return Err(bad);
+            }
+        }
+        if handover.from_sent != from_sent
+            || handover.cash_out != own.map(|cash_out| cash_out.id)
+            || own.is_some_and(|cash_out| cash_out.at_ms != handover.at_ms)
+            || own.is_none() && cash_outs.contains(&handover.id)
+        {
+            return Err(bad);
+        }
+
+        check_left_table(bought - left)?;
+        let held = i128::from(bought) - (sent - i128::from(own_sent));
+        let held = Cents::try_from(held).unwrap_or(Cents::MIN);
+        let shown = transfer(held, kept)?;
+        if (shown.kept, shown.amount) != (handover.kept, handover.amount) {
+            return Err(bad);
+        }
+        previous = Some(handover);
+    }
+
+    if last.to != game.bank {
+        return Err(bad);
+    }
+    for (seat, mark) in game.seats.iter().zip(&marks) {
+        let since = seat.cash_outs.get(mark.cash_outs);
+        if since.is_some_and(|cash_out| cash_out.buy_ins < mark.buy_ins) {
+            return Err(bad);
+        }
+        let is_bank = seat.player == game.bank;
+        if is_bank && (since.is_some() || seat.sent.len() > mark.sent) {
+            return Err(bad);
+        }
+    }
+    Ok(())
 }
 
 impl AppData {
@@ -143,9 +293,7 @@ impl AppData {
             }
         }
         game.bank = new.to;
-        // Someone without buy-ins can still have been sent money.
-        let recorded = |seat: &&Seat| !seat.buy_ins.is_empty() || !seat.sent.is_empty();
-        new.before = game.seats.iter().filter(recorded).map(mark).collect();
+        new.before = game.seats.iter().map(mark).filter(is_recorded).collect();
         game.handovers.push(new);
         Ok(())
     }

@@ -15,10 +15,17 @@ use std::{
 };
 
 use poker_core::{
-    Action, AppData, Id, Replaced, RestorePreview, RuleError, Settings, summarize, validate,
+    Action, AppData, CashGame, CashTourney, Elimination, Id, Player, Replaced, RestorePreview,
+    RuleError, Settings, summarize, v1, validate,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig};
-use serde::{Serialize, de::DeserializeOwned};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
+};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, Error as _},
+};
+use serde_json::Value;
 
 pub use pending::{PendingImport, Pick};
 /// Tells apart what is inside [`StoreError::Sql`].
@@ -29,11 +36,13 @@ pub use save::{SaveTarget, Unsaved, save_checked};
 ///
 /// Any new stored field needs a higher version: without one, a database of this
 /// version that lacks the field counts as damaged, and an older app would open the
-/// new one and drop the field. Raise `poker_core::FORMAT_VERSION` too. The migration
+/// new one and drop the field. Raise `poker_core::FORMAT_VERSION` too. `upgrade`
 /// must convert the row of `backup` as well as those of `record`: it is an `AppData`
-/// in the same format. `tests/data/v1.db` is a database of version 1, which must
+/// in the same format. `tests/data` holds a database of each version, which must
 /// open for good.
-const SCHEMA_VERSION: i64 = 1;
+///
+/// Version 2 has the tables of version 1, with the fields of cash-outs and handovers.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE record (kind TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL, body TEXT NOT NULL,
@@ -120,6 +129,10 @@ impl Store {
     /// Opens the database at `path`, creating it if there is none. A database
     /// that is refused is not written to. No other connection to it may exist
     /// yet: looking at the file first would drop that connection's locks.
+    ///
+    /// One of version 1 is changed to today's. If that fails it stays as it was, and
+    /// can still be read, so the data can be seen on a full phone and the backup
+    /// restored if the data is damaged. Every change to the data tries again first.
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         check_untouched(path)?;
         let mut conn = Connection::open(path)?;
@@ -131,6 +144,10 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "DELETE")?;
         if version == 0 {
             create(&mut conn)?;
+        } else if version < SCHEMA_VERSION
+            && let Err(error) = begin(&mut conn).and_then(|tx| Ok(tx.commit()?))
+        {
+            eprintln!("the database stays in version {version}: {error}");
         }
         Ok(Store {
             conn,
@@ -144,9 +161,7 @@ impl Store {
     }
 
     pub fn apply(&mut self, action: Action, now_ms: i64) -> Result<AppData, StoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut self.conn)?;
         let old = read(&tx)?;
         let mut new = old.clone();
         new.apply(action, now_ms)?;
@@ -160,9 +175,7 @@ impl Store {
     /// and the backup there was stays.
     pub fn replace_all(&mut self, incoming: &AppData) -> Result<Replaced, StoreError> {
         validate(incoming)?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut self.conn)?;
         let old = read(&tx)?;
         if !summarize(&old).is_empty() {
             write_backup(&tx, &old)?;
@@ -228,9 +241,7 @@ impl Store {
     /// Makes `backup` the data and the data the backup. Returns whether there is a
     /// backup now.
     fn swap(&mut self, backup: &AppData) -> Result<bool, StoreError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut self.conn)?;
         let old = read(&tx)?;
         write(&tx, &old, backup)?;
         if summarize(&old).is_empty() {
@@ -257,9 +268,7 @@ impl Store {
             }
         }
         let mut store = Store::open(&new)?;
-        let tx = store
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut store.conn)?;
         write(&tx, &read(&tx)?, data)?;
         tx.commit()?;
         if store.load()? != *data {
@@ -340,7 +349,8 @@ fn read_backup(conn: &Connection) -> Result<AppData, StoreError> {
     let body = body
         .ok_or(StoreError::NoBackup)?
         .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
-    serde_json::from_str(&body).map_err(|error| StoreError::DamagedBackup(error.to_string()))
+    from_json::<v1::AppData, _>(is_version_1(conn)?, &body)
+        .map_err(|error| StoreError::DamagedBackup(error.to_string()))
 }
 
 /// The stored data, or `None` if it is there but cannot be read. Any other failure,
@@ -349,28 +359,36 @@ fn read_if_readable(conn: &Connection) -> Result<Option<AppData>, StoreError> {
     match read(conn) {
         Ok(data) => Ok(Some(data)),
         Err(StoreError::Damaged(_)) => Ok(None),
-        Err(StoreError::Sql(error))
-            if matches!(
-                error.sqlite_error_code(),
-                Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
-            ) =>
-        {
-            Ok(None)
-        }
+        Err(StoreError::Sql(error)) if is_corrupt(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn is_corrupt(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+    )
 }
 
 fn damaged(what: impl Into<String>) -> StoreError {
     StoreError::Damaged(what.into())
 }
 
+fn version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+fn is_version_1(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(version(conn)? == 1)
+}
+
 /// The version of a database that is new or ours.
 fn check_version(conn: &Connection) -> Result<i64, StoreError> {
-    let version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let version = version(conn)?;
     match version {
         0 if count_tables(conn)? == 0 => Ok(version),
-        SCHEMA_VERSION => Ok(version),
+        1..=SCHEMA_VERSION => Ok(version),
         v if v > SCHEMA_VERSION => Err(StoreError::NewerDatabase),
         v => Err(damaged(format!("not our database (version {v})"))),
     }
@@ -430,30 +448,103 @@ fn create(conn: &mut Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Starts a change of the data. Only a database of today's version may be written to,
+/// so one of version 1 is changed first, in the same transaction.
+fn begin(conn: &mut Connection) -> Result<Transaction<'_>, StoreError> {
+    // Looked at before, since SQLite ends a transaction that meets a corrupt page.
+    let backup_is_corrupt = is_version_1(conn)?
+        && matches!(read_backup(conn), Err(StoreError::Sql(error)) if is_corrupt(&error));
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if is_version_1(&tx)? {
+        upgrade(&tx, !backup_is_corrupt)?;
+    }
+    Ok(tx)
+}
+
+/// Turns the data of version 1 into today's version, and the backup if it can be
+/// read. A damaged one stays as it is: it could not be restored before either.
+fn upgrade(tx: &Transaction, look_at_backup: bool) -> Result<(), StoreError> {
+    let data = read(tx)?;
+    let backup = match look_at_backup.then(|| read_backup(tx)) {
+        Some(Ok(backup)) => Some(backup),
+        None | Some(Err(StoreError::NoBackup | StoreError::DamagedBackup(_))) => None,
+        Some(Err(error)) => return Err(error),
+    };
+    for ((kind, id), (_, body)) in rows(&data) {
+        tx.execute(
+            "UPDATE record SET body = ?3 WHERE kind = ?1 AND id = ?2 AND body <> ?3",
+            (kind, id, body),
+        )?;
+    }
+    if let Some(backup) = &backup {
+        write_backup(tx, backup)?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+
+    // There is no way back after this, so look at what was written.
+    if read(tx)? != data {
+        return Err(damaged("the changed records read back different"));
+    }
+    if let Some(backup) = backup
+        && read_backup(tx)? != backup
+    {
+        return Err(damaged("the changed backup reads back different"));
+    }
+    Ok(())
+}
+
 fn json(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("the data has nothing JSON cannot hold")
 }
 
-fn parse<T: DeserializeOwned>(what: &str, body: &str) -> Result<T, StoreError> {
-    serde_json::from_str(body).map_err(|error| damaged(format!("{what}: {error}")))
+/// Reads `body` as a `T` of today, or as the `Old` that version 1 had for it.
+///
+/// Nothing in version 1 may be dropped, since the original is written over. And a
+/// missing optional field would be read as empty.
+fn from_json<Old, T>(is_version_1: bool, body: &str) -> serde_json::Result<T>
+where
+    Old: Serialize + DeserializeOwned + Into<T>,
+    T: DeserializeOwned,
+{
+    if !is_version_1 {
+        return serde_json::from_str(body);
+    }
+    let old: Old = serde_json::from_str(body)?;
+    if serde_json::from_str::<Value>(body)? != serde_json::to_value(&old)? {
+        return Err(serde_json::Error::custom("not the fields of version 1"));
+    }
+    Ok(old.into())
+}
+
+fn parse<Old, T>(is_version_1: bool, what: &str, body: &str) -> Result<T, StoreError>
+where
+    Old: Serialize + DeserializeOwned + Into<T>,
+    T: DeserializeOwned,
+{
+    from_json::<Old, T>(is_version_1, body).map_err(|error| damaged(format!("{what}: {error}")))
 }
 
 /// A record whose body must carry the ID of its row.
-fn record<T: DeserializeOwned>(
-    kind: &str,
-    id: &str,
+fn record<Old, T>(
+    is_version_1: bool,
+    (kind, id): (&str, &str),
     body: &str,
     id_of: impl FnOnce(&T) -> Id,
-) -> Result<T, StoreError> {
-    let record = parse(kind, body)?;
+) -> Result<T, StoreError>
+where
+    Old: Serialize + DeserializeOwned + Into<T>,
+    T: DeserializeOwned,
+{
+    let record = parse::<Old, T>(is_version_1, kind, body)?;
     if id_of(&record).to_string() != id {
         return Err(damaged(format!("{kind} {id}: the ID does not match")));
     }
     Ok(record)
 }
 
-/// The stored data, readable but not validated.
+/// The stored data, readable but not validated, in today's form.
 fn read(conn: &Connection) -> Result<AppData, StoreError> {
+    let old = is_version_1(conn)?;
     let mut data = AppData::default();
     let mut settings = None;
     let mut statement =
@@ -465,29 +556,27 @@ fn read(conn: &Connection) -> Result<AppData, StoreError> {
                 .map_err(|error| damaged(format!("record: {error}")))
         };
         let (kind, id, body) = (text(0)?, text(1)?, text(2)?);
+        let key = (kind.as_str(), id.as_str());
         match kind.as_str() {
-            PLAYER => data
-                .players
-                .push(record(PLAYER, &id, &body, |r: &poker_core::Player| r.id)?),
-            CASH_GAME => data.cash_games.push(record(
-                CASH_GAME,
-                &id,
-                &body,
-                |r: &poker_core::CashGame| r.id,
-            )?),
-            CASH_TOURNEY => data.cash_tourneys.push(record(
-                CASH_TOURNEY,
-                &id,
-                &body,
-                |r: &poker_core::CashTourney| r.id,
-            )?),
-            ELIMINATION => data.eliminations.push(record(
-                ELIMINATION,
-                &id,
-                &body,
-                |r: &poker_core::Elimination| r.id,
-            )?),
-            SETTINGS if id == SETTINGS_ID => settings = Some(parse(SETTINGS, &body)?),
+            PLAYER => {
+                let player = record::<Player, Player>(old, key, &body, |r| r.id)?;
+                data.players.push(player);
+            }
+            CASH_GAME => {
+                let game = record::<v1::CashGame, CashGame>(old, key, &body, |r| r.id)?;
+                data.cash_games.push(game);
+            }
+            CASH_TOURNEY => {
+                let tourney = record::<CashTourney, CashTourney>(old, key, &body, |r| r.id)?;
+                data.cash_tourneys.push(tourney);
+            }
+            ELIMINATION => {
+                let event = record::<v1::Elimination, Elimination>(old, key, &body, |r| r.id)?;
+                data.eliminations.push(event);
+            }
+            SETTINGS if id == SETTINGS_ID => {
+                settings = Some(parse::<Settings, Settings>(old, SETTINGS, &body)?);
+            }
             _ => return Err(damaged(format!("unknown record {kind} {id}"))),
         }
     }
@@ -572,5 +661,55 @@ mod tests {
         assert!(matches!(create(&mut conn), Err(StoreError::Sql(_))));
         assert_eq!(count_tables(&conn).unwrap(), 0);
         assert_eq!(pragma::<i64>(&conn, "user_version"), 0);
+    }
+
+    /// The disk gets full at each possible moment, as if it had room for only so many
+    /// more pages.
+    #[test]
+    fn a_full_disk_leaves_version_1_complete_until_there_is_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("poker.db");
+        fs::write(&path, include_bytes!("../tests/data/v1.db")).unwrap();
+        // Many more games, all of which grow.
+        let conn = Connection::open(&path).unwrap();
+        let game = "SELECT id, body FROM record WHERE kind = 'cash_game' AND position = 0";
+        let (id, body): (String, String) = conn
+            .query_row(game, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        for n in 2..300 {
+            let new = Id::from_u128(n).to_string();
+            let body = body.replacen(&id, &new, 1);
+            insert(&conn, (CASH_GAME, &new), &(n as i64, body)).unwrap();
+        }
+        let expected = read(&conn).unwrap();
+        let backup = read_backup(&conn).unwrap();
+        let pages: i64 = pragma(&conn, "page_count");
+        drop(conn);
+        let before = fs::read(&path).unwrap();
+
+        let mut full = 0;
+        for room in 0.. {
+            let mut conn = Connection::open(&path).unwrap();
+            let _: i64 = pragma(&conn, &format!("max_page_count = {}", pages + room));
+            // Pages reach the file before the commit.
+            let _ = conn.pragma_update(None, "cache_size", 1);
+            match begin(&mut conn).and_then(|tx| Ok(tx.commit()?)) {
+                Ok(()) => break,
+                Err(StoreError::Sql(error)) => {
+                    assert_eq!(error.sqlite_error_code(), Some(ErrorCode::DiskFull));
+                }
+                Err(error) => panic!("{error}"),
+            }
+            full += 1;
+            assert_eq!(version(&conn).unwrap(), 1);
+            assert_eq!(read(&conn).unwrap(), expected);
+            drop(conn);
+            assert!(fs::read(&path).unwrap() == before, "room for {room}");
+        }
+        assert!(full >= 5, "{full}");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(version(&store.conn).unwrap(), 2);
+        assert_eq!(store.load().unwrap(), expected);
+        assert_eq!(read_backup(&store.conn).unwrap(), backup);
     }
 }

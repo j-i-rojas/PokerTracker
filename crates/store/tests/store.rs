@@ -16,6 +16,8 @@ use tempfile::TempDir;
 
 #[path = "../../core/tests/data/v1.rs"]
 mod v1;
+#[path = "../../core/tests/data/v2.rs"]
+mod v2;
 
 fn id(n: u128) -> Id {
     Id::from_u128(n)
@@ -190,7 +192,7 @@ fn a_new_database_loads_the_default_data() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
 }
 
 #[test]
@@ -738,7 +740,7 @@ fn newer(path: &Path, journal: &str) -> Connection {
     let conn = raw(path);
     conn.execute_batch(&format!(
         "PRAGMA journal_mode = {journal};
-         CREATE TABLE future (x); PRAGMA user_version = 2;"
+         CREATE TABLE future (x); PRAGMA user_version = 3;"
     ))
     .unwrap();
     conn
@@ -766,7 +768,7 @@ fn abandon(conn: Connection) {
 #[test]
 fn a_database_with_an_unfinished_log_that_is_refused_is_left_untouched() {
     // A newer version that only the log holds, and a database of another's.
-    let newer = "CREATE TABLE future (x); PRAGMA user_version = 2;";
+    let newer = "CREATE TABLE future (x); PRAGMA user_version = 3;";
     let other = "CREATE TABLE other (x);";
     for (statements, is_newer) in [(newer, true), (other, false)] {
         for keep_index in [true, false] {
@@ -1095,16 +1097,268 @@ fn previous_v1() -> AppData {
 
 /// A database that a friend may have from the first release.
 const DATABASE_V1: &[u8] = include_bytes!("data/v1.db");
+/// The same of version 2.
+const DATABASE_V2: &[u8] = include_bytes!("data/v2.db");
+
+fn version(path: &Path) -> i64 {
+    let version = |row: &rusqlite::Row| row.get(0);
+    raw(path)
+        .query_row("PRAGMA user_version", [], version)
+        .unwrap()
+}
+
+/// A database of version 1, changed by `statements`.
+fn version_1(statements: &str) -> (TempDir, PathBuf) {
+    let (dir, path) = temp();
+    fs::write(&path, DATABASE_V1).unwrap();
+    sql(&path, statements);
+    (dir, path)
+}
+
+/// `kind`, `id`, `position` and `body` of every record.
+fn records(path: &Path) -> Vec<(String, String, i64, String)> {
+    let conn = raw(path);
+    let mut statement = conn
+        .prepare("SELECT * FROM record ORDER BY kind, id")
+        .unwrap();
+    let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
+    let rows = statement.query_map([], row).unwrap();
+    rows.map(Result::unwrap).collect()
+}
 
 #[test]
-#[ignore = "Task 3 reads version 1 again"]
 fn a_database_of_version_1_opens_for_good() {
-    let (_dir, path) = temp();
-    fs::write(&path, DATABASE_V1).unwrap();
+    let (dir, path) = version_1("");
+    let before = records(&path);
     let mut store = open(&path);
     assert_eq!(store.load().unwrap(), v1::data());
+    assert_eq!(version(&path), 2);
+    // The backup changed with it.
+    assert_eq!(both(&store, &path), (v1::data(), Some(previous_v1())));
+    // No record is lost, nor written again without need.
+    let after = records(&path);
+    assert_eq!(before.len(), after.len());
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(
+            (&before.0, &before.1, before.2),
+            (&after.0, &after.1, after.2)
+        );
+        let changes = ["cash_game", "elimination"].contains(&before.0.as_str());
+        assert_eq!(before.3 != after.3, changes, "{}", before.0);
+    }
+    assert_eq!(files(&dir), ["poker.db"]);
     // It can be changed, and its backup restored, there and back.
     let changed = apply(&mut store, add_player(9, "Zoe"));
     assert_eq!(restore(&mut store).unwrap().data, previous_v1());
     assert_eq!(restore(&mut store).unwrap().data, changed);
+    drop(store);
+    assert_eq!(open(&path).load().unwrap(), changed);
+}
+
+#[test]
+fn a_database_of_version_2_opens_for_good() {
+    let (_dir, path) = temp();
+    fs::write(&path, DATABASE_V2).unwrap();
+    let mut store = open(&path);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        DATABASE_V2,
+        "opening changes nothing"
+    );
+    assert_eq!(both(&store, &path), (v2::data(), Some(v1::data())));
+    let changed = apply(&mut store, add_player(9, "Zoe"));
+    assert_eq!(restore(&mut store).unwrap().data, v1::data());
+    assert_eq!(restore(&mut store).unwrap().data, changed);
+}
+
+/// The games of the backup have the fields of version 1 too.
+#[test]
+fn a_backup_of_version_1_with_games_is_changed_too() {
+    let (_dir, path) = version_1("");
+    let file: serde_json::Value =
+        serde_json::from_str(include_str!("../../core/tests/data/export-v1.json")).unwrap();
+    raw(&path)
+        .execute("UPDATE backup SET body = ?1", [file["data"].to_string()])
+        .unwrap();
+    let mut store = open(&path);
+    assert_eq!(both(&store, &path), (v1::data(), Some(v1::data())));
+    assert_eq!(restore(&mut store).unwrap().data, v1::data());
+}
+
+/// Each makes the change fail, the last ones at its very end.
+#[test]
+fn a_change_to_version_2_that_fails_leaves_version_1_complete() {
+    for (fail, undo) in [
+        (
+            "CREATE TRIGGER fail BEFORE UPDATE ON record WHEN new.kind = 'elimination'
+             BEGIN SELECT RAISE(ABORT, 'no'); END;",
+            "DROP TRIGGER fail",
+        ),
+        (
+            "CREATE TRIGGER fail BEFORE INSERT ON backup
+             BEGIN SELECT RAISE(ABORT, 'no'); END;",
+            "DROP TRIGGER fail",
+        ),
+    ] {
+        let (dir, path) = version_1(fail);
+        let before = snapshot(&dir);
+        let mut store = open(&path);
+        // The history can be seen, but nothing is saved in an old database.
+        assert_eq!(store.load().unwrap(), v1::data());
+        assert_eq!(
+            store.preview_restore().unwrap().previous,
+            summarize(&previous_v1())
+        );
+        let result = store.apply(add_player(9, "Zoe"), 0);
+        assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+        let result = store.replace_all(&sample());
+        assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+        assert!(restore(&mut store).is_err());
+        assert!(snapshot(&dir) == before);
+
+        // The next change tries again, and so does the next start.
+        sql(&path, undo);
+        let old = fs::read(&path).unwrap();
+        let changed = apply(&mut store, add_player(9, "Zoe"));
+        assert_eq!(changed.players.len(), v1::data().players.len() + 1);
+        assert_eq!((version(&path), store.load().unwrap()), (2, changed));
+        drop(store);
+        fs::write(&path, old).unwrap();
+        assert_eq!(open(&path).load().unwrap(), v1::data());
+        assert_eq!(version(&path), 2);
+    }
+}
+
+const DAMAGE: [&str; 6] = [
+    "UPDATE record SET body = 'nonsense' WHERE kind = 'player' AND position = 1",
+    "UPDATE record SET body = replace(body, '\"paid\"', '\"payd\"') WHERE kind = 'cash_game'",
+    "UPDATE record SET body = replace(body, '\"closed\"', '\"handovers\":[],\"closed\"')
+     WHERE kind = 'cash_game' AND position = 1",
+    "UPDATE record SET body = '{}' WHERE kind = 'elimination' AND position = 2",
+    "UPDATE record SET id = 'other' WHERE kind = 'cash_game' AND position = 0",
+    "DELETE FROM record WHERE kind = 'settings'",
+];
+
+#[test]
+fn a_damaged_database_of_version_1_is_left_as_it_is() {
+    for damage in DAMAGE {
+        let (dir, path) = version_1(damage);
+        let before = snapshot(&dir);
+        let mut store = open(&path);
+        assert_damaged(store.load());
+        assert_damaged(store.apply(add_player(9, "Zoe"), 0));
+        assert_damaged(store.replace_all(&sample()));
+        assert!(snapshot(&dir) == before, "{damage}");
+
+        // Its backup, of version 1 too, can be restored.
+        let preview = store.preview_restore().unwrap();
+        assert_eq!(preview.previous, summarize(&previous_v1()));
+        assert_eq!(preview.current, None);
+        assert!(snapshot(&dir) == before, "{damage}");
+        let replaced = restore(&mut store).unwrap();
+        assert_eq!((replaced.data, replaced.has_backup), (previous_v1(), false));
+        assert_eq!(files(&dir), ["poker.db", "unreadable-77.db"]);
+        let copy = fs::read(dir.path().join("unreadable-77.db")).unwrap();
+        assert!(copy == before[0].1);
+        apply(&mut store, add_player(9, "Zoe"));
+        drop(store);
+        assert_eq!(version(&path), 2);
+        assert_eq!(open(&path).load().unwrap().players.len(), 5);
+    }
+}
+
+#[test]
+fn a_damaged_backup_of_version_1_does_not_stop_the_change() {
+    for damage in ["", "nonsense", "{}", "[]"] {
+        let (dir, path) = version_1(&format!("UPDATE backup SET body = '{damage}'"));
+        let mut store = open(&path);
+        assert_eq!(store.load().unwrap(), v1::data());
+        assert_eq!((version(&path), backup_body(&path).as_str()), (2, damage));
+        // It is still there, and still can't be restored.
+        assert!(store.has_backup().unwrap());
+        let before = snapshot(&dir);
+        let result = store.preview_restore();
+        assert!(matches!(result, Err(StoreError::DamagedBackup(_))));
+        let result = store.restore(0, 0);
+        assert!(matches!(result, Err(StoreError::DamagedBackup(_))));
+        assert!(snapshot(&dir) == before);
+        apply(&mut store, add_player(9, "Zoe"));
+    }
+    // Nor does having none.
+    let (_dir, path) = version_1("DELETE FROM backup");
+    let store = open(&path);
+    assert_eq!(both(&store, &path), (v1::data(), None));
+    assert_eq!(version(&path), 2);
+}
+
+#[test]
+fn a_corrupt_page_of_version_1_harms_only_the_data_or_the_backup() {
+    // The page of the records, and that of the backup.
+    for table in ["record", "backup"] {
+        let (_dir, path) = version_1("");
+        let query = format!("SELECT rootpage FROM sqlite_schema WHERE name = '{table}'");
+        let root: i64 = raw(&path).query_row(&query, [], |row| row.get(0)).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        let page = 4096;
+        let root = usize::try_from(root).unwrap();
+        bytes[(root - 1) * page..root * page].fill(0xAA);
+        fs::write(&path, &bytes).unwrap();
+        let mut store = open(&path);
+        if table == "record" {
+            assert!(store.load().is_err());
+            assert!(fs::read(&path).unwrap() == bytes);
+            assert_eq!(restore(&mut store).unwrap().data, previous_v1());
+        } else {
+            assert_eq!(store.load().unwrap(), v1::data());
+            assert_eq!(version(&path), 2);
+            assert!(store.preview_restore().is_err());
+            apply(&mut store, add_player(9, "Zoe"));
+        }
+    }
+}
+
+#[test]
+fn a_log_or_journal_of_version_1_is_recovered_before_the_change() {
+    let (dir, path) = version_1("");
+    let conn = raw(&path);
+    conn.execute_batch(
+        "PRAGMA journal_mode = wal;
+         UPDATE record SET body = replace(body, 'Dani', 'Dana') WHERE kind = 'player'",
+    )
+    .unwrap();
+    abandon(conn);
+    let store = open(&path);
+    assert_eq!(names(&store.load().unwrap())[3], "Dana");
+    assert_eq!((version(&path), files(&dir)), (2, vec!["poker.db".into()]));
+
+    let (_source, path) = version_1("");
+    let (dir, path) = crashed_during(&path, "DELETE FROM record");
+    let store = open(&path);
+    assert_eq!(both(&store, &path), (v1::data(), Some(previous_v1())));
+    assert_eq!((version(&path), files(&dir)), (2, vec!["poker.db".into()]));
+}
+
+#[test]
+fn a_process_killed_during_the_change_leaves_version_1_complete() {
+    // After the games were changed, when the backup is written.
+    let (dir, path) =
+        version_1("CREATE TRIGGER stop AFTER INSERT ON backup BEGIN SELECT stall(); END;");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["crash_child_stalls", "--exact", "--nocapture"])
+        .env(STALL_DB, &path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let stalled = lines.any(|line| line.unwrap().contains(STALLED));
+    let journal = dir.path().join("poker.db-journal").exists();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(stalled && journal, "the child never reached the change");
+
+    assert_eq!(version(&path), 1);
+    sql(&path, "DROP TRIGGER stop");
+    let store = open(&path);
+    assert_eq!(both(&store, &path), (v1::data(), Some(previous_v1())));
+    assert_eq!(version(&path), 2);
 }

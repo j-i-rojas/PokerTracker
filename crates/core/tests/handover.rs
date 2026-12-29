@@ -948,6 +948,11 @@ fn random_nights_always_balance() {
             }
             move_money(&mut hands, before.game(), t.game(), &action);
             check_money(t.game(), &hands, &context);
+            assert_eq!(validate(&t.data), Ok(()), "{context}");
+            if step % 20 == 0 {
+                let read = from_export(&to_export(&t.data, 0));
+                assert_eq!(read.as_ref(), Ok(&t.data), "{context}");
+            }
             longest = longest.max(t.game().handovers.len());
             match action {
                 Action::HandOverBank {

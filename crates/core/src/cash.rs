@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use crate::{
     AppData, BuyIn, CashGame, CashOut, Cents, ChipKind, Id, MAX_CHIP_COUNT, MAX_NAME_CHARS,
     MAX_POT, RuleError, Seat,
-    action::check_date,
+    action::{check_date, check_time},
     handover::locked,
     money::{check_buy_in, take_chip_set},
 };
@@ -260,13 +260,21 @@ pub(crate) fn total(amounts: impl Iterator<Item = Cents>) -> Cents {
 }
 
 fn total_in(seat: &Seat) -> Cents {
-    total(seat.buy_ins.iter().map(|buy_in| buy_in.amount))
+    bought_in(&seat.buy_ins)
+}
+
+pub(crate) fn bought_in(buy_ins: &[BuyIn]) -> Cents {
+    total(buy_ins.iter().map(|buy_in| buy_in.amount))
 }
 
 /// The value of all the player's cash-outs.
 pub(crate) fn cashed_out(game: &CashGame, seat: &Seat) -> Cents {
-    let cash_outs = seat.cash_outs.iter();
-    total(cash_outs.map(|cash_out| chips_value(&game.chip_set, &cash_out.counts)))
+    value_of(game, &seat.cash_outs)
+}
+
+pub(crate) fn value_of(game: &CashGame, cash_outs: &[CashOut]) -> Cents {
+    let values = cash_outs.iter();
+    total(values.map(|cash_out| chips_value(&game.chip_set, &cash_out.counts)))
 }
 
 /// The value of the player's final count. Zero without one.
@@ -339,7 +347,7 @@ pub(crate) fn check_leaving(
 }
 
 /// `on_table` is what a change would leave on the table.
-fn check_left_table(on_table: Cents) -> Result<(), RuleError> {
+pub(crate) fn check_left_table(on_table: Cents) -> Result<(), RuleError> {
     if on_table < 0 {
         return Err(RuleError::MoreThanOnTable { over: -on_table });
     }
@@ -378,10 +386,33 @@ pub(crate) fn check_count(seat: &Seat, colors: usize, counts: &[u32]) -> Result<
     if !seat.in_play() {
         return Err(RuleError::NotInPlay);
     }
+    check_chips(colors, counts)
+}
+
+fn check_chips(colors: usize, counts: &[u32]) -> Result<(), RuleError> {
     if counts.len() != colors || counts.iter().any(|&count| count > MAX_CHIP_COUNT) {
         return Err(RuleError::BadCount);
     }
     Ok(())
+}
+
+/// Checks the cash-outs of an imported `game`, except for their IDs. The order in
+/// which different players left isn't known, and one who bought in before may have
+/// had it deleted since, so only what is on the table now counts.
+pub(crate) fn check_cash_outs(game: &CashGame) -> Result<(), RuleError> {
+    for seat in &game.seats {
+        let mut before = 0;
+        for cash_out in &seat.cash_outs {
+            // Each needs a buy-in newer than the one before.
+            if cash_out.buy_ins <= before || cash_out.buy_ins > seat.buy_ins.len() {
+                return Err(RuleError::NotInPlay);
+            }
+            before = cash_out.buy_ins;
+            check_chips(game.chip_set.len(), &cash_out.counts)?;
+            check_time(cash_out.at_ms)?;
+        }
+    }
+    check_left_table(on_table(game))
 }
 
 fn add_seat(game: &mut CashGame, player: Id) -> Result<(), RuleError> {

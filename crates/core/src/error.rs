@@ -87,6 +87,8 @@ pub enum RuleError {
     BadTime,
     /// A timer in a state no action leads to.
     BadTimer,
+    /// A handover of the bank that doesn't match the rest of the game.
+    BadHandover,
 }
 
 /// Why a command of the app failed.

@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[path = "data/v1.rs"]
 mod v1;
+#[path = "data/v2.rs"]
+mod v2;
 
 const ANA: u128 = 1;
 const BETO: u128 = 2;
@@ -254,11 +256,11 @@ fn the_file_names_the_app_its_version_and_the_time() {
     let text = export(&sample());
     assert!(
         text.starts_with(
-            r#"{"app":"poker-tracker","format_version":1,"exported_at_ms":1234,"data":{"#
+            r#"{"app":"poker-tracker","format_version":2,"exported_at_ms":1234,"data":{"#
         ),
         "{text}"
     );
-    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(FORMAT_VERSION, 2);
     assert_eq!(export(&sample()), text);
 }
 
@@ -300,10 +302,10 @@ fn refuses_files_that_are_not_ours() {
         format!("{text} {{}}"),
         changed("poker-tracker", "Poker-Tracker"),
         changed(r#""app":"poker-tracker","#, ""),
-        changed(r#""format_version":1,"#, ""),
-        changed(r#""format_version":1"#, r#""format_version":0"#),
-        changed(r#""format_version":1"#, r#""format_version":-1"#),
-        changed(r#""format_version":1"#, r#""format_version":"1""#),
+        changed(r#""format_version":2,"#, ""),
+        changed(r#""format_version":2"#, r#""format_version":0"#),
+        changed(r#""format_version":2"#, r#""format_version":-1"#),
+        changed(r#""format_version":2"#, r#""format_version":"1""#),
         changed(r#""data":"#, r#""dato":"#),
         changed(r#""players":["#, r#""people":["#),
         changed(r#""value":100}"#, r#""value":100.0}"#),
@@ -319,10 +321,10 @@ fn refuses_files_that_are_not_ours() {
 #[test]
 fn reports_a_newer_version_without_reading_its_data() {
     for data in [r#"{"players":3}"#, "7", "null"] {
-        let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{data}}}"#);
+        let text = format!(r#"{{"app":"poker-tracker","format_version":3,"data":{data}}}"#);
         assert_eq!(
             from_export(&text),
-            Err(ImportError::NewerVersion { found: 2 })
+            Err(ImportError::NewerVersion { found: 3 })
         );
     }
     assert_eq!(
@@ -330,10 +332,10 @@ fn reports_a_newer_version_without_reading_its_data() {
         Err(ImportError::NewerVersion { found: 7 })
     );
     let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
-    let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{deep}}}"#);
+    let text = format!(r#"{{"app":"poker-tracker","format_version":3,"data":{deep}}}"#);
     assert_eq!(
         from_export(&text),
-        Err(ImportError::NewerVersion { found: 2 })
+        Err(ImportError::NewerVersion { found: 3 })
     );
     assert_eq!(from_export(&deep), Err(ImportError::NotOurFile));
 }
@@ -833,7 +835,14 @@ fn every_field() -> AppData {
             players: ids(&[BETO]),
         },
     );
+    data.players
+        .extend(v2::data().players.into_iter().map(|player| Player {
+            name: format!("Old {}", player.name),
+            ..player
+        }));
+    data.cash_games.extend(v2::data().cash_games.pop());
     let games = &data.cash_games;
+    let handovers = || games.iter().flat_map(|game| &game.handovers);
     let seats = || games.iter().flat_map(|game| &game.seats);
     let events = &data.eliminations;
     let entrants = || events.iter().flat_map(|event| &event.entrants);
@@ -842,6 +851,9 @@ fn every_field() -> AppData {
         assert!(games.iter().any(|game| game.tourney.is_some() == filled));
         assert!(seats().any(|seat| seat.count.is_some() == filled));
         assert!(seats().any(|seat| seat.sent.is_empty() != filled));
+        assert!(seats().any(|seat| seat.cash_outs.is_empty() != filled));
+        assert!(games.iter().any(|game| game.handovers.is_empty() != filled));
+        assert!(handovers().any(|handover| handover.cash_out.is_some() == filled));
         assert!(entrants().any(|entrant| entrant.prize_sent.is_empty() != filled));
         assert!(
             events
@@ -922,8 +934,18 @@ fn refuses_every_number_the_page_cannot_read() {
         field_names(&numbers),
         [
             "/data/cash_games/chip_set/value",
+            "/data/cash_games/handovers/amount",
+            "/data/cash_games/handovers/at_ms",
+            "/data/cash_games/handovers/before/buy_ins",
+            "/data/cash_games/handovers/before/cash_outs",
+            "/data/cash_games/handovers/before/sent",
+            "/data/cash_games/handovers/from_sent",
+            "/data/cash_games/handovers/kept",
             "/data/cash_games/seats/buy_ins/amount",
             "/data/cash_games/seats/buy_ins/at_ms",
+            "/data/cash_games/seats/cash_outs/at_ms",
+            "/data/cash_games/seats/cash_outs/buy_ins",
+            "/data/cash_games/seats/cash_outs/counts",
             "/data/cash_games/seats/count",
             "/data/cash_games/seats/sent",
             "/data/cash_games/usual_buy_in",
@@ -1067,6 +1089,10 @@ fn refuses_a_file_missing_any_key_we_write() {
         "sent",
         "prize_sent",
         "cash_outs",
+        "handovers",
+        "cash_out",
+        "from_sent",
+        "before",
         "running_since",
         "theme",
         "at_ms",
@@ -1819,7 +1845,8 @@ fn generated_actions_never_leave_invalid_data() {
         accepted[wanted] += 1;
         total += 1;
         assert_eq!(validate(&data), Ok(()), "step {step}: {action:?}");
-        if total % 100 == 0 {
+        // Always after what only cash-outs and handovers do.
+        if total % 100 == 0 || matches!(wanted, 37 | 38 | 41 | 42) {
             let text = export(&data);
             assert_eq!(from_export(&text).as_ref(), Ok(&data));
             let too_large = |value: &Value| {
@@ -1923,7 +1950,12 @@ fn import(text: &str) -> Result<AppData, ImportError> {
 
 #[test]
 fn a_cut_or_corrupted_file_never_panics_or_passes_unsound() {
-    let text = export(&sample());
+    let mut data = every_field();
+    data.players.iter_mut().for_each(|player| {
+        player.name.retain(|c| c.is_ascii());
+        player.name = player.name.trim().to_string();
+    });
+    let text = export(&data);
     assert!(text.is_ascii());
     for end in 0..text.len() {
         assert_eq!(import(&text[..end]), Err(ImportError::NotOurFile));
@@ -2025,22 +2057,103 @@ fn data_is_empty_without_players_and_games() {
 
 /// A file that a friend may have exported with the first release.
 const EXPORT_V1: &str = include_str!("data/export-v1.json");
+/// The same of version 2.
+const EXPORT_V2: &str = include_str!("data/export-v2.json");
 
 #[test]
-#[ignore = "Task 3 reads version 1 again"]
 fn a_file_of_version_1_is_read_for_good() {
-    assert_eq!(from_export(EXPORT_V1), Ok(v1::data()));
+    let data = from_export(EXPORT_V1).unwrap();
+    assert_eq!(data, v1::data());
+    let games = &data.cash_games;
+    assert!(games.iter().all(|game| game.handovers.is_empty()));
+    let seats = || games.iter().flat_map(|game| &game.seats);
+    assert!(seats().all(|seat| seat.cash_outs.is_empty()));
+    let sent: Vec<&[Cents]> = seats().map(|seat| seat.sent.as_slice()).collect();
+    assert_eq!(sent, [&[][..], &[800_000], &[1_200_050], &[], &[]]);
+    assert_eq!(data.eliminations[2].entrants[1].prize_sent, [1_400_000]);
+    // And exported again as a file of today.
+    assert_eq!(from_export(&export(&data)), Ok(data));
+}
+
+#[test]
+fn a_file_of_version_2_is_read_for_good() {
+    assert_eq!(from_export(EXPORT_V2), Ok(v2::data()));
 }
 
 /// Fails when the format changes. Then don't change the file: raise
 /// `FORMAT_VERSION`, whose comment says why, and leave this for the versions before.
 #[test]
-#[ignore = "Task 3 reads version 1 again"]
-fn version_1_is_still_written_the_same() {
-    if FORMAT_VERSION == 1 {
+fn version_2_is_still_written_the_same() {
+    if FORMAT_VERSION == 2 {
         assert_eq!(
-            to_export(&v1::data(), 1_798_400_000_123),
-            EXPORT_V1.trim_end()
+            to_export(&v2::data(), 1_798_400_000_123),
+            EXPORT_V2.trim_end()
         );
+    }
+}
+
+/// The types that read version 1 have exactly its fields.
+#[test]
+fn version_1_is_read_with_the_fields_it_had() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    let data: poker_core::v1::AppData = serde_json::from_value(file["data"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&data).unwrap(), file["data"]);
+}
+
+#[test]
+fn refuses_a_file_of_version_1_with_fields_of_version_2() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    for (path, field) in [
+        ("/data/cash_games/0", "handovers"),
+        ("/data/cash_games/1/seats/1", "cash_outs"),
+        ("/data/cash_games/0/seats/2", "sent"),
+        ("/data/eliminations/2/entrants/0", "prize_sent"),
+    ] {
+        let mut changed = file.clone();
+        let record = changed.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        record.insert(field.into(), json!([]));
+        assert_eq!(
+            from_export(&changed.to_string()),
+            Err(ImportError::NotOurFile),
+            "{path}/{field}"
+        );
+    }
+    // A field that no version has is ignored, as in any file.
+    let mut changed = file.clone();
+    changed["data"]["cash_games"][0]["note"] = json!([1]);
+    changed["data"]["cash_games"][0]["seats"][0]["note"] = json!(null);
+    assert_eq!(from_export(&changed.to_string()), Ok(v1::data()));
+
+    // Neither version is read as the other.
+    let as_version = |text: &str, from: u32, to: u32| {
+        let (from, to) = [from, to].map(|n| format!("\"format_version\":{n}")).into();
+        from_export(&text.replacen(&from, &to, 1))
+    };
+    let not_ours = Err(ImportError::NotOurFile);
+    assert_eq!(as_version(EXPORT_V1, 1, 2), not_ours);
+    assert_eq!(as_version(EXPORT_V2, 2, 1), not_ours);
+}
+
+#[test]
+fn version_1_is_checked_as_strictly_as_today() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    let mut paths = Vec::new();
+    objects(&file, String::new(), &mut paths);
+    for path in &paths {
+        for key in file.pointer(path).unwrap().as_object().unwrap().keys() {
+            let mut other = file.clone();
+            let fields = other.pointer_mut(path).unwrap().as_object_mut().unwrap();
+            fields.remove(key);
+            let result = from_export(&other.to_string());
+            assert_eq!(result, Err(ImportError::NotOurFile), "{path}/{key}");
+        }
+    }
+    let twice = EXPORT_V1.replacen(r#""paid":800000"#, r#""paid":800000,"paid":null"#, 1);
+    assert_ne!(twice, EXPORT_V1);
+    assert_eq!(from_export(&twice), Err(ImportError::NotOurFile));
+    for paid in [0, -1, MAX_POT + 1] {
+        let changed = EXPORT_V1.replacen(r#""paid":800000"#, &format!(r#""paid":{paid}"#), 1);
+        let error = ImportError::Damaged(RuleError::BadPaidTick);
+        assert_eq!(from_export(&changed), Err(error), "{paid}");
     }
 }

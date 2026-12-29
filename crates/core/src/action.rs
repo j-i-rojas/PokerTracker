@@ -402,6 +402,14 @@ pub(crate) fn check_date(date: NaiveDate) -> Result<(), RuleError> {
     Ok(())
 }
 
+/// Checks a stored time.
+pub(crate) fn check_time(at_ms: i64) -> Result<(), RuleError> {
+    if !(0..=MAX_TIME_MS).contains(&at_ms) {
+        return Err(RuleError::BadTime);
+    }
+    Ok(())
+}
+
 /// Settings as they are stored: checked, with the texts trimmed.
 pub(crate) fn take_settings(mut settings: Settings) -> Result<Settings, RuleError> {
     settings.chip_set = take_chip_set(settings.chip_set)?;

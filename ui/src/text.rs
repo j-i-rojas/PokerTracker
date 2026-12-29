@@ -1057,7 +1057,10 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::StillPlaying => {
             "More than one player is still in. Knock out the others first.".into()
         }
-        RuleError::BadPaidTick | RuleError::BadTime | RuleError::BadTimer => {
+        RuleError::BadPaidTick
+        | RuleError::BadTime
+        | RuleError::BadTimer
+        | RuleError::BadHandover => {
             "This doesn't match the rest of the data. Go back and try again.".into()
         }
     }

@@ -11,6 +11,7 @@ mod money;
 mod players;
 mod stats;
 mod transfer;
+pub mod v1;
 
 pub use action::{Action, check_settings};
 pub use cash::{
