@@ -103,7 +103,7 @@ pub fn Games() -> impl IntoView {
         })
     };
     view! {
-        <Screen section=Section::Cash title=text::GAMES nav=true>
+        <Screen section=Section::Cash title=text::GAMES main_place=true>
             {list}
             <Actions>
                 <Button on_click=move |_| choosing.set(true)>{text::NEW_GAME}</Button>

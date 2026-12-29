@@ -14,6 +14,11 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The version alone says which app this is: the PRE one has its own ID, name and
+// icon, so that it installs beside the stable one.
+val appVersion: String = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+val pre = "-pre." in appVersion
+
 // The signing key and its password are kept outside the repository. The path of
 // the key is relative to this file.
 val keyFolder = File(System.getProperty("user.home"), ".config/poker-tracker")
@@ -24,12 +29,14 @@ val keyProperties = Properties().apply {
     }
 }
 val keyFile = keyProperties.getProperty("storeFile")?.let { keyFolder.resolve(it) }
-val hasKey = keyFile?.exists() == true
+// Only `scripts/release.sh --unsigned` sets it. Then the key isn't used even if it is there.
+val unsigned = System.getenv("UNSIGNED_RELEASE") == "yes"
+val hasKey = !unsigned && keyFile?.exists() == true
 
 // Only when a release is really built, so that debug builds need no key.
 gradle.taskGraph.whenReady {
     val packages = Regex("(package|bundle|sign).*Release(Bundle)?")
-    if (!hasKey && allTasks.any { it.project == project && packages.matches(it.name) }) {
+    if (!hasKey && !unsigned && allTasks.any { it.project == project && packages.matches(it.name) }) {
         throw GradleException(file("../../../../scripts/no-signing-key.txt").readText())
     }
 }
@@ -40,10 +47,20 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "io.pokertracker.mobile"
+        if (pre) applicationIdSuffix = ".pre"
+        manifestPlaceholders["appName"] =
+            if (pre) "@string/app_name_pre" else "@string/app_name"
+        // Under the icon, where launchers cut a long name short.
+        manifestPlaceholders["launcherName"] =
+            if (pre) "@string/launcher_name_pre" else "@string/app_name"
+        manifestPlaceholders["appIcon"] =
+            if (pre) "@mipmap/ic_launcher_pre" else "@mipmap/ic_launcher"
+        manifestPlaceholders["appRoundIcon"] =
+            if (pre) "@mipmap/ic_launcher_pre_round" else "@mipmap/ic_launcher_round"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionName = appVersion
     }
     signingConfigs {
         if (hasKey) {

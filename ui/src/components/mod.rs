@@ -15,6 +15,7 @@ mod settle;
 mod sheet;
 mod split_editor;
 mod tick_row;
+mod update_notice;
 
 pub use amount::{Amount, Big};
 pub use button::{Button, ButtonKind};

@@ -2,6 +2,7 @@
 
 use chrono::NaiveDate;
 use poker_core::{Action, AppData, CommandError, ImportPreview, Replaced, RestorePreview};
+use poker_update::AppInfo;
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -68,6 +69,19 @@ pub async fn restore_backup(turn: u32) -> Result<Replaced, CommandError> {
         turn: u32,
     }
     call("restore_backup", &Args { turn }).await
+}
+
+pub async fn app_info() -> Result<AppInfo, CommandError> {
+    call("app_info", &()).await
+}
+
+/// Opens the address of a release's APK in the browser. Any other is refused.
+pub async fn open_link(url: String) -> Result<(), CommandError> {
+    #[derive(Serialize)]
+    struct Args {
+        url: String,
+    }
+    call("open_link", &Args { url }).await
 }
 
 async fn call<T: DeserializeOwned>(

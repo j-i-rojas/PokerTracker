@@ -1,0 +1,25 @@
+# What the Security action looks for in every commit, with gitleaks.
+# To accept a finding, add an `[[allowlists]]` with a `description` that says why it
+# is no secret, as narrow as possible.
+
+[extend]
+useDefault = true
+
+# The key itself isn't text, so the action looks for its file name instead.
+[[rules]]
+id = "signing-key-properties"
+description = "How to open the signing key of the app"
+path = '''(^|/)key(store)?\.properties$'''
+
+[[rules]]
+id = "signing-key-password"
+description = "The password of the signing key"
+regex = '''(?im)\b(?:store|key)Password[ \t]*=[ \t]*(\S.{3,}?)\s*$'''
+secretGroup = 1
+keywords = ["storepassword", "keypassword"]
+
+[[rules.allowlists]]
+description = "Gradle reads the password from the file outside the repository"
+paths = ['''^src-tauri/gen/android/app/build\.gradle\.kts$''']
+regexes = ['''^(keyProperties\.getProperty\("storePassword"\)|storePassword)$''']
+condition = "AND"
