@@ -13,6 +13,11 @@ of Android System WebView, the part of Android that shows the app. Only Android 
 has been tested, on an emulator with WebView 133. The app works without internet,
 and your data stays on your phone.
 
+**Who needs it.** Only the host: one person records the game for everyone. Two
+people's histories can't be combined, because importing a file replaces what the
+phone has. So agree on one record keeper, and if that changes, move the data as
+described below.
+
 **Install.** Open the file on the phone. Android warns about apps from outside
 the Play Store: follow its link to Settings, allow the app you opened the file
 with (such as Files or your browser) to install unknown apps, and go back.
@@ -41,6 +46,13 @@ Settings, tap Export data, and then Share file to send it somewhere else.
 4. There, open Settings, tap Import data, pick the file, check what is in it, and
    tap Import this file. It replaces whatever that phone had in the app.
 5. Check your games on the new phone before you remove anything from the old one.
+   From then on, record on one phone only.
+
+**Imported the wrong file?** The app keeps what the phone had before as the previous
+data. In Settings, tap Restore previous data: the two change places, and you can
+change them back the same way. Only one set is kept, so the next import replaces it,
+and the app warns you first. An app without players and games has nothing to keep.
+The previous data is on the phone too: it is no substitute for an exported file.
 
 ## Setup (Linux)
 
@@ -160,9 +172,10 @@ with real history.
    and refuses to install one lower than the phone has. So never go back, and keep
    the last two parts under 1000.
 2. Run `scripts/check.sh` and the end-to-end tests.
-3. Run `scripts/release.sh`. It needs Python 3. It builds the APK for all phones,
-   checks it, and prints its path, version and SHA-256. If a check fails, it leaves
-   no APK. It checks that:
+3. Commit the new version, with everything else that goes in the release.
+4. Run `scripts/release.sh`. It needs Python 3, and refuses to start with uncommitted
+   changes. It builds the APK for all phones, checks it, and prints its path, version,
+   SHA-256 and commit. If a check fails, it leaves no APK. It checks that:
 
    - it has the version of `tauri.conf.json`;
    - it is signed with the certificate that has this SHA-256 digest, because phones
@@ -176,7 +189,7 @@ with real history.
    - it runs on phones that need libraries aligned to 16 KB;
    - neither it nor the page inside it has your login name or folders in it.
 
-4. Try the update on one phone that has the previous release. **If that phone has real
+5. Try the update on one phone that has the previous release. **If that phone has real
    history, first export the data there,** and keep the file somewhere else: Android
    refuses to go back to the older version. Install the new one over it, look at your
    games, and only then send it to anyone, as `poker-tracker.apk`.

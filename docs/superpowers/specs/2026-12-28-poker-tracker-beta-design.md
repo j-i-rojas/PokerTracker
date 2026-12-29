@@ -63,7 +63,15 @@ Chips have different values (owner's requirement). A chip set lists each chip's 
 3. The game closes only when there is at least one buy-in, every player with a buy-in is confirmed as counted, and the difference is zero. There is no override: if a chip is truly lost, the group agrees whose count to adjust. This keeps every night's earnings summing to zero. **(call)**
 4. The payout list shows what the bank sends each player, with a "paid" tick for each. The bank's own share is shown as "keeps", not as a transfer. Zero payouts are omitted.
 
-A closed game can be reopened to fix a mistake, and leaves the statistics until closed again. Paid ticks stay only where the payout is unchanged. Deleting a game needs confirmation.
+A closed game can be reopened to fix a mistake, and leaves the statistics until closed again. Deleting a game needs confirmation, and also erases what was marked as sent.
+
+What was marked as sent is kept through any correction:
+
+- The app keeps the amount that was marked as sent to each player, not only a tick. A payout is ticked when exactly that amount was sent. The "sent" total is everything marked as sent, whatever the payouts are now.
+- A payout that differs from what was sent is unticked. Its row says what was marked as sent, and how much more to send or to ask back. If a later correction brings back the old payout, it is ticked again.
+- Ticking such a row means that it is settled: what was sent is now the payout. The older amount is forgotten, so the app asks first.
+- Someone who was sent money and now has no payout, or is now the bank, stays listed until settled. What the new bank got goes back to the bank's money.
+- A player with money marked as sent can't be removed from the game until that is settled.
 
 ### Money rules
 - Money is stored as whole cents and chip counts as whole numbers; never floating point.
@@ -85,7 +93,7 @@ A single event where players are knocked out until one is left. The owner asked 
 - Default prize split: 50% / 30% / 20%. The host can change the places and percentages until the event is closed. They must total 100%, with no more paid places than players.
 - When one player is left, the app shows the results. Closing locks them and shows the same payout list with paid ticks as a cash game. No chip count is needed.
 - Earnings = prize - buy-in. They count in the all-time leaderboard but not in a cash tourney.
-- Closed events can be reopened and deleted like cash games.
+- Closed events can be reopened and deleted like cash games. Prizes marked as sent follow the same rules as payouts, whether the knockout order or the split changes.
 
 ### Statistics
 Only closed cash games and elimination tourneys count. Leaderboards rank by earnings, then by fewer games played, then name. Each row shows earnings and games played. A player's page adds total in, total out, best night, worst night, and their list of games.
@@ -94,7 +102,12 @@ Only closed cash games and elimination tourneys count. Leaderboards rank by earn
 - Export writes all data to one versioned JSON file, `poker-tracker-YYYY-MM-DD.json`, where the user chooses. It can then be shared through any app.
 - Import replaces everything on the phone. Before confirming, it shows what is in the file and what will be replaced.
 - The file is fully checked first (format version, references, and the closing rules above). A bad or newer-format file is rejected with a clear reason and changes nothing.
-- Replacement is all or nothing. The previous data is kept as one backup, and Settings offers "Undo last import". **(call)**
+- Replacement is all or nothing. The previous data is kept as one backup, and Settings offers "Restore previous data". **(call)**
+- Restoring swaps the two: the backup becomes the current data and the current data becomes the backup, in one step. So it can be reversed the same way. The confirmation shows the totals of both.
+- Data without players and games never becomes the backup, and never replaces one. So a new phone has nothing to restore after its first import. Restoring over such data leaves no backup.
+- An import that replaces an existing backup warns that it will be gone for good.
+- A file with a number, time or date that the app could not read or add up later is refused. One game or event holds $10,000,000,000,000 at most, and dates go from year 1 to 9999.
+- If the current data can't be opened, the app offers the backup there too, unless the database is from a newer version. It first copies the unreadable database to another file on the phone, and restores nothing if that fails.
 
 ## Screens
 
