@@ -1,0 +1,60 @@
+# What `cargo deny check` accepts in the Rust dependencies. The Security action runs it.
+
+[graph]
+# What we build for, and the computers that test it. Tauri's parts for Windows and
+# macOS are never used.
+targets = [
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "i686-linux-android",
+    "x86_64-linux-android",
+    "wasm32-unknown-unknown",
+    "x86_64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+unused-ignored-advisory = "deny"
+# Every entry needs a reason why it can't affect the app. A vulnerability found later
+# in one of these gets an ID of its own, so it still fails.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no known vulnerability. Leptos uses it to write code while compiling, only from our own source, and nothing of it is in the app" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known vulnerability. The app uses only its plain calendar date, to read, write and compare days, and none of its time zones or clock. Every date is also checked to be in the years 1 to 9999" },
+]
+
+[licenses]
+# Permissive: they ask for no more than keeping their notice.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# The MPL asks to publish changes to the crate's own files, and lets the rest of the
+# app have any license. We change none of them. A new one has to be added by hand.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+]
+# Our own crates, which have the license in LICENSE.
+private = { ignore = true }
+
+[bans]
+# Common in Tauri's tree, and harmless.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

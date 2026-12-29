@@ -130,7 +130,7 @@ Run before every commit:
 scripts/check.sh
 ```
 
-It checks formatting, runs Clippy with warnings as errors (the UI for
+It tests the rules for pull requests, checks formatting, runs Clippy with warnings as errors (the UI for
 WebAssembly, the app for Android) and tests every crate but the app. The app
 crate is never built for the desktop, so it needs no webkit2gtk. A new crate
 goes in both `members` and `default-members` in `Cargo.toml`.
@@ -166,6 +166,52 @@ no answer.
 
 If a build can't find an icon or another resource that is there, delete
 `src-tauri/gen/android/app/build` and build again.
+
+## Changes
+
+Every change goes through pull requests, merged with merge commits:
+
+```
+any branch → dev → pre-release → main
+```
+
+`dev` takes any branch, also from a fork. `pre-release` takes only `dev`, and `main`
+only `pre-release`, both of this repository. Rulesets on GitHub enforce this for
+everyone, the owner too: no pushing straight to the three, and no merging until every
+check below passes. Never merge `pre-release` or `main` back into `dev`.
+
+The checks run on GitHub for each pull request, without the signing key:
+
+| Check | What it does |
+|---|---|
+| `Branch path` | The path above |
+| `Checks` | `scripts/check.sh` |
+| `Debug app` | Builds the debug app for emulators and phones. The run keeps it for 7 days, as `poker-tracker-debug` |
+| `Version` | For `main`, the version must be higher than the last stable release |
+| `Dependencies` | cargo-deny looks for known vulnerabilities, abandoned crates, licenses that don't fit ours and unknown sources; `npm audit` does it for the test dependencies |
+| `Secrets` | gitleaks looks for keys and passwords in every commit, and a search by name for key files |
+| `Workflows` | zizmor looks for unsafe settings in the actions. Medium and above fail |
+| `CodeQL` | Looks for risky code in Rust, JavaScript and the actions. Serious alerts block the merge |
+
+The last four are in `security.yml` and also run every week on `main`. The others are
+in `build.yml`.
+
+CodeQL doesn't cover Kotlin, because that needs a build. So changes to the app's one
+Kotlin file, `MainActivity.kt`, and to the Gradle scripts have to be read with care.
+Nor does it cover the shell and Python scripts.
+
+**When an audit finds something,** update or change the code. Accept a finding only if
+it can't affect the app, in the file of its tool and with the reason:
+
+- `deny.toml`: `ignore` for advisories, `allow` or `exceptions` for licenses.
+- `.gitleaks.toml`: an allowlist, as narrow as possible. For a real key that isn't
+  enough: it has to be replaced, because the history is public.
+- `.github/zizmor.yml`, which doesn't exist until it is needed.
+- For CodeQL, dismiss the alert on GitHub with the reason.
+
+The versions of the tools are in `scripts/ci/setup-android.sh` and the two workflows,
+each with its checksum, and actions are pinned to a commit. When you raise Trunk, the
+Tauri CLI or the NDK, change this file too; `scripts/check.sh` compares the first two.
 
 ## Release
 
