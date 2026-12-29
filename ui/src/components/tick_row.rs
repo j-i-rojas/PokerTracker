@@ -28,10 +28,10 @@ pub fn TickRow(
                 />
                 <span>
                     <b>{children()}</b>
-                    {note.run()}
+                    {move || note.run()}
                 </span>
             </span>
-            <span class="end">{end.run()}</span>
+            <span class="end">{move || end.run()}</span>
         </label>
     }
 }

@@ -882,6 +882,12 @@ const cases = {
     assert.ok(await box("Beto").isChecked());
     assert.deepEqual(await paid(), [null, 9_000, 12_000]);
     await see(corrected("$21,000", "$20,000", "$0", "$1,000"));
+    // Or the bank would send it again.
+    assert.deepEqual(await rows(), [
+      "Beto $9,000",
+      "Caro $12,000 was marked as sent. Ask for $1,000 back. $11,000",
+      "Ana keeps $10,000",
+    ]);
 
     // Caro's payout goes to zero, and Beto, who was paid, becomes the bank.
     const { id, seats } = await game();
@@ -933,6 +939,7 @@ const cases = {
     // What moved must not take the next tap: a plain tick needs no question.
     await box("Beto").click();
     await see("$0 of $8,000 sent");
+    assert.deepEqual(await rows(), ["Beto $8,000", "Ana keeps $22,000"]);
   },
 
   /** Someone with money marked as sent can't leave the game unnoticed. */

@@ -1113,6 +1113,7 @@ const cases = {
       await noSheet();
     }
     await see("$36,000 of $36,000 sent");
+    assert.equal(await page.getByText("was marked as sent").count(), 0, "all is settled");
 
     // Without a third prize, what Caro got has to come back.
     await button("Reopen tourney").click();
