@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Publishes the APK and its SHA-256 as a GitHub release. `publish.sh <folder>`
+# Publishes the APK and its SHA-256 as a GitHub release. `publish.sh <folder> <sum>`,
+# where the folder has the signed APK alone, and the sum is what its SHA-256 should be.
 # Users see it only at the last step, when GitHub has both files. If anything fails
 # before, there is only a draft, which the next try replaces.
 # Reads the GITHUB_ variables of the run, and GH_TOKEN.
 set -euo pipefail
-[[ $# == 1 ]] || { echo "Usage: $0 <folder with the APK>" >&2; exit 2; }
-folder=$(realpath "$1")
+[[ $# == 2 ]] || { echo "Usage: $0 <folder with the APK> <its SHA-256>" >&2; exit 2; }
+folder=$(realpath "$1") sum=$2
 cd "$(dirname "$0")"
 
 fail() {
@@ -19,9 +20,12 @@ export TAG=$tag
 api=repos/$GITHUB_REPOSITORY
 version=${tag#v}
 
-[[ $(ls -A "$folder") == "$apk"$'\n'"$apk.sha256" ]] || fail "$folder should have $apk and $apk.sha256, and nothing else"
-read -r sum _ <"$folder/$apk.sha256"
-[[ $(sha256sum <"$folder/$apk") == "$sum  -" ]] || fail "$apk has another SHA-256 than the one beside it"
+[[ $(ls -A "$folder") == "$apk" ]] || fail "$folder should have $apk, and nothing else"
+[[ $(sha256sum <"$folder/$apk") == "$sum  -" ]] || fail "$apk has another SHA-256 than the one that was checked"
+files=$(mktemp -d)
+trap 'rm -rf "$files"' EXIT
+cp "$folder/$apk" "$files/"
+echo "$sum  $apk" >"$files/$apk.sha256"
 
 if [[ $GITHUB_REF_NAME == main ]]; then
     title="Poker Tracker $version" pre=false mark=()
@@ -57,7 +61,7 @@ done
 # Without `--target`: GitHub refuses this token a release whose commit has other
 # workflows than `main`, unless its tag is there. So the tag is made below, and the
 # draft doesn't say yet which commit it is.
-gh release create "$tag" "$folder/$apk" "$folder/$apk.sha256" --repo "$GITHUB_REPOSITORY" \
+gh release create "$tag" "$files/$apk" "$files/$apk.sha256" --repo "$GITHUB_REPOSITORY" \
     --draft "${mark[@]}" --title "$title" --notes-file - <<<"$notes"
 
 # GitHub's list can be a little late.
@@ -69,14 +73,13 @@ done
 [[ $id =~ ^[0-9]+$ ]] || fail "there should be one draft of $tag, but there is: ${id:-none}"
 
 # What GitHub has is what was built.
-copy=$(mktemp)
-trap 'rm -f "$copy"' EXIT
+copy=$files/copy
 assets=$(gh api "$api/releases/$id" --jq '.assets | sort_by(.name)[] | "\(.id) \(.name) \(.state)"')
 [[ $(cut -d' ' -f2- <<<"$assets") == "$apk uploaded"$'\n'"$apk.sha256 uploaded" ]] ||
     fail "the draft should have $apk and $apk.sha256, but it has: $assets"
 while read -r asset file _; do
     gh api -H "Accept: application/octet-stream" "$api/releases/assets/$asset" </dev/null >"$copy"
-    cmp "$copy" "$folder/$file" || fail "GitHub has another $file than the one that was built"
+    cmp "$copy" "$files/$file" || fail "GitHub has another $file than the one that was built"
 done <<<"$assets"
 
 git -c credential.helper= -c credential.helper='!gh auth git-credential' \

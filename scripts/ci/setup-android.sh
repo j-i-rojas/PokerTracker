@@ -3,23 +3,12 @@
 # NDK, Trunk and the Tauri CLI. The machine already has the JDK and the Android SDK.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-: "${ANDROID_HOME:?}" "${JAVA_HOME_21_X64:?}" "${GITHUB_ENV:?}" "${RUNNER_TEMP:?}"
+: "${GITHUB_ENV:?}" "${RUNNER_TEMP:?}"
 
 # Reads rust-toolchain.toml.
 rustup toolchain install
 
-export JAVA_HOME=$JAVA_HOME_21_X64
-unset NDK_HOME
-. scripts/env.sh
-ndk=${NDK_HOME##*/}
-# It checks what it downloads, and does nothing if they are there. release.sh needs
-# those build tools.
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" "build-tools;36.0.0" < <(yes) >/dev/null
-grep -qxF "Pkg.Revision = $ndk" "$NDK_HOME/source.properties"
-{
-    echo "JAVA_HOME=$JAVA_HOME"
-    echo "NDK_HOME=$NDK_HOME"
-} >>"$GITHUB_ENV"
+scripts/ci/setup-sdk.sh
 
 github=https://github.com
 scripts/ci/download.sh \

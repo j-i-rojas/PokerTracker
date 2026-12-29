@@ -106,6 +106,32 @@ name="the plain commit went through dev too"
 git checkout -q dev; merge "$(git rev-parse pre-release^)"
 git checkout -q pre-release; merge dev; came 0 "came through dev"
 
+name="a merge that holds something else"
+restart
+git checkout -q dev; commit work
+git checkout -q pre-release; git merge -q --no-ff --no-commit dev >/dev/null
+echo stray >stray; git add stray; commit "merge dev"; came 1 "holds something else"
+git checkout -q dev; commit more
+git checkout -q pre-release; merge dev; came 1 "holds something else"
+git checkout -q main; merge pre-release; came 1 "holds something else"
+name="a merge in main that holds something else"
+restart
+git checkout -q dev; commit work
+git checkout -q pre-release; merge dev
+git checkout -q main; git merge -q --no-ff --no-commit pre-release >/dev/null
+echo stray >stray; git add stray; commit "merge pre-release"; came 1 "holds something else"
+name="files changed on both sides"
+restart
+echo dev >one; git add one; commit one
+git checkout -q pre-release; merge dev; came 0 "came through dev"
+name="a conflict"
+restart
+git checkout -q -B other; echo a >both; git add both; commit a
+git checkout -q dev; echo b >both; git add both; commit b
+git checkout -q pre-release; merge other
+git merge dev >/dev/null 2>&1 || true
+echo c >both; git add both; commit "merge dev"; came 1 "conflict"
+
 name="another branch's rule"
 expect 1 "no rule" "$here/came-through.sh" dev HEAD
 name="without the history of dev"
@@ -117,85 +143,85 @@ cd "$scratch/shallow"
 expect 1 "whole history" "$here/came-through.sh" pre-release HEAD
 cd "$here"
 
-# The key's files -----------------------------------------------------------
+# Signing --------------------------------------------------------------------
 
-# key <exit code> <words> <base64> <password> <alias>, in a home of its own.
-homes=0
+# key <exit code> <words> <base64> <password>, into a folder of its own
+keys=0
 key() {
-    homes=$((homes + 1))
-    home=$scratch/home$homes
-    mkdir "$home"
-    expect "$1" "$2" env HOME="$home" GITHUB_ACTIONS="${on_github-true}" \
-        KEYSTORE_BASE64="$3" KEYSTORE_PASSWORD="$4" KEY_ALIAS="$5" "$here/write-key.py"
+    keys=$((keys + 1))
+    folder=$scratch/key$keys
+    expect "$1" "$2" env KEYSTORE_BASE64="$3" KEYSTORE_PASSWORD="$4" "$here/write-key.py" "$folder"
 }
-folder=.config/poker-tracker
 { printf '\xfe\xed\xfe\xed'; head -c 3000 /dev/urandom; } >"$scratch/made-up.jks"
 made_up=$(base64 "$scratch/made-up.jks") # in lines, as base64 prints it
 
-cat >"$scratch/Read.java" <<'JAVA'
-import java.io.*;
-import java.nio.file.*;
-import java.util.*;
-
-/** Reads the file as Gradle does. Each argument is a file; a line for each value. */
-class Read {
-    public static void main(String[] files) throws IOException {
-        PrintStream out = new PrintStream(System.out, true, "UTF-8");
-        for (String file : files) {
-            Properties found = new Properties();
-            try (InputStream in = Files.newInputStream(Path.of(file))) { found.load(in); }
-            out.println(new TreeSet<>(found.stringPropertyNames()));
-            for (String name : List.of("storeFile", "storePassword", "keyAlias"))
-                out.println("[" + found.getProperty(name) + "]");
-        }
-    }
-}
-JAVA
-files=() wanted=
-while IFS= read -r value; do
-    name="the value [$value]"
-    key 0 "ready" "$made_up" "$value" "alias $value"
-    [[ $output != *"$value"* ]] || fail "$name is in the output: $output"
-    files+=("$home/$folder/keystore.properties")
-    wanted+="[keyAlias, storeFile, storePassword]"$'\n'"[release.jks]"$'\n'"[$value]"$'\n'"[alias $value]"$'\n'
-done <<'VALUES'
-plain-Value1
- leading space
-trailing space 
-back\slash \\ and \n \u0041
-ends in a backslash\
-#hash
-!mark
-:=a:b=c
-$HOME `id` $(id) "quoted" 'too' %s
-ñandú 🂡
-VALUES
-read_back=$("${JAVA_HOME:+$JAVA_HOME/bin/}java" "$scratch/Read.java" "${files[@]}")
-[[ $read_back == "${wanted%$'\n'}" ]] ||
-    fail "Java reads other values: $(diff <(echo "$wanted") <(echo "$read_back") || true)"
-cmp "$home/$folder/release.jks" "$scratch/made-up.jks" || fail "the key changed"
-modes=$(cd "$home/$folder" && stat -c '%a %n' . -- *)
-[[ $modes == $'700 .\n600 keystore.properties\n600 release.jks' ]] || fail "others can read the key: $modes"
+name="a password with everything"
+password=' p#a:s=s\w!"$x`id` %s'"'"' \'
+key 0 "ready" "$made_up" "$password"
+[[ $output != *"$password"* ]] || fail "$name is in the output: $output"
+cmp "$folder/release.jks" "$scratch/made-up.jks" || fail "the key changed"
+[[ $(<"$folder/password") == "$password" ]] || fail "the password changed"
+modes=$(cd "$folder" && stat -c '%a %n' . -- *)
+[[ $modes == $'700 .\n600 password\n600 release.jks' ]] || fail "others can read the key: $modes"
+name="a key that is there already"
+expect 1 "already" env KEYSTORE_BASE64="$made_up" KEYSTORE_PASSWORD=other "$here/write-key.py" "$folder"
+[[ $(<"$folder/password") == "$password" ]] || fail "$name was replaced"
 
 name="a secret is missing"
-key 1 "KEYSTORE_BASE64" "" pass alias
-key 1 "KEYSTORE_PASSWORD" "$made_up" "" alias
-key 1 "KEY_ALIAS" "$made_up" pass ""
+key 1 "KEYSTORE_BASE64" "" pass
+key 1 "KEYSTORE_PASSWORD" "$made_up" ""
 name="not a key"
-key 1 "KEYSTORE_BASE64" "not base64!" pass alias
-key 1 "KEYSTORE_BASE64" "$(base64 <<<hello)" pass alias
+key 1 "KEYSTORE_BASE64" "not base64!" pass
+key 1 "KEYSTORE_BASE64" "$(base64 <<<hello)" pass
 name="a password of two lines"
-key 1 "KEYSTORE_PASSWORD" "$made_up" $'secret-one\nsecret-two' alias
+key 1 "KEYSTORE_PASSWORD" "$made_up" $'secret-one\nsecret-two'
 [[ $output != *secret-* ]] || fail "$name is in the output: $output"
-[[ ! -e $home/$folder ]] || fail "$name: something was written"
-name="not on GitHub"
-on_github='' key 1 "GitHub" "$made_up" pass alias
-name="a key that is there already"
-key 0 "ready" "$made_up" pass alias
-before=$(sha256sum "$home/$folder"/*)
-expect 1 "already" env HOME="$home" GITHUB_ACTIONS=true KEYSTORE_BASE64="$made_up" \
-    KEYSTORE_PASSWORD=other KEY_ALIAS=other "$here/write-key.py"
-[[ $(sha256sum "$home/$folder"/*) == "$before" ]] || fail "$name was replaced"
+[[ ! -e $folder ]] || fail "$name: something was written"
+
+# The SDK's two tools, which only say what they were asked.
+tools=$scratch/sdk/build-tools/36.0.0
+mkdir -p "$tools" "$scratch/keys"
+cat >"$tools/zipalign" <<'TOOL'
+#!/usr/bin/env bash
+echo "zipalign ${*:1:$#-2}" >>"$ASKED"
+cp "${@: -2:1}" "${@: -1}"
+TOOL
+cat >"$tools/apksigner" <<'TOOL'
+#!/usr/bin/env bash
+echo "apksigner $*" >>"$ASKED"
+echo signed >>"${@: -1}"
+[[ ! ${REFUSES:-} ]]
+TOOL
+chmod +x "$tools"/*
+# sign <exit code> <words> <sum> <file...>, the files that the build handed on
+sign() {
+    local code=$1 words=$2 sum=$3 file
+    shift 3
+    rm -rf "$scratch/unsigned" "$scratch/signed" "$scratch/asked" "$scratch/outputs"
+    mkdir "$scratch/unsigned"
+    for file; do echo app >"$scratch/unsigned/$file"; done
+    expect "$code" "$words" env ANDROID_HOME="$scratch/sdk" ASKED="$scratch/asked" \
+        GITHUB_OUTPUT="$scratch/outputs" \
+        "$here/sign-apk.sh" "$scratch/unsigned" "$sum" "$scratch/keys" "$scratch/signed"
+}
+sum=$(sha256sum <<<app | cut -d' ' -f1)
+name="signing"
+sign 0 "signed" "$sum" poker-tracker-pre.apk
+[[ $(<"$scratch/signed/poker-tracker-pre.apk") == $'app\nsigned' ]] || fail "$name: not what was handed on"
+[[ $(<"$scratch/outputs") == "sum=$(sha256sum <"$scratch/signed/poker-tracker-pre.apk" | cut -d' ' -f1)" ]] ||
+    fail "$name: the outputs are $(<"$scratch/outputs")"
+[[ $(cut -d' ' -f1 "$scratch/asked" | xargs) == "zipalign apksigner" ]] || fail "$name: ran $(<"$scratch/asked")"
+name="another file than was built"
+sign 1 "SHA-256" "${sum/[0-9]/x}" poker-tracker.apk
+sign 1 "SHA-256" "" poker-tracker.apk
+[[ ! -e $scratch/asked ]] || fail "$name: ran $(<"$scratch/asked")"
+name="not one APK"
+sign 1 "one APK" "$sum"
+sign 1 "one APK" "$sum" poker-tracker.apk more
+sign 1 "one APK" "$sum" other.apk
+name="the key doesn't open"
+REFUSES=yes sign 1 "" "$sum" poker-tracker.apk
+[[ ! -e $scratch/signed/poker-tracker.apk ]] || fail "$name: it left an APK"
 
 # The release ---------------------------------------------------------------
 
@@ -368,7 +394,7 @@ fresh() {
 # built <apk>: what the job before leaves.
 built() {
     echo "app $1" >"$scratch/files/$1"
-    (cd "$scratch/files" && sha256sum "$1" >"$1.sha256")
+    sum=$(sha256sum <"$scratch/files/$1" | cut -d' ' -f1)
 }
 # run <script> <branch> <exit code> <words> [arguments], as run number 14
 run() {
@@ -379,7 +405,7 @@ run() {
         GITHUB_REF_NAME="$branch" GITHUB_RUN_NUMBER=14 GH_TOKEN=made-up \
         "$scratch/work/scripts/ci/$script" "$@"
 }
-publish() { run publish.sh "$1" "$2" "$3" "$scratch/files"; }
+publish() { run publish.sh "$1" "$2" "$3" "$scratch/files" "$sum"; }
 # is <jq condition>: about the releases there are now
 is() { jq -e "$1" "$scratch/state/releases.json" >/dev/null || fail "$name: not $1: $(<"$scratch/state/releases.json")"; }
 did() { [[ $(xargs <"$scratch/state/log") == "$1" ]] || fail "$name: did $(<"$scratch/state/log")"; }
@@ -397,7 +423,6 @@ did "create v0.2.0 publish v0.2.0"
 is 'length == 1 and (.[0] | .tag_name == "v0.2.0" and .latest and (.draft or .prerelease | not))'
 is '.[0].assets | map(.name) == ["poker-tracker.apk", "poker-tracker.apk.sha256"]'
 is '.[0].name == "Poker Tracker 0.2.0" and (.[0].body | contains("break") | not)'
-sum=$(cut -d' ' -f1 "$scratch/files/poker-tracker.apk.sha256")
 is ".[0].body | contains(\"$sum\") and contains(\"Your data stays\")"
 [[ $(git --git-dir "$server" rev-parse refs/tags/v0.2.0) == "$sha" ]] || fail "$name: the tag is on another commit"
 name="stable, run again"
@@ -419,24 +444,24 @@ publish main 0 "v0.2.0"
 for script in check-tag.sh publish.sh; do
     name="$script, published already"
     fresh "[$(published v0.2.0 false)]"; built poker-tracker.apk
-    run "$script" main 1 "raise the version" "$scratch/files"
+    run "$script" main 1 "raise the version" "$scratch/files" "$sum"
     name="$script, a newer one is published"
     fresh "[$(published v0.3.0 false), $(published v0.1.0 false)]"; built poker-tracker.apk
-    run "$script" main 1 "not higher than 0.3.0" "$scratch/files"
+    run "$script" main 1 "not higher than 0.3.0" "$scratch/files" "$sum"
     name="$script, a tag of another commit"
     fresh; built poker-tracker.apk
     tag v0.2.0 "$older"
-    run "$script" main 1 "another commit" "$scratch/files"
+    run "$script" main 1 "another commit" "$scratch/files" "$sum"
     for FAILS in list tags; do
         export FAILS
         name="$script, no answer about $FAILS"
         fresh; built poker-tracker.apk
-        run "$script" main 1 "no answer" "$scratch/files"
+        run "$script" main 1 "no answer" "$scratch/files" "$sum"
         did ""
     done
     unset FAILS
     name="$script, another branch"
-    run "$script" dev 1 "nothing is published from dev" "$scratch/files"
+    run "$script" dev 1 "nothing is published from dev" "$scratch/files" "$sum"
 done
 name="nothing in the way"
 fresh "[$(published v0.1.0 false)]"

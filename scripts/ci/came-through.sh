@@ -14,16 +14,21 @@ refuse() {
 again="Nothing is published from $branch until that change has gone through dev as well."
 
 # through <commit> <branch> <source>: from that commit back to where the branch left its
-# source, everything is a merge of the source. Not only the last one: what was refused
+# source, everything is a merge of the source, and holds only what Git makes of the two.
+# Not only the last one: what was refused
 # before is still in the branch, and would go out with the next merge.
 through() {
-    local at=$1 parents
+    local at=$1 parents tree
     git rev-parse --verify --quiet "origin/$3^{commit}" >/dev/null || refuse "there is no origin/$3 here."
     while
         read -ra parents <<<"$(git show --no-patch --format=%P "$at")"
         [[ ${#parents[@]} == 2 ]] || refuse "$at in $2 is not a merge of $3. $again"
         git merge-base --is-ancestor "${parents[1]}" "origin/$3" ||
             refuse "$at in $2 merges ${parents[1]}, which isn't in $3. $again"
+        tree=$(git merge-tree --write-tree "${parents[@]}" 2>/dev/null) ||
+            refuse "$at in $2 is a merge with a conflict, which GitHub wouldn't make. $again"
+        [[ $tree == "$(git rev-parse "$at^{tree}")" ]] ||
+            refuse "$at in $2 holds something else than what it merges. $again"
         at=${parents[0]}
         ! git merge-base --is-ancestor "$at" "origin/$3"
     do :; done

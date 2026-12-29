@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the signing key's two files, which README.md describes, from the secrets that
-Deploy puts in the environment. Only for GitHub's machines."""
+"""Writes the signing key and its password from the secrets in the environment into a new
+folder, for sign-apk.sh. `write-key.py <folder>`"""
 
 import base64
 import os
@@ -14,19 +14,10 @@ def refuse(why):
 
 
 def secret(name):
-    value = os.environ.get(name, "")
+    value = os.environb.get(name.encode(), b"")
     if not value:
         refuse(f"the secret {name} is missing. It belongs in the environment `release`.")
     return value
-
-
-def line(name, value):
-    """Every letter by its number, so that none means something else to Java."""
-    try:
-        data = value.encode("utf-16-be")
-    except UnicodeEncodeError:
-        refuse(f"{name} is not UTF-8.")
-    return f"{name}=" + "".join(f"\\u{data[at:at + 2].hex()}" for at in range(0, len(data), 2)) + "\n"
 
 
 def write(path, data):
@@ -34,27 +25,22 @@ def write(path, data):
         file.write(data)
 
 
-if os.environ.get("GITHUB_ACTIONS") != "true":
-    refuse("this is only for GitHub's machines. README.md says how to bring the key to yours.")
-password, alias = secret("KEYSTORE_PASSWORD"), secret("KEY_ALIAS")
-for name, value in {"KEYSTORE_PASSWORD": password, "KEY_ALIAS": alias}.items():
-    if any(ord(letter) < 32 for letter in value):
-        refuse(f"{name} has a line break or another control character in it.")
+password = secret("KEYSTORE_PASSWORD")
+if any(byte < 32 for byte in password):
+    refuse("KEYSTORE_PASSWORD has a line break or another control character in it.")
 try:
-    key = base64.b64decode("".join(secret("KEYSTORE_BASE64").split()), validate=True)
+    key = base64.b64decode(b"".join(secret("KEYSTORE_BASE64").split()), validate=True)
 except ValueError:
     refuse("KEYSTORE_BASE64 is not base64.")
 # How the two kinds of key files begin, JKS and PKCS #12.
 if not key.startswith((b"\xfe\xed\xfe\xed", b"\x30")):
     refuse("KEYSTORE_BASE64 is not a key file.")
 
-folder = Path.home() / ".config" / "poker-tracker"
-folder.parent.mkdir(exist_ok=True)
+folder = Path(sys.argv[1])
 try:
     folder.mkdir(mode=0o700)
 except FileExistsError:
     refuse(f"{folder} is there already.")
 write(folder / "release.jks", key)
-properties = {"storeFile": "release.jks", "storePassword": password, "keyAlias": alias}
-write(folder / "keystore.properties", "".join(line(*item) for item in properties.items()).encode())
+write(folder / "password", password)
 print("The signing key is ready.")

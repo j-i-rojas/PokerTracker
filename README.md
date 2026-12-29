@@ -310,13 +310,21 @@ Before Deploy touches the signing key, it runs `scripts/check.sh` again and refu
 
 - what didn't come through `dev`, and for `main` also through `pre-release`. This looks at
   every merge in the branch, because what was refused once would go out with the next one.
+  Each must hold only what Git makes of the two sides, without a conflict.
   To get out of that, take those same commits through `dev` too, and undo there what you
   don't want;
 - a version that is published already or, for stable, isn't higher than the last.
 
-Then `scripts/release.sh` builds and checks the app. Another job, without the key, uploads
-the APK and its SHA-256 to a draft, compares them with what was built, and only then
-publishes. If anything fails, users see nothing: run the failed jobs again, which replaces
+Then one job after another, each on a new machine:
+
+| Job | What it does | Signing key |
+|---|---|---|
+| Unsigned app | `scripts/release.sh --unsigned` builds the app, with all the code from outside that this takes | No |
+| Signed app | `zipalign` and `apksigner` sign it. Nothing else runs there | **Yes** |
+| Check the signed app | `scripts/check-apk.sh`, the same checks as when you build by hand | No |
+| Publish | Uploads the APK and its SHA-256 to a draft, compares them with what was checked, and only then publishes. The only one that can change something on GitHub | No |
+
+Each checks the SHA-256 of what it gets. If anything fails, users see nothing: run the failed jobs again, which replaces
 the draft. If it says that GitHub didn't let it make the tag, make it by hand as it says,
 and run the job again. A bad release can't be taken back from phones that have it: publish
 a higher version.
@@ -331,8 +339,10 @@ The key is in the secrets of the GitHub environment `release`, which only `pre-r
 | Secret | What it is |
 |---|---|
 | `KEYSTORE_BASE64` | The file `release.jks`, in base64 |
-| `KEYSTORE_PASSWORD` | `storePassword` |
-| `KEY_ALIAS` | `keyAlias` |
+| `KEYSTORE_PASSWORD` | `storePassword`, as Java reads it: without the backslashes that the file may need |
+
+`keyAlias` isn't needed, because `apksigner` takes the only key there is. If the file had
+more than one, it would refuse.
 
 The files on the owner's computer and their backups stay the originals: GitHub never shows
 a secret again. Give a secret to `gh secret set <name> --env release` through a pipe, never
@@ -358,7 +368,7 @@ Deploy does this by itself. By hand it also works, with the key on your computer
    in `target/release-apk/poker-tracker-pre.apk`. The number is Android's build number
    of that app, so give each PRE build a higher one than the last.
 
-   It checks that:
+   It checks that, with `scripts/check-apk.sh`, which also takes a finished APK:
 
    - it has the ID, names, icon and version of the app asked for;
    - it is signed with the certificate that has this SHA-256 digest, because phones
@@ -370,6 +380,7 @@ Deploy does this by itself. By hand it also works, with the key on your computer
 
    - its only permissions are the internet, for asking about updates, and one that
      Android's own library adds for messages inside the app;
+   - it is signed in the way v2 alone, the one for Android 7 and newer;
    - it can't be debugged and isn't backed up by Android;
    - it runs on phones that need libraries aligned to 16 KB;
    - neither it nor the page inside it has your login name or folders in it.

@@ -29,12 +29,14 @@ val keyProperties = Properties().apply {
     }
 }
 val keyFile = keyProperties.getProperty("storeFile")?.let { keyFolder.resolve(it) }
-val hasKey = keyFile?.exists() == true
+// Only `scripts/release.sh --unsigned` sets it. Then the key isn't used even if it is there.
+val unsigned = System.getenv("UNSIGNED_RELEASE") == "yes"
+val hasKey = !unsigned && keyFile?.exists() == true
 
 // Only when a release is really built, so that debug builds need no key.
 gradle.taskGraph.whenReady {
     val packages = Regex("(package|bundle|sign).*Release(Bundle)?")
-    if (!hasKey && allTasks.any { it.project == project && packages.matches(it.name) }) {
+    if (!hasKey && !unsigned && allTasks.any { it.project == project && packages.matches(it.name) }) {
         throw GradleException(file("../../../../scripts/no-signing-key.txt").readText())
     }
 }
