@@ -127,6 +127,36 @@ small {
   font-weight: 500;
 }
 
+/* In `index.html`, for when the app doesn't start. Old browsers must understand
+   this part, so it uses no recent CSS. The delay is for slow phones, where a
+   normal start takes seconds. */
+#not-started {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  padding: 16px;
+  border: 3px solid #000;
+  border-color: var(--line);
+  background: #fff;
+  background: var(--card);
+  color: #000;
+  color: var(--fg);
+  visibility: hidden;
+  animation: not-started 1ms 15s forwards;
+}
+#not-started.shown {
+  visibility: visible;
+}
+#not-started p {
+  margin-top: 12px;
+}
+@keyframes not-started {
+  to {
+    visibility: visible;
+  }
+}
+
 .app {
   height: 100%;
   display: flex;

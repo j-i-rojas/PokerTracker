@@ -8,3 +8,8 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+
+[profile.release]
+# Leaves the folders of this computer, and so the user's name, out of the app and
+# of its page. `scripts/release.sh` checks that none is left.
+trim-paths = "all"

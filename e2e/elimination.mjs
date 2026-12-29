@@ -20,6 +20,7 @@ const TEN = 1_000_000;
 const MINUTE = 60_000;
 /** Presses are ignored for a moment after something opens or closes. */
 const SETTLE = 400;
+const NOT_TURNED = "The emulator did not turn its screen back within 5 seconds.";
 const FULL = { Storage: "disk_full" };
 const YEAR = new Date().getFullYear();
 const SIX = ["Ana", "Beto", "Caro", "Dani", "Eli", "Fede"];
@@ -168,7 +169,7 @@ async function onPhone({ width, onItsSide = false, text = 1 }, test) {
     upright,
     // Android keeps the phone on its side if it may turn by itself again before
     // it has turned back.
-    `for i in $(seq 50); do dumpsys window displays | grep mDisplayRotation=ROTATION_${90 * upright.at(-1)} >/dev/null && break; sleep 0.1; done`,
+    `for i in $(seq 50); do dumpsys window displays | grep mDisplayRotation=ROTATION_${90 * upright.at(-1)} >/dev/null && turned=1 && break; sleep 0.1; done; [ "$turned" ] || echo "${NOT_TURNED}"`,
     await setting("accelerometer_rotation", 1),
   ];
   const wanted = [`settings put system font_scale ${text}`];
@@ -180,7 +181,9 @@ async function onPhone({ width, onItsSide = false, text = 1 }, test) {
   const reopen = async (commands) => {
     // First, or the app would start its screen again for each change.
     await forceStop(device);
-    for (const command of commands) await shell(command);
+    let said = "";
+    for (const command of commands) said += await shell(command);
+    if (said.includes(NOT_TURNED)) throw new Error(NOT_TURNED);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await disconnect(device);
     ({ device, page } = await openApp({ fresh: false }));
@@ -188,7 +191,12 @@ async function onPhone({ width, onItsSide = false, text = 1 }, test) {
   };
   // An error on the page ends the script at once, so without `finally`.
   const phone = device;
-  const putBack = () => adb(phone, "shell", before.join("; "));
+  const putBack = () => {
+    if (adb(phone, "shell", before.join("; ")).includes(NOT_TURNED)) {
+      console.error(NOT_TURNED);
+      process.exitCode = 1;
+    }
+  };
   process.once("exit", putBack);
   try {
     await reopen(wanted);

@@ -26,6 +26,7 @@ const noSheet = () => sheet().waitFor({ state: "detached" });
 const invoke = (command) =>
   page.evaluate((command) => window.__TAURI__.core.invoke(command), command);
 const load = () => invoke("load");
+let currency = "$";
 const step = (name) => console.log(`full-night: ${name}`);
 
 /** Kills the app and opens it again, on Games. */
@@ -54,8 +55,9 @@ async function saveCount(name, counts) {
   await heading("Count the chips");
 }
 
-/** The rows of the leaderboard on the screen, whose names and amounts are `expected`. */
-async function seeBoard(expected) {
+/** The rows of the leaderboard on the screen, whose names and amounts are `rows`. */
+async function seeBoard(rows) {
+  const expected = rows.map((row) => row.replace("$", currency));
   const read = async () => {
     const rows = await page.locator("main .card").nth(1).locator(".row").allInnerTexts();
     return rows.map((row) => row.replace(/\s+/g, " ").replace(/ Edit$/, "").trim());
@@ -219,8 +221,34 @@ async function goHome() {
   await heading("Games");
 }
 
-async function moveTheData() {
+/** Not the settings a new phone has, so that losing them is noticed. */
+async function changeSettings() {
   await goHome();
+  await goTo("Settings");
+  await page.getByRole("radio", { name: "Dark" }).check();
+  await field("Currency symbol").fill("€");
+  await field("Usual buy-in").fill("20,000");
+  await button("Save settings").click();
+  await see("Settings saved.");
+  currency = "€";
+}
+
+/** What Settings has, and the colors of the page. */
+async function settings() {
+  await goTo("Settings");
+  await heading("Settings");
+  return [
+    await field("Currency symbol").inputValue(),
+    await field("Usual buy-in").inputValue(),
+    await page.getByRole("radio", { name: "Dark" }).isChecked(),
+    await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+  ];
+}
+const CHANGED = ["€", "20,000", true, "dark"];
+
+async function moveTheData() {
+  await changeSettings();
+  assert.deepEqual(await settings(), CHANGED);
   const data = await load();
   const shown = await screens();
 
@@ -244,16 +272,19 @@ async function moveTheData() {
   }
   assert.equal(await invoke("has_backup"), false);
 
-  await goTo("Settings");
+  assert.notDeepEqual(empty.settings, data.settings);
+  assert.deepEqual(await settings(), ["$", "10,000", false, "light"], "of a new phone");
   await button("Import data").click();
   await android.pick(name);
   await heading("Import data");
   await button("Import this file").click();
   await see("Import finished");
   assert.deepEqual(await load(), data);
+  assert.deepEqual(await settings(), CHANGED);
   assert.deepEqual(await screens(), shown);
   await restart();
   assert.deepEqual(await load(), data, "after a restart");
+  assert.deepEqual(await settings(), CHANGED, "after a restart");
   assert.deepEqual(await screens(), shown, "after a restart");
 }
 

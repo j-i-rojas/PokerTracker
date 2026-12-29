@@ -8,8 +8,10 @@ whoever builds it.
 
 ## For players
 
-You need Android 7 or newer and the file `poker-tracker.apk`. The app works
-without internet, and your data stays on your phone.
+You need the file `poker-tracker.apk`, Android 7 or newer, and version 96 or newer
+of Android System WebView, the part of Android that shows the app. Only Android 16
+has been tested, on an emulator with WebView 133. The app works without internet,
+and your data stays on your phone.
 
 **Install.** Open the file on the phone. Android warns about apps from outside
 the Play Store: follow its link to Settings, allow the app you opened the file
@@ -22,6 +24,11 @@ again.
 **Don't uninstall the app first: that erases your data.** If Android says that the
 app was not installed, the file is older than your version or is not from the same
 source. Leave the app as it is, and ask whoever gave you the file.
+
+**If it says "Poker Tracker couldn't start",** or the screen stays empty for more
+than 15 seconds, don't uninstall it: your data is still there. In the Play Store,
+update Android System WebView and Chrome. Then close the app and open it again. If
+that doesn't help, ask whoever gave you the file.
 
 **Keep a copy of your data.** It is only on your phone. Now and then, open
 Settings, tap Export data, and then Share file to send it somewhere else.
@@ -122,6 +129,7 @@ Start the emulator, build and install the app as above, then run the scripts:
 
 ```sh
 node e2e/full-night.mjs    # a whole night, then the app is uninstalled and the data imported
+node e2e/start.mjs    # also what shows when the app can't start
 node e2e/players.mjs
 node e2e/cash.mjs
 node e2e/tourneys.mjs
@@ -152,32 +160,26 @@ with real history.
    and refuses to install one lower than the phone has. So never go back, and keep
    the last two parts under 1000.
 2. Run `scripts/check.sh` and the end-to-end tests.
-3. Build:
+3. Run `scripts/release.sh`. It needs Python 3. It builds the APK for all phones,
+   checks it, and prints its path, version and SHA-256. If a check fails, it leaves
+   no APK. It checks that:
 
-   ```sh
-   cargo tauri android build --apk \
-       --target aarch64 --target armv7 --target x86_64
-   ```
+   - it has the version of `tauri.conf.json`;
+   - it is signed with the certificate that has this SHA-256 digest, because phones
+     that have the app refuse any other:
 
-   This makes
-   `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`,
-   for all phones.
-4. Check who signed it:
+     ```
+     b85d914ffff500a487419794e40f594c63746195bca008337ab8a9dcd4973e64
+     ```
 
-   ```sh
-   "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs \
-       src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-   ```
+   - it can't use the internet, can't be debugged and isn't backed up by Android;
+   - it runs on phones that need libraries aligned to 16 KB;
+   - neither it nor the page inside it has your login name or folders in it.
 
-   The certificate's SHA-256 digest must be exactly this. If it is not, phones that
-   have the app will refuse the update:
-
-   ```
-   b85d914ffff500a487419794e40f594c63746195bca008337ab8a9dcd4973e64
-   ```
-
-5. Install it over the previous release on one phone, and look at your games, before
-   you send it to anyone. Send it as `poker-tracker.apk`.
+4. Try the update on one phone that has the previous release. **If that phone has real
+   history, first export the data there,** and keep the file somewhere else: Android
+   refuses to go back to the older version. Install the new one over it, look at your
+   games, and only then send it to anyone, as `poker-tracker.apk`.
 
 Never change `identifier` in `tauri.conf.json`: phones would see another app, without
 the data.
@@ -187,15 +189,31 @@ the data.
 Release builds are signed with a key that is not in this repository:
 
 - `~/.config/poker-tracker/release.jks`: the key.
-- `~/.config/poker-tracker/keystore.properties`: its password.
+- `~/.config/poker-tracker/keystore.properties`: how to open it. The build needs all
+  three lines: `storeFile` (the name of the key's file), `storePassword` and
+  `keyAlias`. The password alone is not enough.
 
 **Back up both files now.** Copy the whole folder to at least two places that are not
 this computer, such as a USB stick at home and a password manager that stores files.
 Keep them private: whoever has both can make updates that phones accept as yours.
 
-To build on another computer, put both files in the same folder there, and allow only
-your user to read them (`chmod 700` for the folder and `600` for the files). Then
-build, and check the digest above. Doing that once also proves that the backup works.
+**Back up this repository too,** in another place than the key. Without a copy
+elsewhere, the app's source is lost with this computer, and the key alone can't make
+an update. A clone on a USB stick is enough: `git clone . <folder on the stick>`.
+
+To build on another computer:
+
+1. Bring the repository, and follow [Setup](#setup-linux).
+2. Make the folder and put both files in it, readable only by you:
+
+   ```sh
+   mkdir -p -m 700 ~/.config/poker-tracker
+   cp <your backup>/release.jks <your backup>/keystore.properties ~/.config/poker-tracker/
+   chmod 600 ~/.config/poker-tracker/*
+   ```
+
+3. Run `scripts/release.sh`, which checks that it is the same key. Doing this once
+   also proves that your backups work.
 
 If the key or its password is lost, nobody can recover it, and the installed apps can
 never be updated again. A new key means that everyone has to export their data,

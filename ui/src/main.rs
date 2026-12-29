@@ -1,3 +1,5 @@
+use leptos::prelude::document;
+
 mod app;
 mod backend;
 mod clock;
@@ -10,4 +12,8 @@ mod text;
 
 fn main() {
     leptos::mount::mount_to_body(app::App);
+    // What `index.html` says when the app doesn't get this far.
+    if let Some(message) = document().get_element_by_id("not-started") {
+        message.remove();
+    }
 }
