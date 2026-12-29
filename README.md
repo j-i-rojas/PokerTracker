@@ -115,6 +115,13 @@ fails, wait until `adb shell getprop sys.boot_completed` prints `1`.
 
 Screenshot: `adb exec-out screencap -p > screen.png`.
 
+To run the PRE app, which installs beside the other, add to the build command
+`--config '{"version":"0.2.0-pre.1","bundle":{"android":{"versionCode":1}}}'`
+and start it with
+`adb shell am start -n io.pokertracker.mobile.pre/io.pokertracker.mobile.MainActivity`.
+A version with `-pre.` in it is all that makes a build PRE. Both builds are written
+to the same file, so install one before you build the other.
+
 ## Checks
 
 Run before every commit:
@@ -167,6 +174,9 @@ different keys, so one can't replace the other: Android makes you uninstall firs
 and that erases the data. For the same reason, don't put a debug build on a phone
 with real history.
 
+There are two apps from the same code: Poker Tracker, and Poker Tracker PRE with a
+purple icon, for trying changes. Each has its own data.
+
 1. Raise `version` in `src-tauri/tauri.conf.json`, such as from 0.1.0 to 0.1.1.
    Android compares a number made from it (0.1.1 is 1001, and 1.2.3 is 1002003),
    and refuses to install one lower than the phone has. So never go back, and keep
@@ -174,10 +184,18 @@ with real history.
 2. Run `scripts/check.sh` and the end-to-end tests.
 3. Commit the new version, with everything else that goes in the release.
 4. Run `scripts/release.sh`. It needs Python 3, and refuses to start with uncommitted
-   changes. It builds the APK for all phones, checks it, and prints its path, version,
-   SHA-256 and commit. If a check fails, it leaves no APK. It checks that:
+   changes. It builds the APK for all phones, checks it, and leaves it in
+   `target/release-apk/poker-tracker.apk`, with its SHA-256 in `poker-tracker.apk.sha256`
+   beside it. It also prints its path, version, SHA-256 and commit. If a check fails,
+   it leaves no APK.
 
-   - it has the version of `tauri.conf.json`;
+   `scripts/release.sh pre 14` does the same for the PRE app, as version `0.2.0-pre.14`
+   in `target/release-apk/poker-tracker-pre.apk`. The number is Android's build number
+   of that app, so give each PRE build a higher one than the last.
+
+   It checks that:
+
+   - it has the ID, name and version of the app asked for;
    - it is signed with the certificate that has this SHA-256 digest, because phones
      that have the app refuse any other:
 
@@ -192,7 +210,7 @@ with real history.
 5. Try the update on one phone that has the previous release. **If that phone has real
    history, first export the data there,** and keep the file somewhere else: Android
    refuses to go back to the older version. Install the new one over it, look at your
-   games, and only then send it to anyone, as `poker-tracker.apk`.
+   games, and only then send it to anyone.
 
 Never change `identifier` in `tauri.conf.json`: phones would see another app, without
 the data.
@@ -238,7 +256,8 @@ don't make a new key. Debug builds and `scripts/check.sh` don't need it.
 
 `src-tauri/icons/icon.svg` is the drawing. Android 8 and newer use the same shapes from
 `ic_launcher_foreground.xml` and `ic_launcher_monochrome.xml` in the Android project's
-`res/drawable`. The bitmaps in `res/mipmap-*` are for Android 7.
+`res/drawable`. The bitmaps in `res/mipmap-*` are for Android 7. The PRE app's icons,
+`ic_launcher_pre*`, are the same ones on purple instead of green, so change both.
 
 ## License
 

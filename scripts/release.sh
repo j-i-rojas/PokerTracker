@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # Builds the APK for friends and checks it. If a check fails, there is no APK.
+# `release.sh` builds the stable app, and `release.sh pre <number>` the PRE one.
 set -euo pipefail
+number=
+if (($#)); then
+    if [[ $# != 2 || $1 != pre || ! $2 =~ ^[1-9][0-9]*$ ]]; then
+        echo "Usage: $0 [pre <number>], where the number is a whole one above zero." >&2
+        exit 2
+    fi
+    number=$2
+fi
 cd "$(dirname "$0")/.."
 . scripts/env.sh
 
@@ -8,6 +17,9 @@ out=src-tauri/gen/android/app/build/outputs/apk/universal/release
 apk=$out/app-universal-release.apk
 tools=$ANDROID_HOME/build-tools/36.0.0
 readelf=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+# Gradle names both apps' APKs alike, so each is copied to its own name.
+name=poker-tracker${number:+-pre}.apk
+final=target/release-apk/$name
 
 fail() {
     echo "NOT A RELEASE: $*" >&2
@@ -34,12 +46,31 @@ passed=
 finish() {
     rm -rf "$scratch"
     # Nor one of an earlier build, which has the same name.
-    [[ $passed ]] || rm -f "$out"/*.apk
+    [[ $passed ]] || rm -f "$out"/*.apk "$final" "$final.sha256"
 }
 trap finish EXIT
 
-rm -f "$out"/*.apk
-RELEASE_SCRIPT=1 cargo tauri android build --apk \
+# What this app should be. The other one's finished APK is left alone.
+plan=$(python3 - "$number" <<'PYTHON'
+import json, re, sys
+number = sys.argv[1]
+version = json.load(open("src-tauri/tauri.conf.json"))["version"]
+if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    sys.exit(f"The version in tauri.conf.json must be like 1.2.3, not {version}")
+major, minor, patch = map(int, version.split("."))
+app, label, config = "io.pokertracker.mobile", "Poker Tracker", {}
+code = major * 1_000_000 + minor * 1_000 + patch
+if number:
+    app, label, code = f"{app}.pre", f"{label} PRE", int(number)
+    version = f"{version}-pre.{number}"
+    config = {"version": version, "bundle": {"android": {"versionCode": code}}}
+print(app, code, version, json.dumps(config, separators=(",", ":")), label, sep="\n")
+PYTHON
+) || fail "see above"
+{ read -r id; read -r code; read -r version; read -r config; read -r label; } <<<"$plan"
+
+rm -f "$out"/*.apk "$final" "$final.sha256"
+RELEASE_SCRIPT=1 cargo tauri android build --apk --config "$config" \
     --target aarch64 --target armv7 --target x86_64
 [[ -f $apk ]] || fail "the build made no $apk"
 
@@ -52,18 +83,12 @@ signed=$("$tools/apksigner" verify --min-sdk-version 24 --print-certs "$apk") ||
     fail "it is signed with another key than the one in README.md. Phones would refuse it"
 
 about=$("$tools/aapt2" dump badging "$apk")
-wanted=$(python3 - <<'PYTHON'
-import json
-version = json.load(open("src-tauri/tauri.conf.json"))["version"]
-major, minor, patch = map(int, version.split("."))
-code = major * 1_000_000 + minor * 1_000 + patch
-print(f"package: name='io.pokertracker.mobile' versionCode='{code}' versionName='{version}'")
-PYTHON
-)
+wanted="package: name='$id' versionCode='$code' versionName='$version'"
 [[ $about == "$wanted "* ]] || fail "it should be $wanted, but it is ${about%%$'\n'*}"
+[[ $about == *$'\n'"application-label:'$label'"$'\n'* ]] || fail "its name should be $label"
 
 permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' || true)
-[[ $permissions == "uses-permission: name='io.pokertracker.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
+[[ $permissions == "uses-permission: name='$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
     fail "it has other permissions: $permissions"
 manifest=$("$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
 [[ $manifest != *:debuggable* ]] || fail "it can be debugged"
@@ -80,9 +105,13 @@ for library in "$scratch"/lib/{arm64-v8a,x86_64}/*.so; do
 done
 
 check_committed "these files changed during the build. Run it again:"
+mkdir -p "${final%/*}"
+cp "$apk" "$final"
+sum=$(sha256sum "$final" | cut -d' ' -f1)
+echo "$sum  $name" >"$final.sha256"
 passed=yes
 echo "Version, signature, manifest and alignment are right."
-echo "$PWD/$apk"
+echo "$PWD/$final"
 echo "${wanted#package: }"
 echo "Commit $commit"
-echo "$(stat -c %s "$apk") bytes, SHA-256 $(sha256sum "$apk" | cut -d' ' -f1)"
+echo "$(stat -c %s "$final") bytes, SHA-256 $sum"
