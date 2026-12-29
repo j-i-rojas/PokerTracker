@@ -4,6 +4,7 @@
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Where the releases' files are. Nothing else is ever downloaded.
 const DOWNLOADS: &str = "https://github.com/j-i-rojas/PokerTracker/releases/download/";
@@ -63,7 +64,12 @@ pub fn releases_url(channel: Channel) -> &'static str {
 pub fn newest(channel: Channel, body: &str) -> Option<Release> {
     let published: Vec<Published> = match channel {
         Channel::Stable => vec![serde_json::from_str(body).ok()?],
-        Channel::Pre => serde_json::from_str(body).ok()?,
+        Channel::Pre => {
+            // One that is described in another way doesn't hide the others.
+            let list: Vec<Value> = serde_json::from_str(body).ok()?;
+            let known = list.into_iter().map(serde_json::from_value);
+            known.filter_map(Result::ok).collect()
+        }
     };
     published
         .into_iter()

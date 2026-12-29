@@ -166,6 +166,11 @@ fn pre_skips_releases_it_cannot_use() {
         changed("v0.5.0-pre.1", |r| r["draft"] = true.into()),
         changed("v0.4.0-pre.1", |r| r["assets"] = json!([])),
         release("nightly"),
+        // Not a release at all, or one described in another way.
+        null,
+        "v0.9.0-pre.1",
+        { "tag_name": "v0.9.0-pre.1" },
+        changed("v0.9.0-pre.1", |r| r["assets"] = Value::Null),
         release("v0.3.0-pre.2"),
     ])
     .to_string();
