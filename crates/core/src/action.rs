@@ -117,10 +117,15 @@ pub enum Action {
         amount: Cents,
     },
     /// Only for the latest one, and while the bank that left did nothing since.
-    /// Their cash-out and what they kept go too.
+    /// Their cash-out and what they kept go too. It says that `returns` went back to
+    /// them, so it is refused if `undo_handover_returns` gives another sum by now.
+    ///
+    /// A repeat after it was undone is refused with `NotFound`. It never undoes
+    /// another handover, since it names the one it is for.
     UndoHandover {
         game: Id,
         handover: Id,
+        returns: Cents,
     },
     CloseCashGame {
         game: Id,
@@ -331,7 +336,11 @@ impl AppData {
                 };
                 next.hand_over_bank(game, handover, counts)?;
             }
-            Action::UndoHandover { game, handover } => next.undo_handover(game, handover)?,
+            Action::UndoHandover {
+                game,
+                handover,
+                returns,
+            } => next.undo_handover(game, handover, returns)?,
             Action::CloseCashGame { game } => next.close_cash_game(game)?,
             Action::ReopenCashGame { game } => next.reopen_cash_game(game)?,
             Action::MarkPayoutPaid { game, player } => next.mark_payout_paid(game, player)?,

@@ -1709,6 +1709,7 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         42 => UndoHandover {
             game,
             handover: random.known(&handovers, HANDOVER_IDS, 40),
+            returns: found.and_then(undo_handover_returns).unwrap_or(0),
         },
         9 => DeleteElimination {
             event: random.id(EVENT_IDS, EVENTS),

@@ -152,7 +152,12 @@ impl AppData {
 
     /// Undoes the latest handover, if the old bank did nothing since. What others
     /// did stays.
-    pub(crate) fn undo_handover(&mut self, game: Id, id: Id) -> Result<(), RuleError> {
+    pub(crate) fn undo_handover(
+        &mut self,
+        game: Id,
+        id: Id,
+        returns: Cents,
+    ) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
         if !game.handovers.iter().any(|handover| handover.id == id) {
             return Err(RuleError::NotFound);
@@ -160,6 +165,7 @@ impl AppData {
         let last = game.handovers.last().filter(|last| last.id == id);
         let last = last.cloned().ok_or(RuleError::NotTheLatest)?;
         let then = locked(game, last.from);
+        let current = undo_handover_returns(game);
         if let Ok(seat) = seat_mut(game, last.from) {
             let now = mark(seat);
             if (now.buy_ins, now.cash_outs) != (then.buy_ins, then.cash_outs) {
@@ -168,6 +174,11 @@ impl AppData {
             if now.sent != then.sent {
                 return Err(RuleError::PaidSince);
             }
+        }
+        if current != Some(returns) {
+            return Err(RuleError::AmountChanged);
+        }
+        if let Ok(seat) = seat_mut(game, last.from) {
             seat.cash_outs
                 .retain(|cash_out| Some(cash_out.id) != last.cash_out);
             seat.sent.truncate(last.from_sent);

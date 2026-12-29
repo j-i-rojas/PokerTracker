@@ -53,7 +53,7 @@ pub enum RuleError {
     SameBank,
     /// The bank would keep more than it holds.
     BankIsShort,
-    /// The amount to transfer isn't the one that was shown.
+    /// The amount to transfer, or to give back, isn't the one that was shown.
     AmountChanged,
     /// Only the latest handover can be undone.
     NotTheLatest,

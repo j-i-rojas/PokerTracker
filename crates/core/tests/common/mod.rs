@@ -175,10 +175,17 @@ impl Table {
         })
     }
 
+    /// Undoes a handover with the sum that goes back now.
     pub fn undo_handover(&mut self, handover: Id) -> Result<(), RuleError> {
+        let returns = undo_handover_returns(self.game()).unwrap_or(0);
+        self.undo_handover_as(handover, returns)
+    }
+
+    pub fn undo_handover_as(&mut self, handover: Id, returns: Cents) -> Result<(), RuleError> {
         self.apply(Action::UndoHandover {
             game: GAME,
             handover,
+            returns,
         })
     }
 

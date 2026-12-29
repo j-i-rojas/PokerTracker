@@ -609,6 +609,39 @@ fn a_new_bank_paid_before_keeps_that_when_it_is_undone() {
 }
 
 #[test]
+fn an_undo_that_returns_another_sum_than_the_one_shown_is_refused() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.pay("Caro", true).unwrap(); // since it was shown
+    let changed = Err(RuleError::AmountChanged);
+    assert_eq!(t.undo_handover_as(id, 3_800_000), changed);
+    assert_eq!(t.undo_handover_as(id, -1_200_000), changed);
+    t.undo_handover_as(id, 1_200_000).unwrap();
+}
+
+#[test]
+fn a_repeated_undo_never_undoes_the_handover_before() {
+    let mut t = friday();
+    // All three times the same sum would go back.
+    let first = t.hand_over("Beto", Some([0; 4])).unwrap();
+    let second = t.hand_over("Caro", Some([0; 4])).unwrap();
+    t.undo_handover_as(second, 5_000_000).unwrap();
+    assert_eq!(undo_handover_returns(t.game()), Some(5_000_000));
+    let repeat = t.undo_handover_as(second, 5_000_000);
+    assert_eq!(repeat, Err(RuleError::NotFound));
+    assert_eq!(t.game().handovers.len(), 1);
+
+    // Nor a later one.
+    t.hand_over("Dani", Some([0; 4])).unwrap();
+    let repeat = t.undo_handover_as(second, 5_000_000);
+    assert_eq!(repeat, Err(RuleError::NotFound));
+    let old = t.undo_handover_as(first, 5_000_000);
+    assert_eq!(old, Err(RuleError::NotTheLatest));
+    assert_eq!(t.game().handovers.len(), 2);
+}
+
+#[test]
 fn the_clock_does_not_matter() {
     let play = |step_ms| {
         let mut t = friday();
@@ -741,6 +774,7 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
         64..72 => Action::UndoHandover {
             game: GAME,
             handover: game.handovers.last().map_or(id, |last| last.id),
+            returns: undo_handover_returns(game).unwrap_or(0),
         },
         72..74 => Action::SetCashBank {
             game: GAME,
@@ -939,6 +973,8 @@ fn random_nights_always_balance() {
                 }
                 Action::UndoHandover { .. } => {
                     undone += 1;
+                    let mut again = t.clone();
+                    assert_eq!(again.apply(action), Err(RuleError::NotFound));
                     let amount = before.game().handovers.last().unwrap().amount;
                     let back = undo_handover_returns(before.game()).unwrap();
                     changed += u32::from(back != amount);
