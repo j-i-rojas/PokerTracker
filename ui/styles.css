@@ -454,8 +454,10 @@ a.card > .leader {
   font-weight: 700;
 }
 
+/* Shown even without a notice, or a screen reader may miss the one that comes. It
+   leaves no gap then. */
 .update-place:empty {
-  display: none;
+  margin-top: -14px;
 }
 /* Black on yellow in both themes, also what is inside. */
 .update > * {

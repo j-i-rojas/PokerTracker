@@ -158,7 +158,8 @@ scripts/check.sh
 ```
 
 It tests the rules for pull requests, checks formatting, runs Clippy with warnings as errors (the UI for
-WebAssembly, the app for Android) and tests every crate but the app. It needs `jq`. The app
+WebAssembly, the app for Android) and tests every crate but the app. It needs `jq` and
+Python 3.11 or newer. The app
 crate is never built for the desktop, so it needs no webkit2gtk. A new crate
 goes in both `members` and `default-members` in `Cargo.toml`.
 
@@ -287,7 +288,7 @@ purple icon and "Poker PRE" under it, for trying changes. Each has its own data.
    the last two parts under 1000.
 2. Run `scripts/check.sh` and the end-to-end tests.
 3. Commit the new version, with everything else that goes in the release.
-4. Run `scripts/release.sh`. It needs Python 3, and refuses to start with uncommitted
+4. Run `scripts/release.sh`. It needs Python 3.11 or newer, and refuses to start with uncommitted
    changes. It builds the APK for all phones, checks it, and leaves it in
    `target/release-apk/poker-tracker.apk`, with its SHA-256 in `poker-tracker.apk.sha256`
    beside it. It also prints its path, version, SHA-256 and commit. If a check fails,

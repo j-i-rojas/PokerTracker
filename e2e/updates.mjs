@@ -153,6 +153,17 @@ const opened = () => page.evaluate(() => window.opened);
 async function noNotice(why) {
   assert.equal(await notice().count(), 0, why);
 }
+/** Without a notice its place is still there, for screen readers, but takes no room. */
+async function emptyPlace(why) {
+  const place = await page.locator(".update-place").evaluate((place) => {
+    const above = place.previousElementSibling.getBoundingClientRect();
+    const below = place.nextElementSibling.getBoundingClientRect();
+    const usual = getComputedStyle(place.parentElement).rowGap;
+    return { hidden: !place.checkVisibility(), gap: below.top - above.bottom, usual: parseFloat(usual) };
+  });
+  assert.equal(place.hidden, false, why);
+  assert.ok(Math.abs(place.gap - place.usual) < 1, `${why}: a gap of ${place.gap}`);
+}
 /** Until GitHub was asked, and the page had the time to do something with it. */
 async function untilAsked() {
   while (!asked.length) await wait(50);
@@ -167,6 +178,8 @@ const box = (locator) =>
 
 /** Nothing is cut off or wider than the screen, and buttons are big enough. */
 async function fits(locator) {
+  // A sheet slides in.
+  await wait(300);
   const problems = await locator.evaluate((element) =>
     [element, ...element.querySelectorAll("*")].flatMap((part) => {
       const { left, right, width, height } = part.getBoundingClientRect();
@@ -326,6 +339,7 @@ const both = {
       await load(answer);
       await untilAsked();
       await noNotice(name);
+      await emptyPlace(name);
       assert.equal(await page.getByRole("alert").count(), 0, name);
       assert.equal(asked.length, 1, `${name}: it doesn't try again`);
     }
@@ -488,6 +502,7 @@ const both = {
     await page.mouse.click(...spot);
     await wait(300);
     assert.deepEqual(await opened(), []);
+    assert.equal(await page.evaluate(() => window.tapped), 0);
     await title("Players").waitFor();
 
     // Someone who means it.
