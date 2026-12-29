@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use poker_core::{
-    Action, Cents, Elimination, Id, Stage, Standing, elimination_payouts, pot, standings, winner,
+    Action, Cents, Elimination, Id, Payout, Stage, Standing, elimination_payouts, pot, standings,
+    winner,
 };
 
 use super::{
@@ -76,19 +77,26 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
     let reopening = RwSignal::new(false);
     let bank = Signal::derive(move || state.player_name(event.read().bank));
     let payouts = Memo::new(move |_| elimination_payouts(&event.read()));
-    let mark = move |(player, paid)| Action::SetPrizePaid {
-        event: id,
-        player,
-        paid,
+    let mark = move |(row, paid): (Payout, bool)| {
+        let player = row.player;
+        if paid {
+            return Action::MarkPrizePaid { event: id, player };
+        }
+        Action::UnmarkPrize {
+            event: id,
+            player,
+            marks: row.marks,
+        }
     };
-    let pay = move |(player, paid)| {
+    let pay = move |(row, paid): (Payout, bool)| {
+        let player = row.player;
         let event = event.read_untracked();
         let tick = Tick {
             of: (id, player),
             failed: text::prize_not_saved(&untrack(|| state.player_name(player)), paid),
             event: title_and_day(Some(&event.name), event.date),
         };
-        state.save_in_turn(mark((player, paid)), tick);
+        state.save_in_turn(mark((row, paid)), tick);
     };
     let reopen = move |sheet: SheetHandle| sheet.save(Action::ReopenElimination { event: id });
     let sheet = move || {

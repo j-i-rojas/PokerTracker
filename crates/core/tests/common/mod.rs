@@ -149,12 +149,21 @@ impl Table {
         self.apply(Action::ReopenCashGame { game: GAME }).unwrap();
     }
 
+    /// Ticks the player's payout, or takes the latest mark back.
     pub fn pay(&mut self, name: &str, paid: bool) -> Result<(), RuleError> {
+        if !paid {
+            return self.unmark(name, self.seat(name).sent.len());
+        }
         let player = self.id(name);
-        self.apply(Action::SetPayoutPaid {
+        self.apply(Action::MarkPayoutPaid { game: GAME, player })
+    }
+
+    pub fn unmark(&mut self, name: &str, marks: usize) -> Result<(), RuleError> {
+        let player = self.id(name);
+        self.apply(Action::UnmarkPayout {
             game: GAME,
             player,
-            paid,
+            marks,
         })
     }
 

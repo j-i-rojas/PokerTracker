@@ -230,11 +230,18 @@ fn set_chips_and_buy_in(chip_set: Vec<ChipKind>, usual_buy_in: Cents) -> Action 
     }
 }
 
-fn set_paid(player: u128, paid: bool) -> Action {
-    Action::SetPayoutPaid {
+fn mark(player: u128) -> Action {
+    Action::MarkPayoutPaid {
         game: id(GAME),
         player: id(player),
-        paid,
+    }
+}
+
+fn unmark(player: u128, marks: usize) -> Action {
+    Action::UnmarkPayout {
+        game: id(GAME),
+        player: id(player),
+        marks,
     }
 }
 
@@ -270,6 +277,7 @@ fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
         player: id(player),
         amount,
         sent: if paid { amount } else { 0 },
+        marks: paid.into(),
         paid,
         correction: None,
     }
@@ -281,6 +289,7 @@ fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> 
         player: id(player),
         amount,
         sent,
+        marks: 1,
         paid: false,
         correction: Some(correction),
     }
@@ -776,7 +785,7 @@ fn actions_for_closed_games_are_refused_on_open_ones() {
         RuleError::GameOpen,
     );
     // Nobody has left, so there is nobody to pay yet.
-    t.refused(set_paid(CARO, true), RuleError::NotAPayout);
+    t.refused(mark(CARO), RuleError::NotAPayout);
 }
 
 #[test]
@@ -807,10 +816,11 @@ fn actions_on_an_unknown_game_are_not_found() {
         },
         Action::CloseCashGame { game },
         Action::ReopenCashGame { game },
-        Action::SetPayoutPaid {
+        Action::MarkPayoutPaid { game, player },
+        Action::UnmarkPayout {
             game,
             player,
-            paid: true,
+            marks: 1,
         },
         Action::DeleteCashGame { game },
     ] {
@@ -844,12 +854,12 @@ fn ticks_payouts_and_totals_them() {
             to_get_back: 0,
         }
     );
-    t.apply(set_paid(DANI, true)).unwrap();
+    t.apply(mark(DANI)).unwrap();
     let p = cash_payouts(t.game());
     assert_eq!(p.rows[1], payout(DANI, 1_200_000, true));
     assert_eq!((p.sent, p.to_send), (1_200_000, 3_800_000));
     assert_eq!(t.seat(DANI).sent, [1_200_000]);
-    t.apply(set_paid(DANI, false)).unwrap();
+    t.apply(unmark(DANI, 1)).unwrap();
     assert!(t.seat(DANI).sent.is_empty());
     assert_eq!(cash_payouts(t.game()).sent, 0);
 }
@@ -859,9 +869,7 @@ fn only_payout_rows_can_be_ticked() {
     let mut t = closed_friday();
     // The bank, a zero payout, someone not seated and someone unknown.
     for player in [ANA, BETO, EVA, UNKNOWN] {
-        for paid in [true, false] {
-            t.refused(set_paid(player, paid), RuleError::NotAPayout);
-        }
+        t.refused(mark(player), RuleError::NotAPayout);
     }
 }
 
@@ -933,7 +941,7 @@ fn all_paid() -> Table {
     t.count("Dani", [0, 0, 2, 2]); // $12,000
     t.close().unwrap();
     for player in [ANA, BETO, CARO, DANI] {
-        t.apply(set_paid(player, true)).unwrap();
+        t.apply(mark(player)).unwrap();
     }
     t
 }
@@ -972,20 +980,20 @@ fn closing_again_remembers_what_was_sent() {
     );
     assert_eq!(totals, [5_000_000, 5_000_000, 100_000, 100_000]);
 
-    // Unticking what isn't ticked must not make anyone pay twice.
-    t.apply(set_paid(CARO, false)).unwrap();
-    assert_eq!(t.seat(CARO).sent, [2_100_000]);
-
     // Ticking settles it, and then it is a payout like any other.
-    t.apply(set_paid(CARO, true)).unwrap();
+    t.apply(mark(CARO)).unwrap();
     assert_eq!(list(&t).1, [5_100_000, 5_000_000, 0, 100_000]);
-    t.apply(set_paid(DANI, true)).unwrap();
+    t.apply(mark(DANI)).unwrap();
     assert_eq!(list(&t).1, [5_000_000, 5_000_000, 0, 0]);
-    assert_eq!(list(&t).0[3], payout(DANI, 1_100_000, true));
+    let settled = Payout {
+        marks: 2,
+        ..payout(DANI, 1_100_000, true)
+    };
+    assert_eq!(list(&t).0[3], settled);
 
     // Unticking brings back what was sent before, however often it is said.
     for _ in 0..2 {
-        t.apply(set_paid(DANI, false)).unwrap();
+        t.apply(unmark(DANI, 2)).unwrap();
         assert_eq!(t.seat(DANI).sent, [1_200_000]);
     }
     assert_eq!(list(&t).1, [5_100_000, 5_000_000, 0, 100_000]);
@@ -1031,13 +1039,15 @@ fn money_sent_to_someone_who_gets_nothing_stays_listed() {
         changed(BETO, 0, 500_000, Correction::GetBack(500_000))
     );
     assert_eq!(totals, [5_000_000, 5_000_000, 500_000, 500_000]);
-    t.apply(set_paid(BETO, false)).unwrap();
-    assert_eq!(t.seat(BETO).sent, [500_000]);
-    t.apply(set_paid(BETO, true)).unwrap();
+    t.apply(mark(BETO)).unwrap();
     assert_eq!(t.seat(BETO).sent, [500_000, 0]);
     // Settled, and it can be undone.
-    assert_eq!(list(&t).0[1], payout(BETO, 0, true));
-    t.apply(set_paid(BETO, false)).unwrap();
+    let settled = Payout {
+        marks: 2,
+        ..payout(BETO, 0, true)
+    };
+    assert_eq!(list(&t).0[1], settled);
+    t.apply(unmark(BETO, 2)).unwrap();
     assert_eq!(list(&t).0, rows);
 }
 
@@ -1063,7 +1073,7 @@ fn money_sent_to_the_new_bank_stays_listed_until_settled() {
     }
     assert_eq!(back, all_paid().data);
 
-    t.apply(set_paid(ANA, true)).unwrap();
+    t.apply(mark(ANA)).unwrap();
     assert_eq!(t.seat(ANA).sent, [1_200_000, 0]);
     assert_eq!(list(&t).1, [3_800_000, 3_800_000, 0, 0]);
 }
@@ -1080,7 +1090,7 @@ fn a_player_with_money_sent_cannot_be_removed() {
     t.count("Dani", [0, 0, 0, 4]);
     t.count("Eva", [0, 0, 0, 2]);
     t.close().unwrap();
-    t.apply(set_paid(EVA, true)).unwrap();
+    t.apply(mark(EVA)).unwrap();
     t.reopen();
     t.apply(set_count(EVA, None)).unwrap();
     t.apply(delete_buy_in(buy_in)).unwrap();
@@ -1090,7 +1100,7 @@ fn a_player_with_money_sent_cannot_be_removed() {
     t.close().unwrap();
     let row = changed(EVA, 0, 1_000_000, Correction::GetBack(1_000_000));
     assert_eq!(list(&t).0.last(), Some(&row));
-    t.apply(set_paid(EVA, true)).unwrap();
+    t.apply(mark(EVA)).unwrap();
     t.reopen();
     t.apply(remove_seat(EVA)).unwrap();
 }

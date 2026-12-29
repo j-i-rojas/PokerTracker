@@ -31,7 +31,7 @@ fn paid_leaves_returns_and_leaves_again() {
     t.pay("Caro", false).unwrap();
     assert_eq!(t.left("Caro").sent, 2_600_000); // the first payment stands
     // Said again, it must not take that one back too.
-    t.pay("Caro", false).unwrap();
+    t.unmark("Caro", 2).unwrap();
     assert_eq!(t.seat("Caro").sent, [2_600_000]);
 }
 
@@ -288,7 +288,7 @@ fn a_payment_settled_by_mistake_after_an_undo_comes_back() {
     t.pay("Caro", true).unwrap(); // by mistake: nothing came back
     assert_settled(&t.left("Caro"));
     for _ in 0..2 {
-        t.pay("Caro", false).unwrap();
+        t.unmark("Caro", 2).unwrap();
         assert_eq!(t.seat("Caro").sent, [2_600_000]);
     }
     let back = Some(Correction::GetBack(2_600_000));
@@ -425,31 +425,147 @@ fn a_reopened_game_asks_nobody_for_the_money_of_their_chips() {
 }
 
 #[test]
-fn money_sent_for_a_final_count_waits_for_the_closing() {
-    let mut t = reopened();
-    assert_eq!(t.pay("Caro", false), Err(RuleError::PaidForCount));
-    t.pay("Caro", true).unwrap();
-    assert_eq!(t.seat("Caro").sent, [2_600_000], "ticked already");
-
-    // The same for someone who left before and came back: the row would stay
-    // ticked by the older payment, and unticking twice would forget both.
+fn a_repeated_undo_never_takes_back_an_older_payment() {
     let mut t = friday();
-    t.cash_out("Caro", CAROS).unwrap();
+    t.cash_out("Caro", [0, 0, 0, 4]).unwrap(); // $20,000
     t.pay("Caro", true).unwrap();
     t.buy_in("Caro", BUY_IN).unwrap();
-    t.count("Caro", [0, 0, 0, 2]); // $10,000
-    count_the_rest(&mut t);
+    t.count("Caro", [0, 0, 1, 1]); // $6,000
+    t.count("Ana", [0, 0, 2, 4]); // $22,000
+    t.count("Beto", [0; 4]);
+    t.count("Dani", [10, 6, 3, 1]); // $12,000
     t.close().unwrap();
     t.pay("Caro", true).unwrap();
     t.reopen();
-    assert_eq!(t.pay("Caro", false), Err(RuleError::PaidForCount));
-    assert_eq!(t.seat("Caro").sent, [2_600_000, 3_600_000]);
+    assert_eq!(t.seat("Caro").sent, [2_000_000, 2_600_000]);
+    assert_eq!(t.left("Caro").marks, 2);
 
-    // Leaving after all, they have what they were sent.
-    t.cash_out("Caro", [0, 0, 0, 2]).unwrap();
-    assert!(t.left("Caro").paid);
-    t.pay("Caro", false).unwrap();
-    assert_eq!(t.left("Caro").sent, 2_600_000);
+    // The older payment is ticked now, so a repeat can't go by the tick.
+    for _ in 0..2 {
+        t.unmark("Caro", 2).unwrap();
+        let row = t.left("Caro");
+        assert_eq!((row.sent, row.paid, row.marks), (2_000_000, true, 1));
+    }
+    t.close().unwrap();
+    let more = Some(Correction::SendMore(600_000));
+    assert_eq!(t.payout("Caro").correction, more);
+
+    // On purpose, that one can be taken back too.
+    for _ in 0..2 {
+        t.unmark("Caro", 1).unwrap();
+        assert!(t.seat("Caro").sent.is_empty());
+    }
+    assert_eq!(t.payout("Caro").amount, 2_600_000);
+}
+
+#[test]
+fn an_undo_must_name_the_latest_mark() {
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    assert_eq!(t.left("Caro").marks, 3);
+    for marks in [0, 1, 2, 5, usize::MAX] {
+        assert_eq!(t.unmark("Caro", marks), Err(RuleError::MarksChanged));
+    }
+    // Nothing was ever sent to Dani, and Eva is not in the game.
+    assert_eq!(t.unmark("Dani", 0), Err(RuleError::MarksChanged));
+    assert_eq!(t.unmark("Dani", 2), Err(RuleError::MarksChanged));
+    assert_eq!(t.unmark("Eva", 1), Err(RuleError::NotFound));
+}
+
+type Step = fn(&mut Table);
+
+/// In `t` Caro got $26,000 and then something else was ticked by mistake. `steps`
+/// lead to a closed game where they should have $26,000. Whenever the mistake is
+/// undone, that is what counts as sent.
+#[track_caller]
+fn undone_at_any_point(t: Table, steps: &[Step]) {
+    assert_eq!(t.seat("Caro").sent.len(), 2);
+    for at in 0..=steps.len() {
+        let mut t = t.clone();
+        for step in &steps[..at] {
+            step(&mut t);
+        }
+        for _ in 0..2 {
+            t.unmark("Caro", 2).unwrap();
+            assert_eq!(t.seat("Caro").sent, [2_600_000], "after {at} steps");
+        }
+        for step in &steps[at..] {
+            step(&mut t);
+        }
+        assert!(t.payout("Caro").paid, "after {at} steps");
+    }
+}
+
+const CLOSE: Step = |t| t.close().unwrap();
+const COUNT_THE_REST: Step = |t| count_the_rest(t);
+const CARO_LEAVES: Step = |t| {
+    t.cash_out("Caro", CAROS).unwrap();
+};
+const UNDO_CAROS: Step = |t| {
+    let latest = t.seat("Caro").cash_outs.last().unwrap().id;
+    t.undo_cash_out(latest).unwrap();
+};
+/// Caro with $1,000 too little, and Dani with it.
+const MISCOUNT: Step = |t| {
+    t.count("Caro", [0, 0, 0, 5]);
+    t.count("Dani", [10, 6, 4, 1]);
+};
+const COUNT_RIGHT: Step = |t| {
+    t.count("Caro", CAROS);
+    count_the_rest(t);
+};
+
+#[test]
+fn a_mistake_after_a_wrong_count_can_be_undone_at_any_point() {
+    let mut t = reopened();
+    MISCOUNT(&mut t);
+    t.pay("Caro", true).unwrap();
+    undone_at_any_point(t, &[COUNT_RIGHT, CLOSE]);
+
+    // The same, noticed in the closed game.
+    let mut t = reopened();
+    MISCOUNT(&mut t);
+    t.close().unwrap();
+    t.pay("Caro", true).unwrap();
+    undone_at_any_point(t, &[Table::reopen, COUNT_RIGHT, CLOSE]);
+}
+
+#[test]
+fn a_mistake_after_a_cash_out_changed_can_be_undone_at_any_point() {
+    let mut paid = friday();
+    CARO_LEAVES(&mut paid);
+    paid.pay("Caro", true).unwrap();
+
+    let mut t = paid.clone();
+    UNDO_CAROS(&mut t);
+    t.pay("Caro", true).unwrap();
+    undone_at_any_point(t, &[CARO_LEAVES, COUNT_THE_REST, CLOSE]);
+
+    let mut t = paid;
+    UNDO_CAROS(&mut t);
+    t.cash_out("Caro", [0, 0, 0, 5]).unwrap();
+    t.pay("Caro", true).unwrap();
+    undone_at_any_point(t, &[UNDO_CAROS, CARO_LEAVES, COUNT_THE_REST, CLOSE]);
+}
+
+#[test]
+fn a_mistake_after_the_bank_changed_can_be_undone_at_any_point() {
+    let to_ana: Step = |t| t.set_bank("Ana");
+    let mut t = friday();
+    CARO_LEAVES(&mut t);
+    t.pay("Caro", true).unwrap();
+    t.set_bank("Caro");
+    t.pay("Caro", true).unwrap();
+    undone_at_any_point(t.clone(), &[to_ana, COUNT_THE_REST, CLOSE]);
+
+    COUNT_THE_REST(&mut t);
+    CLOSE(&mut t);
+    undone_at_any_point(t, &[Table::reopen, to_ana, CLOSE]);
 }
 
 #[test]
@@ -458,8 +574,6 @@ fn money_that_comes_back_after_a_recount_is_recorded_before_closing() {
     t.count("Caro", [0, 0, 0, 5]); // $25,000
     t.count("Dani", [10, 6, 4, 1]); // $13,000
     let back = Some(Correction::GetBack(100_000));
-    // It isn't ticked, so this does nothing.
-    t.pay("Caro", false).unwrap();
     assert_eq!(t.left("Caro").correction, back);
     t.pay("Caro", true).unwrap();
     t.pay("Caro", true).unwrap();

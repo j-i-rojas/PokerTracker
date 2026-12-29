@@ -23,12 +23,19 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
     let id = game.read_untracked().id;
     let bank = Signal::derive(move || state.player_name(game.read().bank));
     let payouts = Memo::new(move |_| cash_payouts(&game.read()));
-    let mark = move |(player, paid)| Action::SetPayoutPaid {
-        game: id,
-        player,
-        paid,
+    let mark = move |(row, paid): (Payout, bool)| {
+        let player = row.player;
+        if paid {
+            return Action::MarkPayoutPaid { game: id, player };
+        }
+        Action::UnmarkPayout {
+            game: id,
+            player,
+            marks: row.marks,
+        }
     };
-    let pay = move |(player, paid)| {
+    let pay = move |(row, paid): (Payout, bool)| {
+        let player = row.player;
         let game = game.read_untracked();
         let name = untrack(|| state.player_name(player));
         let tick = Tick {
@@ -36,7 +43,7 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
             failed: text::payment_not_saved(&name, paid),
             event: title_and_day(game.name.as_deref(), game.date),
         };
-        state.save_in_turn(mark((player, paid)), tick);
+        state.save_in_turn(mark((row, paid)), tick);
     };
     let board =
         Memo::new(move |_| leaderboard(&state.data.read(), Scope::Event(EventRef::Cash(id))));
@@ -118,10 +125,10 @@ pub fn PayoutView(
     bank: Signal<String>,
     /// Someone was ticked as paid, or no longer.
     #[prop(into)]
-    on_paid: Callback<(Id, bool)>,
+    on_paid: Callback<(Payout, bool)>,
     /// The action that marks someone as paid, or no longer.
     #[prop(into)]
-    mark: Callback<(Id, bool), Action>,
+    mark: Callback<(Payout, bool), Action>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
     let settling = RwSignal::new(None::<Payout>);
@@ -178,7 +185,8 @@ pub fn PayoutView(
         };
         let toggle = move |paid| match row.get_untracked() {
             Some(row) if row.correction.is_some() => settling.set(Some(row)),
-            _ => on_paid.run((player, paid)),
+            Some(row) => on_paid.run((row, paid)),
+            None => (),
         };
         view! {
             <TickRow
@@ -203,7 +211,8 @@ pub fn PayoutView(
         let row = settling.get()?;
         let player = row.player;
         let correction = row.correction?;
-        let settle = move |sheet: SheetHandle| sheet.save(mark.run((player, true)));
+        let settled = row.clone();
+        let settle = move |sheet: SheetHandle| sheet.save(mark.run((settled.clone(), true)));
         Some(view! {
             <Confirm
                 title=Signal::derive(move || text::settle_title(&state.player_name(player)))

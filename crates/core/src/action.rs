@@ -106,15 +106,20 @@ pub enum Action {
     ReopenCashGame {
         game: Id,
     },
-    /// Ticking a payout says that the player has got exactly that by now, whatever
-    /// was marked as sent before. Unticking it brings back what was marked before
-    /// that. It does nothing to a payout that isn't ticked. While the game is open
-    /// it is for `left_payouts`, and then for `cash_payouts`.
-    /// In a reopened game, what was sent for a final count can't be unticked.
-    SetPayoutPaid {
+    /// Says that the player has got exactly their payout by now, whatever was marked
+    /// as sent before. It changes nothing if that is so already. While the game is
+    /// open it is for `left_payouts`, and then for `cash_payouts`.
+    MarkPayoutPaid {
         game: Id,
         player: Id,
-        paid: bool,
+    },
+    /// Undoes the latest mark of money sent to the player, and brings back the one
+    /// before, whatever the payout is now. `marks` is how many there are, as in
+    /// `Payout::marks`, so that a repeat doesn't undo another one.
+    UnmarkPayout {
+        game: Id,
+        player: Id,
+        marks: usize,
     },
     DeleteCashGame {
         game: Id,
@@ -182,11 +187,16 @@ pub enum Action {
     ReopenElimination {
         event: Id,
     },
-    /// Like `SetPayoutPaid`.
-    SetPrizePaid {
+    /// Like `MarkPayoutPaid`, for a closed event.
+    MarkPrizePaid {
         event: Id,
         player: Id,
-        paid: bool,
+    },
+    /// Like `UnmarkPayout`, for a closed event.
+    UnmarkPrize {
+        event: Id,
+        player: Id,
+        marks: usize,
     },
     DeleteElimination {
         event: Id,
@@ -277,9 +287,12 @@ impl AppData {
             Action::UndoCashOut { game, cash_out } => next.undo_cash_out(game, cash_out)?,
             Action::CloseCashGame { game } => next.close_cash_game(game)?,
             Action::ReopenCashGame { game } => next.reopen_cash_game(game)?,
-            Action::SetPayoutPaid { game, player, paid } => {
-                next.set_payout_paid(game, player, paid)?;
-            }
+            Action::MarkPayoutPaid { game, player } => next.mark_payout_paid(game, player)?,
+            Action::UnmarkPayout {
+                game,
+                player,
+                marks,
+            } => next.unmark_payout(game, player, marks)?,
             Action::DeleteCashGame { game } => next.delete_cash_game(game)?,
             Action::CreateCashTourney { id, name } => next.create_cash_tourney(id, &name)?,
             Action::RenameCashTourney { id, name } => next.rename_cash_tourney(id, &name)?,
@@ -303,11 +316,12 @@ impl AppData {
             Action::SetSplit { event, split } => next.set_split(event, split)?,
             Action::CloseElimination { event } => next.close_elimination(event)?,
             Action::ReopenElimination { event } => next.reopen_elimination(event, now_ms)?,
-            Action::SetPrizePaid {
+            Action::MarkPrizePaid { event, player } => next.mark_prize_paid(event, player)?,
+            Action::UnmarkPrize {
                 event,
                 player,
-                paid,
-            } => next.set_prize_paid(event, player, paid)?,
+                marks,
+            } => next.unmark_prize(event, player, marks)?,
             Action::DeleteElimination { event } => next.delete_elimination(event)?,
         }
         *self = next;

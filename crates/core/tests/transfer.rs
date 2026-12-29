@@ -112,10 +112,9 @@ fn close_cash(data: &mut AppData, game: u128) {
     apply(data, Action::CloseCashGame { game: id(game) });
     apply(
         data,
-        Action::SetPayoutPaid {
+        Action::MarkPayoutPaid {
             game: id(game),
             player: id(BETO),
-            paid: true,
         },
     );
 }
@@ -198,10 +197,9 @@ fn sample() -> AppData {
     apply(&mut data, Action::CloseElimination { event: id(600) });
     apply(
         &mut data,
-        Action::SetPrizePaid {
+        Action::MarkPrizePaid {
             event: id(600),
             player: id(BETO),
-            paid: true,
         },
     );
     data
@@ -1331,6 +1329,12 @@ impl Random {
         setup
     }
 
+    /// Usually how often something was marked as sent to `player`.
+    fn marks(&mut self, data: &AppData, of: Id, player: Id) -> usize {
+        let marks = sent(data).get(&(of, player)).map_or(0, Vec::len);
+        if self.one_in(4) { self.below(4) } else { marks }
+    }
+
     fn split(&mut self) -> Vec<u8> {
         let splits: [&[u8]; 6] = [
             &[100],
@@ -1354,7 +1358,7 @@ const EVENT_IDS: u128 = 300;
 const BUY_IN_IDS: u128 = 1_000;
 const CASH_OUT_IDS: u128 = 2_000;
 
-const KINDS: usize = 39;
+const KINDS: usize = 41;
 
 /// Which variant `action` is. A new one fails to compile here, so that the
 /// generator gets it too.
@@ -1378,7 +1382,7 @@ fn kind(action: &Action) -> usize {
         SetCount { .. } => 14,
         CloseCashGame { .. } => 15,
         ReopenCashGame { .. } => 16,
-        SetPayoutPaid { .. } => 17,
+        MarkPayoutPaid { .. } => 17,
         DeleteCashGame { .. } => 18,
         CreateCashTourney { .. } => 19,
         RenameCashTourney { .. } => 20,
@@ -1396,10 +1400,12 @@ fn kind(action: &Action) -> usize {
         SetSplit { .. } => 32,
         CloseElimination { .. } => 33,
         ReopenElimination { .. } => 34,
-        SetPrizePaid { .. } => 35,
+        MarkPrizePaid { .. } => 35,
         SetCashGameTourney { .. } => 36,
         CashOut { .. } => 37,
         UndoCashOut { .. } => 38,
+        UnmarkPayout { .. } => 39,
+        UnmarkPrize { .. } => 40,
     }
 }
 
@@ -1470,14 +1476,14 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
     let maybe_tourney = random.one_in(2).then_some(tourney);
 
     // Prefer a game that the action can apply to.
-    let wants_closed = matches!(kind, 16 | 17);
+    let wants_closed = matches!(kind, 16 | 17 | 39);
     let fitting: Vec<Id> = data
         .cash_games
         .iter()
         // Those who left are paid in open games too.
         .filter(|game| {
             let someone_left = game.seats.iter().any(|seat| !seat.cash_outs.is_empty());
-            game.closed == wants_closed || kind == 17 && someone_left
+            game.closed == wants_closed || matches!(kind, 17 | 39) && someone_left
         })
         .map(|game| game.id)
         .collect();
@@ -1502,7 +1508,7 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
 
     let stage = match kind {
         23 | 25 | 26 => Stage::Setup,
-        34 | 35 => Stage::Closed,
+        34 | 35 | 40 => Stage::Closed,
         _ => Stage::Running,
     };
     let fitting: Vec<Id> = data
@@ -1594,10 +1600,11 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         },
         15 => CloseCashGame { game },
         16 => ReopenCashGame { game },
-        17 => SetPayoutPaid {
+        17 => MarkPayoutPaid { game, player: seat },
+        39 => UnmarkPayout {
             game,
             player: seat,
-            paid: !random.one_in(4),
+            marks: random.marks(data, game, seat),
         },
         18 => DeleteCashGame {
             game: random.id(GAME_IDS, GAMES),
@@ -1647,10 +1654,14 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         },
         33 => CloseElimination { event },
         34 => ReopenElimination { event },
-        35 => SetPrizePaid {
+        35 => MarkPrizePaid {
             event,
             player: entrant,
-            paid: !random.one_in(4),
+        },
+        40 => UnmarkPrize {
+            event,
+            player: entrant,
+            marks: random.marks(data, event, entrant),
         },
         36 => SetCashGameTourney {
             game: random.id(GAME_IDS, GAMES),
@@ -1721,6 +1732,8 @@ fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction
         );
         for row in &list.rows {
             assert_eq!(row.paid, row.sent == row.amount);
+            let marks = sent.get(&(id, row.player)).map_or(0, Vec::len);
+            assert_eq!(row.marks, marks);
             assert_eq!(row.correction.is_some(), row.sent > 0 && !row.paid);
             seen.extend(row.correction.as_ref().map(mem::discriminant));
         }
@@ -1773,7 +1786,7 @@ fn generated_actions_never_leave_invalid_data() {
             assert_eq!(found, [""; 0], "the page can read every number");
         }
         // Only the payout list itself, or deleting everything, forgets money.
-        if !matches!(wanted, 9 | 17 | 18 | 35) {
+        if !matches!(wanted, 9 | 17 | 18 | 35 | 39 | 40) {
             assert_eq!(sent(&data), sent_before, "step {step}: {action:?}");
         }
         check_payouts(&data, &mut corrections);
@@ -1786,32 +1799,46 @@ fn generated_actions_never_leave_invalid_data() {
             }
         }
         // A tick by mistake can be undone.
-        let untick = match action.clone() {
-            Action::SetPayoutPaid { game, player, paid } => paid.then_some(Action::SetPayoutPaid {
+        let marks = |of: Id, player: Id| sent(&data)[&(of, player)].len();
+        let undo = match action.clone() {
+            _ if sent(&data) == sent_before => None,
+            Action::MarkPayoutPaid { game, player } => Some(Action::UnmarkPayout {
                 game,
                 player,
-                paid: false,
+                marks: marks(game, player),
             }),
-            Action::SetPrizePaid {
+            Action::MarkPrizePaid { event, player } => Some(Action::UnmarkPrize {
                 event,
                 player,
-                paid,
-            } => paid.then_some(Action::SetPrizePaid {
-                event,
-                player,
-                paid: false,
+                marks: marks(event, player),
             }),
             _ => None,
         };
-        if let Some(untick) = untick.filter(|_| sent(&data) != sent_before) {
+        if let Some(undo) = undo {
             let mut undone = data.clone();
-            match undone.apply(untick, clock) {
-                Ok(()) => assert_eq!(sent(&undone), sent_before, "step {step}: {action:?}"),
-                Err(error) => assert_eq!(error, RuleError::PaidForCount),
-            }
+            undone.apply(undo, clock).unwrap();
+            assert_eq!(sent(&undone), sent_before, "step {step}: {action:?}");
+        }
+        // And so can an older one, whatever has changed since.
+        let all = sent(&data);
+        let is_game = |id: Id| data.cash_games.iter().any(|game| game.id == id);
+        let seats: Vec<(Id, Id)> = all.keys().copied().filter(|of| is_game(of.0)).collect();
+        if !seats.is_empty() {
+            let of = random.pick(&seats);
+            let before = &all[&of];
+            let mut undone = data.clone();
+            let undo = Action::UnmarkPayout {
+                game: of.0,
+                player: of.1,
+                marks: before.len(),
+            };
+            undone.apply(undo, clock).unwrap();
+            assert_eq!(validate(&undone), Ok(()));
+            let after = sent(&undone).remove(&of).unwrap_or_default();
+            assert_eq!(after, before[..before.len() - 1]);
         }
         // Sent twice, by a double tap or because the answer got lost.
-        if matches!(wanted, 17 | 35 | 37 | 38) {
+        if matches!(wanted, 17 | 35 | 37..=40) {
             let mut again = data.clone();
             let _ = again.apply(action.clone(), clock);
             assert_eq!(again, data, "step {step}: {action:?}");

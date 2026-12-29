@@ -70,6 +70,8 @@ pub struct Payout {
     pub amount: Cents,
     /// What was marked as sent in all, the latest time. Zero if nothing was.
     pub sent: Cents,
+    /// How many times something was marked as sent. Undoing the latest takes this.
+    pub marks: usize,
     /// Exactly `amount` was sent.
     pub paid: bool,
     /// What to do about money that was sent, if it isn't `amount`.
@@ -89,10 +91,10 @@ pub enum Correction {
 
 impl Payout {
     /// A payout of `amount`, and what was marked as sent each time. `None` if both
-    /// are nothing. If it all came back the row stays, so that it can be unticked.
+    /// are nothing. If it all came back the row stays, so that this can be undone.
     pub(crate) fn new(player: Id, is_bank: bool, amount: Cents, sent: &[Cents]) -> Option<Self> {
         let amount = if is_bank { 0 } else { amount };
-        let listed = amount > 0 || !sent.is_empty();
+        let marks = sent.len();
         let sent = latest(sent);
         let correction = match amount - sent {
             _ if sent == 0 => None,
@@ -101,26 +103,33 @@ impl Payout {
             less if is_bank => Some(Correction::ReturnToBank(-less)),
             less => Some(Correction::GetBack(-less)),
         };
-        listed.then_some(Self {
+        (amount > 0 || marks > 0).then_some(Self {
             player,
             amount,
             sent,
+            marks,
             paid: sent == amount,
             correction,
         })
     }
 
-    /// Ticks or unticks the payout in `sent`, the player's amounts marked as sent.
-    pub(crate) fn mark(&self, paid: bool, sent: &mut Vec<Cents>) {
-        match (self.paid, paid) {
-            (false, true) => sent.push(self.amount),
-            (true, false) => {
-                sent.pop();
-            }
-            // It is so already, and no earlier payment must be forgotten.
-            _ => {}
+    /// Ticks the payout in `sent`, the player's amounts marked as sent. Ticking it
+    /// again changes nothing.
+    pub(crate) fn mark(&self, sent: &mut Vec<Cents>) {
+        if !self.paid {
+            sent.push(self.amount);
         }
     }
+}
+
+/// Removes the latest of `marks` amounts marked as sent. If it isn't there any more
+/// this is a repeat, and an older one must not go too.
+pub(crate) fn unmark(sent: &mut Vec<Cents>, marks: usize) -> Result<(), RuleError> {
+    if marks == 0 || marks != sent.len() && marks != sent.len() + 1 {
+        return Err(RuleError::MarksChanged);
+    }
+    sent.truncate(marks - 1);
+    Ok(())
 }
 
 impl PayoutList {
@@ -367,15 +376,6 @@ fn add_seat(game: &mut CashGame, player: Id) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// Whether the latest payment to `player` was for chips that were counted, in a
-/// game that was reopened. Until the closing `left_payouts` lists the amount that was
-/// sent, so without that payment an older one would be ticked, and forgotten next.
-fn is_paid_for_count(game: &CashGame, player: Id) -> bool {
-    game.seats.iter().any(|seat| {
-        seat.player == player && seat.count.is_some() && latest(&seat.sent) > cashed_out(game, seat)
-    })
-}
-
 fn seat_mut(game: &mut CashGame, player: Id) -> Result<&mut Seat, RuleError> {
     game.seats
         .iter_mut()
@@ -606,12 +606,7 @@ impl AppData {
         Ok(())
     }
 
-    pub(crate) fn set_payout_paid(
-        &mut self,
-        game: Id,
-        player: Id,
-        paid: bool,
-    ) -> Result<(), RuleError> {
+    pub(crate) fn mark_payout_paid(&mut self, game: Id, player: Id) -> Result<(), RuleError> {
         let game = self.game_mut(game)?;
         let payouts = if game.closed {
             cash_payouts(game)
@@ -619,11 +614,17 @@ impl AppData {
             left_payouts(game)
         };
         let row = payouts.row(player)?;
-        if !game.closed && !paid && row.paid && is_paid_for_count(game, player) {
-            return Err(RuleError::PaidForCount);
-        }
-        row.mark(paid, &mut seat_mut(game, player)?.sent);
+        row.mark(&mut seat_mut(game, player)?.sent);
         Ok(())
+    }
+
+    pub(crate) fn unmark_payout(
+        &mut self,
+        game: Id,
+        player: Id,
+        marks: usize,
+    ) -> Result<(), RuleError> {
+        unmark(&mut seat_mut(self.game_mut(game)?, player)?.sent, marks)
     }
 
     pub(crate) fn check_tourney(&self, tourney: Option<Id>) -> Result<(), RuleError> {

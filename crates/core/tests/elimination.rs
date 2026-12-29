@@ -125,11 +125,18 @@ fn reopen() -> Action {
     Action::ReopenElimination { event: id(EVENT) }
 }
 
-fn prize_paid(player: u128, paid: bool) -> Action {
-    Action::SetPrizePaid {
+fn mark(player: u128) -> Action {
+    Action::MarkPrizePaid {
         event: id(EVENT),
         player: id(player),
-        paid,
+    }
+}
+
+fn unmark(player: u128, marks: usize) -> Action {
+    Action::UnmarkPrize {
+        event: id(EVENT),
+        player: id(player),
+        marks,
     }
 }
 
@@ -137,11 +144,17 @@ fn delete() -> Action {
     Action::DeleteElimination { event: id(EVENT) }
 }
 
+/// `payout`, or `changed`, of someone whose amount was marked `marks` times.
+fn marked(marks: usize, payout: Payout) -> Payout {
+    Payout { marks, ..payout }
+}
+
 fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
     Payout {
         player: id(player),
         amount,
         sent: if paid { amount } else { 0 },
+        marks: paid.into(),
         paid,
         correction: None,
     }
@@ -153,6 +166,7 @@ fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> 
         player: id(player),
         amount,
         sent,
+        marks: 1,
         paid: false,
         correction: Some(correction),
     }
@@ -516,7 +530,8 @@ fn unknown_events_are_refused() {
         set_split(&[100]),
         close(),
         reopen(),
-        prize_paid(ANA, true),
+        mark(ANA),
+        unmark(ANA, 1),
         delete(),
     ] {
         t.refused(action, RuleError::NotFound);
@@ -535,7 +550,7 @@ fn actions_need_their_stage() {
         set_split(&[100]),
         close(),
     ];
-    let need_closed = [reopen(), prize_paid(DANI, true)];
+    let need_closed = [reopen(), mark(DANI), unmark(DANI, 1)];
     let refuse = |mut t: Table, actions: &[Action], error: RuleError| {
         for action in actions {
             t.refused(action.clone(), error.clone());
@@ -882,7 +897,7 @@ fn zero_prizes_are_left_out() {
 #[test]
 fn prizes_are_ticked_as_paid() {
     let mut t = closed();
-    t.apply(prize_paid(CARO, true)).unwrap();
+    t.apply(mark(CARO)).unwrap();
     let list = elimination_payouts(t.event());
     assert_eq!(
         list.rows,
@@ -892,11 +907,11 @@ fn prizes_are_ticked_as_paid() {
         ]
     );
     assert_eq!((list.sent, list.to_send), (1_200_000, 4_200_000));
-    t.apply(prize_paid(CARO, false)).unwrap();
+    t.apply(unmark(CARO, 1)).unwrap();
     assert_eq!(elimination_payouts(t.event()).sent, 0);
     // The bank, a player with no prize, and one not in the event.
     for player in [ANA, BETO, GABI, UNKNOWN] {
-        t.refused(prize_paid(player, true), RuleError::NotAPayout);
+        t.refused(mark(player), RuleError::NotAPayout);
     }
 }
 
@@ -912,8 +927,8 @@ fn reopening_returns_to_a_paused_event() {
 #[test]
 fn closing_again_remembers_the_prizes_sent() {
     let mut t = closed();
-    t.apply(prize_paid(DANI, true)).unwrap();
-    t.apply(prize_paid(CARO, true)).unwrap();
+    t.apply(mark(DANI)).unwrap();
+    t.apply(mark(CARO)).unwrap();
     t.apply(reopen()).unwrap();
     t.apply(set_split(&[50, 20, 30])).unwrap();
     t.apply(close()).unwrap();
@@ -926,16 +941,16 @@ fn closing_again_remembers_the_prizes_sent() {
         ]
     );
     assert_eq!((list.sent, list.still_to_send), (4_200_000, 600_000));
-    t.apply(prize_paid(CARO, true)).unwrap();
+    t.apply(mark(CARO)).unwrap();
     let list = elimination_payouts(t.event());
     assert_eq!((list.sent, list.still_to_send), (4_800_000, 0));
     // Unticking brings back what was sent before, however often it is said.
     for _ in 0..2 {
-        t.apply(prize_paid(CARO, false)).unwrap();
+        t.apply(unmark(CARO, 2)).unwrap();
         let list = elimination_payouts(t.event());
         assert_eq!((list.sent, list.still_to_send), (4_200_000, 600_000));
     }
-    t.apply(prize_paid(CARO, true)).unwrap();
+    t.apply(mark(CARO)).unwrap();
 
     // Fewer paid places: Caro gets nothing now, and stays listed.
     t.apply(reopen()).unwrap();
@@ -946,23 +961,26 @@ fn closing_again_remembers_the_prizes_sent() {
         list.rows,
         [
             changed(DANI, 3_600_000, 3_000_000, Correction::SendMore(600_000)),
-            changed(CARO, 0, 1_800_000, Correction::GetBack(1_800_000)),
+            marked(
+                2,
+                changed(CARO, 0, 1_800_000, Correction::GetBack(1_800_000))
+            ),
         ]
     );
     assert_eq!((list.sent, list.to_send), (4_800_000, 3_600_000));
-    t.apply(prize_paid(CARO, true)).unwrap();
+    t.apply(mark(CARO)).unwrap();
     let settled = elimination_payouts(t.event());
-    assert_eq!(settled.rows[1], payout(CARO, 0, true));
+    assert_eq!(settled.rows[1], marked(3, payout(CARO, 0, true)));
 
     // That was a mistake: nothing came back. With the old split again, Caro must
     // not be paid twice.
-    t.apply(prize_paid(CARO, false)).unwrap();
+    t.apply(unmark(CARO, 3)).unwrap();
     assert_eq!(elimination_payouts(t.event()), list);
     t.apply(reopen()).unwrap();
     t.apply(set_split(&[50, 20, 30])).unwrap();
     t.apply(close()).unwrap();
     let list = elimination_payouts(t.event());
-    assert_eq!(list.rows[1], payout(CARO, 1_800_000, true));
+    assert_eq!(list.rows[1], marked(2, payout(CARO, 1_800_000, true)));
 }
 
 #[test]
@@ -1165,7 +1183,7 @@ fn a_different_winner_changes_only_some_payouts() {
     }
     t.apply(close()).unwrap();
     for player in [DANI, CARO, BETO] {
-        t.apply(prize_paid(player, true)).unwrap();
+        t.apply(mark(player)).unwrap();
     }
     t.apply(reopen()).unwrap();
     t.apply(undo()).unwrap();
@@ -1190,6 +1208,48 @@ fn a_different_winner_changes_only_some_payouts() {
         list.to_get_back,
     ];
     assert_eq!(totals, [4_500_000, 4_500_000, 1_200_000, 1_200_000]);
+}
+
+#[test]
+fn a_prize_ticked_by_mistake_can_be_undone_at_once_or_after_the_correction() {
+    // A wrong split, and a wrong order: Caro second instead of third.
+    let wrong = [
+        vec![set_split(&[60, 40])],
+        vec![undo(), undo(), knock_out(ANA), knock_out(CARO)],
+    ];
+    let right = [
+        vec![set_split(&[50, 30, 20])],
+        vec![undo(), undo(), knock_out(CARO), knock_out(ANA)],
+    ];
+    for (wrong, right) in wrong.into_iter().zip(right) {
+        for late in [false, true] {
+            let mut t = closed();
+            t.apply(mark(CARO)).unwrap();
+            let paid = elimination_payouts(t.event());
+            let change = |t: &mut Table, actions: &[Action]| {
+                t.apply(reopen()).unwrap();
+                for action in actions {
+                    t.apply(action.clone()).unwrap();
+                }
+                t.apply(close()).unwrap();
+            };
+            change(&mut t, &wrong);
+            t.apply(mark(CARO)).unwrap();
+            if late {
+                change(&mut t, &right);
+            }
+            for _ in 0..2 {
+                t.apply(unmark(CARO, 2)).unwrap();
+            }
+            for marks in [0, 3] {
+                t.refused(unmark(CARO, marks), RuleError::MarksChanged);
+            }
+            if !late {
+                change(&mut t, &right);
+            }
+            assert_eq!(elimination_payouts(t.event()), paid);
+        }
+    }
 }
 
 #[test]

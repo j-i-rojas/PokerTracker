@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AppData, Cents, Elimination, Entrant, Id, Level, MAX_BUY_IN, MAX_LEVEL_MINUTES, MAX_LEVELS,
     MAX_POT, MAX_STARTING_CHIPS, MAX_TIME_MS, Payout, PayoutList, RuleError, Stage, Timer,
-    action::check_date, players::required_name,
+    action::check_date, cash::unmark, players::required_name,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -615,17 +615,22 @@ impl AppData {
         Ok(())
     }
 
-    pub(crate) fn set_prize_paid(
-        &mut self,
-        event: Id,
-        player: Id,
-        paid: bool,
-    ) -> Result<(), RuleError> {
+    pub(crate) fn mark_prize_paid(&mut self, event: Id, player: Id) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Closed)?;
         let payouts = elimination_payouts(event);
         let row = payouts.row(player)?;
-        row.mark(paid, &mut entrant_mut(event, player)?.prize_sent);
+        row.mark(&mut entrant_mut(event, player)?.prize_sent);
         Ok(())
+    }
+
+    pub(crate) fn unmark_prize(
+        &mut self,
+        event: Id,
+        player: Id,
+        marks: usize,
+    ) -> Result<(), RuleError> {
+        let event = self.event_at(event, Stage::Closed)?;
+        unmark(&mut entrant_mut(event, player)?.prize_sent, marks)
     }
 
     fn event_mut(&mut self, id: Id) -> Result<&mut Elimination, RuleError> {

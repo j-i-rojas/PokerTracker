@@ -1009,8 +1009,8 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         }
         RuleError::BadCount => "Type whole numbers of chips, up to 100,000 of each color.".into(),
         RuleError::NotAPayout => "There is nothing to pay this player.".into(),
-        RuleError::PaidForCount => {
-            "This was paid for the final count. Close the game to change it.".into()
+        RuleError::MarksChanged => {
+            "This player's payments have changed in the meantime. Check them and try again.".into()
         }
         RuleError::BadLevels => format!(
             "Check the blinds and starting chips. You need 1 to {MAX_LEVELS} levels of 1 to \
