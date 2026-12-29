@@ -1,10 +1,10 @@
 // Elimination tourneys: setup, the blind timer, knockouts and prizes. Give the
 // names of cases to run only those.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import {
+  adb,
   changeSaves,
   closeApp,
   connect,
@@ -159,12 +159,16 @@ async function onPhone({ width, onItsSide = false, text = 1 }, test) {
     const value = await shell(`settings get system ${name}`);
     return `settings put system ${name} ${value === "null" ? usual : value}`;
   };
+  const upright = await setting("user_rotation", 0);
   const [, pixels] = /Physical size: (\d+)x/.exec(await shell("wm size"));
   const override = /Override density: (\d+)/.exec(await shell("wm density"))?.[1];
   const before = [
     `wm density ${override ?? "reset"}`,
     await setting("font_scale", 1),
-    await setting("user_rotation", 0),
+    upright,
+    // Android keeps the phone on its side if it may turn by itself again before
+    // it has turned back.
+    `for i in $(seq 50); do dumpsys window displays | grep mDisplayRotation=ROTATION_${90 * upright.at(-1)} >/dev/null && break; sleep 0.1; done`,
     await setting("accelerometer_rotation", 1),
   ];
   const wanted = [`settings put system font_scale ${text}`];
@@ -183,10 +187,8 @@ async function onPhone({ width, onItsSide = false, text = 1 }, test) {
     await heading("Games");
   };
   // An error on the page ends the script at once, so without `finally`.
-  const { ANDROID_HOME } = process.env;
-  const adb = ANDROID_HOME ? `${ANDROID_HOME}/platform-tools/adb` : "adb";
-  const serial = device.serial();
-  const putBack = () => execFileSync(adb, ["-s", serial, "shell", before.join("; ")]);
+  const phone = device;
+  const putBack = () => adb(phone, "shell", before.join("; "));
   process.once("exit", putBack);
   try {
     await reopen(wanted);

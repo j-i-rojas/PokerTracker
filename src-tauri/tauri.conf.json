@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": { "script": "trunk serve", "cwd": "../ui" },
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": { "script": "trunk build --release", "cwd": "../ui" },
+    "beforeBuildCommand": { "script": "../scripts/before-build.sh", "cwd": "../ui" },
     "frontendDist": "../ui/dist"
   },
   "app": {

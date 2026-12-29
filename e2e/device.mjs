@@ -1,5 +1,9 @@
 // Opens the installed debug build on the `poker_beta` emulator. Any error the
 // page throws, such as a panic in the app, ends the script as failed.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { _android } from "playwright-core";
 
 const PACKAGE = "io.pokertracker.mobile";
@@ -139,6 +143,39 @@ export async function doubleTap(page, locator, { gap = 120, across = 0.5 } = {})
 /** Kills the app, as Android or the user might. */
 export async function forceStop(device) {
   await inTime("stop the app", shell(device, `am force-stop ${PACKAGE}`));
+}
+
+/** Runs adb on `device`, without its connection. Returns what it prints. */
+export function adb(device, ...args) {
+  const { ANDROID_HOME } = process.env;
+  const path = ANDROID_HOME ? `${ANDROID_HOME}/platform-tools/adb` : "adb";
+  return execFileSync(path, ["-s", device.serial(), ...args]).toString().trim();
+}
+
+/** The path of the debug build, which must exist. */
+export function debugBuild() {
+  const apk = fileURLToPath(
+    new URL(
+      "../src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk",
+      import.meta.url,
+    ),
+  );
+  if (!existsSync(apk)) throw new Error(`Build the app first. There is no ${apk}`);
+  return apk;
+}
+
+/** Removes the app and its data, installs the debug build, and opens it. */
+export async function reinstall(device) {
+  const apk = debugBuild();
+  await forceStop(device);
+  const isInstalled = async () =>
+    (await shell(device, "pm list packages --user 0")).split(/\s+/).includes(`package:${PACKAGE}`);
+  if (!(await isInstalled())) throw new Error("The app was not installed.");
+  adb(device, "uninstall", PACKAGE);
+  if (await isInstalled()) throw new Error("The app is still installed.");
+  adb(device, "install", apk);
+  await disconnect(device);
+  return openApp({ fresh: false });
 }
 
 /** Closes the connection to `device`, which must be opened again to go on. */
