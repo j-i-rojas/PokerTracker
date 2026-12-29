@@ -1,0 +1,118 @@
+# Publishes the app: PRE when `pre-release` changes, and stable, which all users get,
+# when `main` does. README.md describes it.
+#
+# Don't rename or move this file. PRE's build number is the number of the run, which
+# GitHub counts for each file, and phones refuse a lower one than they have.
+#
+# There is no cache anywhere here: what other runs built has no place in a signed app.
+name: Deploy
+
+on:
+  push:
+    branches: [pre-release, main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Also stops when something fails before a `|`, unlike the one GitHub picks.
+    shell: bash
+
+concurrency:
+  # One at a time for each branch, and never stopped halfway. Of those that wait, only
+  # the newest runs.
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+# GitHub keeps checks by commit and name, and the next pull request into `main` has the
+# commit that is deployed here. So no job is called like one that pull requests need.
+jobs:
+  path:
+    name: May be published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check that it came through the branches
+        run: scripts/ci/came-through.sh "$GITHUB_REF_NAME" "$GITHUB_SHA"
+      # Again before publishing. Here it saves building for nothing.
+      - name: Check that the version is free
+        run: scripts/ci/check-tag.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  checks:
+    name: Checks before publishing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci/setup-android.sh
+      - run: scripts/check.sh
+
+  # The only job that gets the signing key. It can't change anything on GitHub.
+  signed-app:
+    name: Signed app
+    needs: [path, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci/setup-android.sh
+      - name: Write the signing key
+        run: scripts/ci/write-key.py
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      - name: Build, sign and check the app
+        run: |
+          case $GITHUB_REF_NAME in
+              main) scripts/release.sh ;;
+              pre-release) scripts/release.sh pre "$GITHUB_RUN_NUMBER" ;;
+              *) exit 1 ;;
+          esac
+        env:
+          # So that no process stays that knows the password.
+          GRADLE_OPTS: -Dorg.gradle.daemon=false
+      # Gradle's own cache has the password too.
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf ~/.config/poker-tracker src-tauri/gen/android/.gradle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-app
+          path: target/release-apk/
+          if-no-files-found: error
+          retention-days: 1
+          # When the run is run again.
+          overwrite: true
+
+  # The only job that can change something on GitHub. It never sees the key.
+  publish:
+    name: Publish
+    needs: signed-app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to make the release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-app
+          path: ${{ runner.temp }}/signed-app
+      - run: scripts/ci/publish.sh "$RUNNER_TEMP/signed-app"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -9,7 +9,9 @@ whoever builds it.
 
 ## For players
 
-You need the file `poker-tracker.apk`, Android 7 or newer, and version 96 or newer
+You need the file `poker-tracker.apk`, which is at
+[the latest release](https://github.com/j-i-rojas/PokerTracker/releases/latest), Android 7
+or newer, and version 96 or newer
 of Android System WebView, the part of Android that shows the app. Only Android 16
 has been tested, on an emulator with WebView 133. Your data stays on your phone.
 
@@ -157,7 +159,7 @@ Run before every commit:
 scripts/check.sh
 ```
 
-It tests the rules for pull requests, checks formatting, runs Clippy with warnings as errors (the UI for
+It tests the rules for pull requests and for publishing, checks formatting, runs Clippy with warnings as errors (the UI for
 WebAssembly, the app for Android) and tests every crate but the app. It needs `jq` and
 Python 3.11 or newer. The app
 crate is never built for the desktop, so it needs no webkit2gtk. A new crate
@@ -211,6 +213,9 @@ Every change goes through pull requests, merged with merge commits:
 ```
 any branch → dev → pre-release → main
 ```
+
+A merge into `pre-release` publishes a new Poker Tracker PRE, and one into `main` a new
+Poker Tracker for all users: see [Publishing](#publishing).
 
 `dev` takes any branch, also from a fork. `pre-release` takes only `dev`, and `main`
 only `pre-release`, both of this repository. Rulesets on GitHub hold for everyone, the
@@ -268,7 +273,7 @@ it can't affect the app, in the file of its tool and with the reason:
 - `.github/zizmor.yml`, which doesn't exist until it is needed.
 - For CodeQL, dismiss the alert on GitHub with the reason.
 
-The versions of the tools are in `scripts/ci/setup-android.sh` and the two workflows,
+The versions of the tools are in `scripts/ci/setup-android.sh` and the workflows,
 each with its checksum, and actions are pinned to a commit. When you raise Trunk, the
 Tauri CLI or the NDK, change this file too; `scripts/check.sh` compares the first two.
 
@@ -281,6 +286,61 @@ with real history.
 
 There are two apps from the same code: Poker Tracker, and Poker Tracker PRE with a
 purple icon and "Poker PRE" under it, for trying changes. Each has its own data.
+
+### Publishing
+
+GitHub builds, signs and publishes both apps by itself, in the action Deploy
+(`.github/workflows/deploy.yml`):
+
+| Merge | What it publishes |
+|---|---|
+| `dev` into `pre-release` | Poker Tracker PRE, such as `v0.2.0-pre.14`, marked as a pre-release. The last number is that of the Deploy run |
+| `pre-release` into `main` | Poker Tracker, such as `v0.2.0`. **All users are told about it** |
+
+So to publish:
+
+1. Raise `version` in `src-tauri/tauri.conf.json` on a working branch, with everything else
+   that goes in the release, and take it to `dev`. Each stable release needs a higher
+   version than the last; PRE builds may share one. See
+   [Building it by hand](#building-it-by-hand) for how to number it.
+2. Merge `dev` into `pre-release`, and wait for Deploy. Try PRE on a phone.
+3. Run the end-to-end tests, and merge `pre-release` into `main` when everyone may have it.
+
+Before Deploy touches the signing key, it runs `scripts/check.sh` again and refuses:
+
+- what didn't come through `dev`, and for `main` also through `pre-release`. This looks at
+  every merge in the branch, because what was refused once would go out with the next one.
+  To get out of that, take those same commits through `dev` too, and undo there what you
+  don't want;
+- a version that is published already or, for stable, isn't higher than the last.
+
+Then `scripts/release.sh` builds and checks the app. Another job, without the key, uploads
+the APK and its SHA-256 to a draft, compares them with what was built, and only then
+publishes. If anything fails, users see nothing: run the failed jobs again, which replaces
+the draft. If it says that GitHub didn't let it make the tag, make it by hand as it says,
+and run the job again. A bad release can't be taken back from phones that have it: publish
+a higher version.
+
+Deploys of one branch wait for each other. If several wait, only the newest runs. Don't
+rename `deploy.yml`: GitHub would count its runs from 1 again, and phones refuse a PRE with
+a lower number than theirs.
+
+The key is in the secrets of the GitHub environment `release`, which only `pre-release` and
+`main` may use:
+
+| Secret | What it is |
+|---|---|
+| `KEYSTORE_BASE64` | The file `release.jks`, in base64 |
+| `KEYSTORE_PASSWORD` | `storePassword` |
+| `KEY_ALIAS` | `keyAlias` |
+
+The files on the owner's computer and their backups stay the originals: GitHub never shows
+a secret again. Give a secret to `gh secret set <name> --env release` through a pipe, never
+as an argument, and never print it.
+
+### Building it by hand
+
+Deploy does this by itself. By hand it also works, with the key on your computer.
 
 1. Raise `version` in `src-tauri/tauri.conf.json`, such as from 0.1.0 to 0.1.1.
    Android compares a number made from it (0.1.1 is 1001, and 1.2.3 is 1002003),

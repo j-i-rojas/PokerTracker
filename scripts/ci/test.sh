@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the rules that pull requests must follow. Run by scripts/check.sh.
+# Tests the rules that pull requests must follow, and Deploy. Run by scripts/check.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -169,3 +169,4 @@ grep -qF "bindgen=wasm-bindgen-$bindgen-" setup-android.sh ||
 
 [[ ! $failed ]] || exit 1
 echo "The pull request rules work."
+./test-deploy.sh

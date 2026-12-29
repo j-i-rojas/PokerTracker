@@ -12,8 +12,9 @@ export JAVA_HOME=$JAVA_HOME_21_X64
 unset NDK_HOME
 . scripts/env.sh
 ndk=${NDK_HOME##*/}
-# It checks what it downloads, and does nothing if that NDK is there.
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" < <(yes) >/dev/null
+# It checks what it downloads, and does nothing if they are there. release.sh needs
+# those build tools.
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" "build-tools;36.0.0" < <(yes) >/dev/null
 grep -qxF "Pkg.Revision = $ndk" "$NDK_HOME/source.properties"
 {
     echo "JAVA_HOME=$JAVA_HOME"
