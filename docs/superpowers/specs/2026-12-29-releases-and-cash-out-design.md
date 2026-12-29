@@ -29,16 +29,27 @@ Players leave before the night ends, and sometimes the one leaving is the bank. 
 ## Part 1: GitHub and the two apps
 
 ### Branches
-`*-branch` → `pre-release` → `main` (owner's decision). Both main branches take changes only through pull requests whose checks pass: `pre-release` only from a branch whose name ends in `-branch`, `main` only from `pre-release`. No approving review is needed, since the owner works alone. Pull requests are merged with merge commits, so the two branches don't drift apart. **(call)**
+Any branch → `dev` → `pre-release` → `main` (owner's decision).
+
+| Branch | Takes changes from | What it gives |
+|---|---|---|
+| `dev` | any working branch | Checks and security audits. Nothing is published |
+| `pre-release` | `dev` only | A new PRE app |
+| `main` | `pre-release` only | A new stable app for all users |
+
+All three take changes only through pull requests whose checks pass. No approving review is needed, since the owner works alone. Pull requests are merged with merge commits, so the branches don't drift apart. **(call)**
 
 ### Actions
-- **Build** runs on every pull request to either branch: the checks of `scripts/check.sh`, the branch rule above, and a debug build of the app that can be downloaded from the run. It has no access to the signing key. For `main` it also requires a version higher than the last stable release.
+- **Build** runs on every pull request to the three branches: the checks of `scripts/check.sh`, the branch rule above, and a debug build of the app that can be downloaded from the run. It has no access to the signing key. For `main` it also requires a version higher than the last stable release.
+- **Security** runs on every pull request to `dev`, and must pass. It looks for: known vulnerabilities in the Rust and test dependencies, dependencies with licenses that don't fit ours, passwords or keys in the code or its history, risky code (GitHub's CodeQL, for the languages it supports), and unsafe settings in the Actions themselves. It runs again on pull requests to `pre-release` and `main`, and every week on `main`, because new vulnerabilities are found in code that hasn't changed. **(call)**
+- A finding that doesn't affect the app can be accepted only in a file in the repository, with the reason. **(call)**
+- GitHub's own secret scanning, which blocks uploads that contain a known kind of key, and its alerts for vulnerable dependencies are turned on.
 - **Deploy** runs when `pre-release` or `main` changes: the same checks, then the signed build with every check of `scripts/release.sh`, then a GitHub release with the APK and its SHA-256. If anything fails, nothing is published.
 - **Merging to `main` publishes to all users.** So the owner merges to `main`, or says so explicitly each time.
 - End-to-end tests still run on this computer's emulator, before each pull request to `main`. **(call)**
 
 ### The signing key
-The key and its password are stored as GitHub secrets that only Deploy can read, and only on the two main branches. They are never printed. Both apps use the same key. **(call)** The files on the owner's computer, and their backups, stay the originals.
+The key and its password are stored as GitHub secrets that only Deploy can read, and only on `pre-release` and `main`. They are never printed. Both apps use the same key. **(call)** The files on the owner's computer, and their backups, stay the originals.
 
 ### Two apps
 
@@ -108,15 +119,18 @@ Everyone with chips still on the table must be counted; those who left are not a
 ### Data
 Export files and the database go to version 2, and version 1 of both keeps being read. The stable app refuses version 2 files until it gets this change, with the message it already has.
 
+## License
+The owner wants a permissive license that prevents commercial use. The repository uses the **PolyForm Noncommercial License 1.0.0**: anyone may use, change and share the code for noncommercial purposes, keeping the license and the copyright notice. **(call)** Strictly, this is "source-available" and not "open source", since open source licenses can't forbid commercial use. The owner keeps all rights, including selling the app. The fonts and libraries inside keep their own licenses. The copyright notice names the GitHub account, not a personal name. **(call)**
+
 ## Order of work
-1. Merge the finished beta into `main` locally. Create the public repository `PokerTracker` in the owner's account and upload `main` and `pre-release`. Nothing is published to users by this.
-2. Part 1 on `releases-branch` → `pre-release`, which publishes the first PRE. After the owner tries it → `main`, which publishes the first stable release, 0.2.0.
-3. Part 2 on `cash-out-branch`, the same way, as 0.3.0. This also proves that both update notices work.
+1. Merge the finished beta into `main` locally. Create the public repository `PokerTracker` in the owner's account and upload `main`, `pre-release` and `dev`. Nothing is published to users by this.
+2. Part 1 on its own branch → `dev` → `pre-release`, which publishes the first PRE. After the owner tries it → `main`, which publishes the first stable release, 0.2.0.
+3. Part 2 on its own branch, the same way, as 0.3.0. This also proves that both update notices work.
 
 ## Checking it works
 - Rules: leaving, returning, several banks, unpaid leavers at a transfer, a bank that isn't playing, every undo, balances that always sum to zero, and version 1 data.
 - On the emulator: both apps side by side; an update over existing data in each; offline and broken answers from GitHub; a night with a leaver, a bank change and a close.
-- On GitHub: a failing check blocks the merge; a wrong branch is refused; the published APK has the right ID, version and signature.
+- On GitHub: a failing check or audit blocks the merge; a wrong branch is refused; the published APK has the right ID, version and signature.
 
 ## Left to the builder
-Workflow layout, how data is stored, exact wording and colors. Third-party actions are pinned to exact commits. The repository has no open-source license for now, so others may read the code but not reuse it. **(call)**
+Workflow layout, how data is stored, exact wording and colors. Third-party actions are pinned to exact commits.
