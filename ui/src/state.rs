@@ -101,7 +101,7 @@ pub struct AppState {
     pub failed_ticks: RwSignal<Vec<FailedTick>>,
     /// Whether a sheet covers the screen.
     pub sheet_open: RwSignal<bool>,
-    /// Whether there is an import to undo.
+    /// Whether there is an import to undo, or the phone can't tell.
     pub has_backup: RwSignal<bool>,
     /// Whether there is a file to share, exported since the app started and
     /// since the last import or undo.
@@ -167,10 +167,10 @@ impl AppState {
     }
 
     /// Waits until everything asked for so far is saved. Fails if a tick among
-    /// it does.
-    pub async fn all_saved(&self) -> Result<(), SaveError> {
-        // Only an import or undo drops it, and then there is nothing to wait for.
-        self.in_turn(None, Id::new_v4()).await.unwrap_or(Ok(()))
+    /// it does. `None` if everything was replaced in the meantime: whatever this
+    /// was for was about the old data.
+    pub async fn all_saved(&self) -> Option<Result<(), SaveError>> {
+        self.in_turn(None, Id::new_v4()).await
     }
 
     async fn in_turn(&self, change: Option<Change>, asker: Id) -> Option<Result<(), SaveError>> {

@@ -392,7 +392,11 @@ fn an_unreadable_backup_is_damaged_and_changes_nothing() {
     store.replace_all(&sample()).unwrap();
     sql(&path, "UPDATE backup SET body = '{'");
     let before = fs::read(&path).unwrap();
-    assert_damaged(store.undo_import());
+    let result = store.undo_import();
+    assert!(
+        matches!(result, Err(StoreError::DamagedBackup(_))),
+        "{result:?}"
+    );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 

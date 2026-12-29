@@ -196,6 +196,17 @@ fn YourData(
     let close = move |()| question.set(None);
     let exported = NodeRef::<html::Div>::new();
 
+    // An export may end after the user left and came back. Then it is not from
+    // this screen, but it moves the buttons here all the same. `start` does this
+    // for errors.
+    Effect::new(move |before: Option<()>| {
+        state.exported.track();
+        state.has_backup.track();
+        if before.is_some() {
+            view_changed();
+        }
+    });
+
     // Gone once the screen is.
     let alive = StoredValue::new(());
     // Android's screens take a moment to open, and only one may.
@@ -209,7 +220,7 @@ fn YourData(
             let error = work.await.err();
             let is_here = !alive.is_disposed();
             if is_here || error.is_some() {
-                // A message or a button comes or goes.
+                // The message may show on a screen that doesn't expect it.
                 view_changed();
                 state.error.set(error);
             }
@@ -237,7 +248,10 @@ fn YourData(
     };
     let export = move |_| {
         start(Box::pin(async move {
-            state.all_saved().await?;
+            match state.all_saved().await {
+                Some(result) => result?,
+                None => return Ok(()),
+            }
             if alive.is_disposed() {
                 return Ok(());
             }
@@ -262,7 +276,10 @@ fn YourData(
         let navigate = navigate.clone();
         start(Box::pin(async move {
             // So that the preview counts them, and none comes after it.
-            state.all_saved().await?;
+            match state.all_saved().await {
+                Some(result) => result?,
+                None => return Ok(()),
+            }
             if alive.is_disposed() {
                 return Ok(());
             }
@@ -275,6 +292,7 @@ fn YourData(
                 return backend::cancel_import().await.map_err(SaveError::Command);
             }
             keep_edits.run(());
+            state.has_backup.set(preview.has_backup.unwrap_or(true));
             state.preview.set(Some(preview));
             navigate(IMPORT, Default::default());
             Ok(())

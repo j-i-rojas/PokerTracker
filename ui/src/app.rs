@@ -34,8 +34,8 @@ pub fn App() -> impl IntoView {
         let result = async {
             let data = backend::load().await?;
             // Data that can be read must be shown, whatever is wrong with the
-            // backup. Until the next start there is just no undo.
-            Ok((data, backend::has_backup().await.unwrap_or(false)))
+            // backup. If there may be one, undoing is offered.
+            Ok((data, backend::has_backup().await.unwrap_or(true)))
         };
         loaded.set(Some(result.await));
     });

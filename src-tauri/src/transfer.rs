@@ -89,10 +89,13 @@ pub async fn pick_import(app: AppHandle) -> Result<Option<ImportPreview>, Comman
             }
             CommandError::Import(error)
         })?;
-        let current = app.state::<Database>().with(|store| store.load())?;
+        let database = app.state::<Database>();
+        let current = database.with(|store| store.load())?;
         let preview = ImportPreview {
             incoming: summarize(&data),
             current: summarize(&current),
+            // Already in the log if it failed.
+            has_backup: database.with(|store| store.has_backup()).ok(),
         };
         let waits = app.state::<Waiting>().lock().finish(pick, data);
         Ok(waits.then_some(preview))

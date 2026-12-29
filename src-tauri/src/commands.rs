@@ -66,6 +66,7 @@ pub fn now_ms() -> i64 {
 // The codes the UI turns into messages. The details go to the log.
 const NEWER_DATABASE: &str = "newer_database";
 const DAMAGED: &str = "damaged";
+const DAMAGED_BACKUP: &str = "damaged_backup";
 const DISK_FULL: &str = "disk_full";
 const STORAGE: &str = "storage";
 const NO_BACKUP: &str = "no_backup";
@@ -76,6 +77,7 @@ fn describe(error: StoreError) -> CommandError {
         StoreError::Rule(rule) => return CommandError::Rule(rule.clone()),
         StoreError::NewerDatabase => NEWER_DATABASE,
         StoreError::Damaged(_) => DAMAGED,
+        StoreError::DamagedBackup(_) => DAMAGED_BACKUP,
         StoreError::Sql(sql) => match sql.sqlite_error_code() {
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => DAMAGED,
             Some(ErrorCode::DiskFull) => DISK_FULL,

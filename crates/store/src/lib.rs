@@ -2,6 +2,7 @@
 //! transaction, so it is saved whole or not at all.
 
 mod pending;
+mod save;
 
 use std::{collections::BTreeMap, error::Error, fmt, fs::File, io::Read, path::Path};
 
@@ -12,6 +13,7 @@ use serde::{Serialize, de::DeserializeOwned};
 pub use pending::{PendingImport, Pick};
 /// Tells apart what is inside [`StoreError::Sql`].
 pub use rusqlite::ErrorCode;
+pub use save::{SaveTarget, Unsaved, save_checked};
 
 /// The `user_version` of the databases written, and the newest one opened.
 const SCHEMA_VERSION: i64 = 1;
@@ -43,6 +45,8 @@ pub enum StoreError {
     Sql(rusqlite::Error),
     /// The database holds something that cannot be read. It is left as it is.
     Damaged(String),
+    /// The backup cannot be read. The data itself is not affected.
+    DamagedBackup(String),
 }
 
 impl fmt::Display for StoreError {
@@ -53,6 +57,7 @@ impl fmt::Display for StoreError {
             Self::NothingToImport => f.write_str("there is no file to import"),
             Self::NewerDatabase => f.write_str("the database is from a newer version"),
             Self::Sql(error) => write!(f, "database error: {error}"),
+            Self::DamagedBackup(what) => write!(f, "damaged backup: {what}"),
             Self::Damaged(what) => write!(f, "damaged database: {what}"),
         }
     }
@@ -149,8 +154,9 @@ impl Store {
             .optional()?;
         let body = body
             .ok_or(StoreError::NoBackup)?
-            .map_err(|error| damaged(format!("backup: {error}")))?;
-        let backup: AppData = parse("backup", &body)?;
+            .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
+        let backup: AppData = serde_json::from_str(&body)
+            .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
         write(&tx, &read(&tx)?, &backup)?;
         tx.execute("DELETE FROM backup", [])?;
         tx.commit()?;

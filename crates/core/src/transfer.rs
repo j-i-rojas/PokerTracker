@@ -66,6 +66,9 @@ impl DataSummary {
 pub struct ImportPreview {
     pub incoming: DataSummary,
     pub current: DataSummary,
+    /// Whether the phone also keeps the data from before the last import, which
+    /// this one would erase for good. `None` if it can't tell.
+    pub has_backup: Option<bool>,
 }
 
 #[derive(Serialize)]

@@ -663,6 +663,15 @@ pub const IMPORT_REPLACES: &str =
     "Everything on this phone will be replaced with what is in the file.";
 pub const IMPORT_INTO_EMPTY: &str = "There are no players or games on this phone yet, so none are \
                                      lost. The settings come from the file too.";
+/// Instead of `IMPORT_INTO_EMPTY`, before one of the two warnings below.
+pub const IMPORT_EMPTY_NOW: &str = "There are no players or games on this phone right now. The \
+                                    settings are replaced with those in the file.";
+pub const IMPORT_ERASES_BACKUP: &str = "The data from before the last import will be gone for \
+                                        good. To keep it, cancel and undo that import first, in \
+                                        Settings.";
+pub const IMPORT_MAY_ERASE_BACKUP: &str = "This phone may also keep data from before an earlier \
+                                           import. That will be gone for good. To keep it, cancel \
+                                           and undo that import first, in Settings.";
 pub const IMPORT_DROPS_EDITS: &str = "Your unsaved changes in Settings will be lost.";
 pub const IN_THE_FILE: &str = "In the file";
 pub const ON_THIS_PHONE: &str = "On this phone";
@@ -671,6 +680,9 @@ pub const IMPORT_THIS_FILE: &str = "Import this file";
 pub const REPLACE_TITLE: &str = "Replace everything?";
 pub const REPLACE_HELP: &str = "The players, games, tourneys and settings on this phone are \
                                 replaced with those in the file. Settings then offers to undo it.";
+/// Goes before one of the warnings about the backup.
+pub const REPLACE_KEEPS_ONE: &str = "What is on this phone now is replaced with what is in the \
+                                     file. Only that can be undone.";
 pub const REPLACE_DATA: &str = "Replace data";
 pub const IMPORTED: &str = "Import finished";
 pub const IMPORTED_HELP: &str = "This phone now has everything from the file.";
@@ -737,6 +749,10 @@ fn storage_message(code: &str) -> &'static str {
              app or clear its data: that would erase what can still be rescued. Ask for help where \
              you got the app."
         }
+        "damaged_backup" => {
+            "The data from before the import can't be read, so the import can't be undone. The \
+             data on this phone now was not changed."
+        }
         "disk_full" => "The phone is full, so this wasn't saved. Free some space and try again.",
         "no_backup" => "There is no import to undo.",
         "nothing_to_import" => {
@@ -753,7 +769,22 @@ fn file_message(code: &str) -> &'static str {
     match code {
         "too_large" => "That file is larger than 20 MB, so it isn't from this app. Pick another.",
         "not_text" => "That file isn't from this app. Pick another.",
-        "not_saved" => "The file was not saved correctly. Save it again somewhere else.",
+        "not_opened" => {
+            "The phone couldn't open that file, so nothing was exported. Try again, or pick \
+             another place."
+        }
+        "not_saved" => {
+            "The file was not saved correctly, so it was removed. Check that there is free space, \
+             then export again or pick another place."
+        }
+        "not_removed" => {
+            "The file was not saved correctly and may be incomplete. Don't rely on it. Delete it, \
+             then export again somewhere else."
+        }
+        "not_checked" => {
+            "The file was saved, but the phone couldn't check it. To be sure, tap Import data, \
+             pick it and compare the totals, then tap Cancel. Or export again somewhere else."
+        }
         "not_shared" => {
             "The file can't be shared. It may have been moved or deleted. Export your data again."
         }
@@ -938,8 +969,17 @@ mod tests {
 
     #[test]
     fn files_that_cannot_be_used_have_their_own_messages() {
-        let files = ["too_large", "not_text", "not_saved", "not_shared", "failed"]
-            .map(|code| CommandError::File(code.into()));
+        let files = [
+            "too_large",
+            "not_text",
+            "not_opened",
+            "not_saved",
+            "not_removed",
+            "not_checked",
+            "not_shared",
+            "failed",
+        ]
+        .map(|code| CommandError::File(code.into()));
         let imports = [
             ImportError::NotOurFile,
             ImportError::NewerVersion { found: 2 },
@@ -961,6 +1001,7 @@ mod tests {
         let codes = [
             "newer_database",
             "damaged",
+            "damaged_backup",
             "disk_full",
             "no_backup",
             "nothing_to_import",

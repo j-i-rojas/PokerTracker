@@ -4,16 +4,33 @@
 //! the UI turns into messages; anything else is the plugin's own description,
 //! which is for the log.
 
-use std::io::Read;
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    time::Duration,
+};
 
+use poker_store::{SaveTarget, Unsaved, save_checked};
 use tauri::AppHandle;
 use tauri_plugin_android_fs::{AndroidFsExt, FileAccessMode, FsUri};
 
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 const TOO_LARGE: &str = "too_large";
 const NOT_TEXT: &str = "not_text";
+const NOT_OPENED: &str = "not_opened";
+/// It was removed.
 const NOT_SAVED: &str = "not_saved";
-pub const CODES: [&str; 3] = [TOO_LARGE, NOT_TEXT, NOT_SAVED];
+const NOT_REMOVED: &str = "not_removed";
+/// It is still there.
+const NOT_CHECKED: &str = "not_checked";
+pub const CODES: [&str; 6] = [
+    TOO_LARGE,
+    NOT_TEXT,
+    NOT_OPENED,
+    NOT_SAVED,
+    NOT_REMOVED,
+    NOT_CHECKED,
+];
 
 // Two more codes for the UI, for the commands to use.
 pub const NOT_SHARED: &str = "not_shared";
@@ -35,29 +52,78 @@ pub async fn save_text(
     let Some(uri) = picked else {
         return Ok(None);
     };
-    if let Err(error) = write_verified(app, &uri, text).await {
-        // Never leave a partly written file behind. The first error is the one
-        // worth reporting, even if removing fails too.
-        let _ = fs.remove_file(&uri).await;
-        return Err(error);
+    let file = Picked { app, uri };
+    match save_checked(&file, text).await {
+        Ok(()) => Ok(Some(file.uri)),
+        Err(unsaved) => Err(match unsaved {
+            Unsaved::NotOpened => NOT_OPENED,
+            Unsaved::Removed => NOT_SAVED,
+            Unsaved::NotRemoved => NOT_REMOVED,
+            Unsaved::NotChecked => NOT_CHECKED,
+        }
+        .into()),
     }
-    Ok(Some(uri))
 }
 
-async fn write_verified(app: &AppHandle, uri: &FsUri, text: &str) -> Result<(), String> {
-    let fs = app.android_fs_async();
-    fs.write(uri, text).await.map_err(|e| e.to_string())?;
-    // The plugin detaches the file descriptor, so the provider sees the open
-    // but not the finished write, and Downloads goes on listing "0 B". Opening
-    // again for append makes it record the size. A failure here only leaves
-    // that label wrong, so it is ignored.
-    if !is_google_drive(uri) {
-        let _ = fs.open_file(uri, FileAccessMode::WriteAppend).await;
+/// The file the user picked to save to.
+///
+/// How the plugin (31.0.1) goes about it, from its source: `write` opens the
+/// file with the first mode of `wt`, `rwt` and `w` that works, cutting it off
+/// itself after `w`, and then writes and closes it. It doesn't flush, and one
+/// error stands for all of it. So here its parts are used one by one.
+struct Picked<'a> {
+    app: &'a AppHandle,
+    uri: FsUri,
+}
+
+impl SaveTarget for Picked<'_> {
+    type Open = File;
+
+    async fn open(&self) -> Result<File, String> {
+        let fs = self.app.android_fs_async();
+        let file = fs.open_file_writable(&self.uri).await;
+        file.map_err(|e| e.to_string())
     }
-    // A write can succeed without the provider having stored the data.
-    match read_bounded(app, uri).await {
-        Ok(stored) if stored == text.as_bytes() => Ok(()),
-        _ => Err(NOT_SAVED.into()),
+
+    async fn write(&self, mut file: File, text: &str) -> Result<io::Result<()>, String> {
+        let text = text.to_string();
+        let flushed = in_background(move || {
+            file.write_all(text.as_bytes())?;
+            Ok(file.sync_all())
+        })
+        .await?;
+        // The plugin detaches the file descriptor, so the provider sees the open
+        // but not the finished write, and Downloads goes on listing "0 B".
+        // Opening again for append makes it record the size. A failure here only
+        // leaves that label wrong, so it is ignored.
+        if !is_google_drive(&self.uri) {
+            let fs = self.app.android_fs_async();
+            let _ = fs.open_file(&self.uri, FileAccessMode::WriteAppend).await;
+        }
+        Ok(flushed)
+    }
+
+    async fn read(&self) -> Result<Vec<u8>, String> {
+        read_bounded(self.app, &self.uri).await
+    }
+
+    async fn remove(&self) -> Result<(), String> {
+        let fs = self.app.android_fs_async();
+        fs.remove_file(&self.uri).await.map_err(|e| e.to_string())
+    }
+
+    async fn wait(&self) {
+        let _ = in_background(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            Ok(())
+        })
+        .await;
+    }
+
+    /// For Drive the plugin passes the data on through a stream, which it closes
+    /// on another thread after the file here is closed, and it ignores errors.
+    fn closes_late(&self) -> bool {
+        is_google_drive(&self.uri)
     }
 }
 
@@ -113,16 +179,24 @@ async fn read_bounded(app: &AppHandle, uri: &FsUri) -> Result<Vec<u8>, String> {
         .open_file_readable(uri)
         .await
         .map_err(|e| e.to_string())?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
+    let bytes = in_background(move || {
         let mut bytes = Vec::new();
         file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        Ok::<_, std::io::Error>(bytes)
+        Ok(bytes)
     })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .await?;
     check_size(bytes.len() as u64)?;
     Ok(bytes)
+}
+
+/// Runs what waits for the disk.
+async fn in_background<T: Send + 'static>(
+    run: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(run)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 fn check_size(len: u64) -> Result<(), String> {

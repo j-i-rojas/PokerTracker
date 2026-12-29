@@ -148,6 +148,31 @@ async function pick(name) {
   await android.pick(name);
 }
 
+/**
+ * Has the page's calls of `command` take `delay` ms, and lists all calls in
+ * `window.calls`. Without `result` or `error` the app does it at once, and only
+ * the answer is late.
+ */
+async function answerLate(command, { delay = 0, result, error }) {
+  await page.evaluate(
+    ([slow, delay, result, error]) => {
+      window.realInvoke ??= window.__TAURI__.core.invoke;
+      window.calls = [];
+      const invoke = async (command, args) => {
+        window.calls.push(command);
+        if (command !== slow) return window.realInvoke(command, args);
+        const answer = result ?? (error ? null : await window.realInvoke(command, args));
+        await new Promise((done) => setTimeout(done, delay));
+        if (error) throw error;
+        return answer;
+      };
+      const value = { core: { invoke } };
+      Object.defineProperty(window, "__TAURI__", { configurable: true, value });
+    },
+    [command, delay, result, error],
+  );
+}
+
 /** Imports `data` over what the phone has. */
 async function importOver(data) {
   await put("t13-small.json", fileOf(data));
@@ -482,10 +507,131 @@ const cases = {
     }
   },
 
+  /** There is only one backup, so a second import ends the first one's. */
+  async importTwice() {
+    for (const emptied of [true, false]) {
+      await restart({ fresh: true });
+      const before = await fill();
+      const between = emptied ? { ...smaller(before), players: [] } : smaller(before);
+      await put("t13-full.json", fileOf(before));
+      await openSettings();
+      await importOver(between);
+      const leave = async () => {
+        await inSheet("Cancel").click();
+        await noSheet();
+        await button("Cancel").click();
+        await heading("Settings");
+        assert.deepEqual(await load(), between);
+        assert.equal(await invoke("has_backup"), true);
+      };
+      await pick("t13-full.json");
+      await see("from before the last import");
+      await none(page.getByText("none are lost"), "the older history is");
+      await button("Import this file").click();
+      await sheet().getByText("gone for good").waitFor();
+      assert.deepEqual(await load(), between);
+      await leave();
+
+      // If the phone can't tell whether there is a backup, there may be one.
+      await page.evaluate(() => {
+        const real = window.__TAURI__.core.invoke;
+        const invoke = async (command, args) => {
+          const result = await real(command, args);
+          return command === "pick_import" ? { ...result, has_backup: null } : result;
+        };
+        const value = { core: { invoke } };
+        Object.defineProperty(window, "__TAURI__", { configurable: true, value });
+      });
+      await pick("t13-full.json");
+      await see("may also keep data from before");
+      await none(page.getByText("none are lost"), "the older history may be");
+      await button("Import this file").click();
+      await sheet().getByText("gone for good").waitFor();
+      await leave();
+
+      // What the warning says to do keeps it.
+      await button("Undo last import").click();
+      await inSheet("Undo import").click();
+      await see("Import undone");
+      assert.deepEqual(await load(), before);
+
+      // And what it says will happen does.
+      await openSettings();
+      await importOver(between);
+      await importOver(smaller(before));
+      assert.deepEqual(await load(), smaller(before));
+      await invoke("undo_import");
+      assert.deepEqual(await load(), between);
+    }
+  },
+
+  /** An export that ends when the user is back in Settings, or its error,
+      moves the buttons there. */
+  async slowExport() {
+    const before = await fill();
+    await openSettings();
+    await importOver(smaller(before));
+    for (const [command, name, answer, sign] of [
+      ["export_data", "Export data", { result: true }, "Data exported"],
+      ["export_data", "Export data", { error: FULL }, "The phone is full"],
+      ["pick_import", "Import data", { error: FULL }, "The phone is full"],
+    ]) {
+      await openSettings();
+      await answerLate(command, { delay: SLOW, ...answer });
+      await button(name).click();
+      await goTo("Games");
+      await heading("Games");
+      await goTo("Settings");
+      const undo = button("Undo last import");
+      await undo.scrollIntoViewIfNeeded();
+      const box = await undo.boundingBox();
+      await page.evaluate(() => {
+        window.reached = [];
+        document.addEventListener("click", (event) => window.reached.push(event.target.textContent));
+      });
+      await none(page.getByText(sign), "too early");
+      // In the frame that shows it: `waitFor` may see it much later.
+      const shown = await page.waitForFunction(
+        (sign) => document.body.innerText.includes(sign) && performance.now(),
+        sign,
+        { polling: "raf" },
+      );
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const late = (await page.evaluate(() => performance.now())) - (await shown.jsonValue());
+      assert.ok(late < 250, `the press came ${late} ms late, which proves nothing`);
+      assert.deepEqual(await page.evaluate(() => window.reached), [], `${name}: ${JSON.stringify(answer)}`);
+      await page.waitForTimeout(400);
+      await undo.click();
+      await inSheet("Cancel").click();
+      await noSheet();
+    }
+  },
+
+  /** An undo takes a moment, and Import is tapped meanwhile. */
+  async importDuringUndo() {
+    const before = await fill();
+    await openSettings();
+    await importOver(smaller(before));
+    await answerLate("undo_import", { delay: SLOW });
+    await button("Undo last import").click();
+    await inSheet("Undo import").click();
+    await inSheet("Close").click();
+    await noSheet();
+    await button("Import data").click();
+    await see("Import undone");
+    await page.waitForTimeout(1_000);
+    assert.ok(!(await page.evaluate(() => window.calls)).includes("pick_import"), "no picker");
+    await none(page.getByRole("alert"), "nothing went wrong");
+    assert.deepEqual(await load(), before);
+  },
+
   async failedExport() {
     await openSettings();
     for (const [error, message] of [
-      [{ File: "not_saved" }, "was not saved correctly"],
+      [{ File: "not_saved" }, "so it was removed"],
+      [{ File: "not_removed" }, "may be incomplete"],
+      [{ File: "not_opened" }, "couldn't open that file"],
+      [{ File: "not_checked" }, "couldn't check it"],
       [{ File: "file" }, "couldn't use that file"],
       [{ Storage: "storage" }, "couldn't read or save your data"],
     ]) {
@@ -494,6 +640,7 @@ const cases = {
       await alert(message);
       await none(button("Share file"), message);
     }
+    await none(page.getByText("Data exported"), "none was exported for certain");
     assert.deepEqual(await refusal("share_last_export"), { File: "not_shared" });
   },
 
@@ -514,7 +661,7 @@ const cases = {
     await see("Not saved yet.");
   },
 
-  /** Changes still being saved are in the export, and the preview knows them. */
+  /** An export, and the picker of an import, wait for changes still being saved. */
   async waitsForTicks() {
     const showPayouts = await openPayouts();
     await openSettings();
@@ -529,6 +676,23 @@ const cases = {
     const { data } = await read(name);
     assert.equal(paidTick(data), 1_000_000);
     assert.deepEqual(data, await load());
+
+    // Unticked again, and this time a file is imported.
+    await put("t13-small.json", fileOf(smaller(data)));
+    await showPayouts();
+    await page.getByRole("checkbox", { name: /Beto/ }).click();
+    await hurryToSettings();
+    await button("Import data").click();
+    assert.equal(paidTick(await load()), 1_000_000, "still being saved");
+    await android.find("Show roots");
+    const saved = await load();
+    assert.equal(paidTick(saved), null);
+    await android.pick("t13-small.json");
+    await button("Import this file").click();
+    await inSheet("Replace data").click();
+    await see("Import finished");
+    // The backup has it too.
+    assert.deepEqual(await invoke("undo_import"), saved);
   },
 
   async failedTick() {
