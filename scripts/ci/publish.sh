@@ -89,7 +89,10 @@ yourself and then run this job again: git push origin $GITHUB_SHA:refs/tags/$tag
 
 latest=true
 [[ $pre == false ]] || latest=false
-gh api --method PATCH "$api/releases/$id" -F draft=false -F prerelease=$pre -f make_latest=$latest --silent
+gh api --method PATCH "$api/releases/$id" -F draft=false -F prerelease=$pre -f make_latest=$latest --silent ||
+    fail "GitHub refused or didn't answer. The draft is ready, with both files and its tag. Run this
+job again. If GitHub refuses again, publish the draft yourself, with exactly these marks, which
+the app needs: gh release edit $tag --repo $GITHUB_REPOSITORY --draft=false --prerelease=$pre --latest=$latest"
 
 # As the app sees it.
 place=releases/latest

@@ -24,5 +24,7 @@ fi
 # A run that failed at the very end leaves its tag, on this same commit.
 tagged=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '
     .[] | select(.ref == "refs/tags/" + env.TAG) | .object.sha')
-[[ -z $tagged || $tagged == "$GITHUB_SHA" ]] || refuse "the tag $TAG is there already, on another commit."
+[[ -z $tagged || $tagged == "$GITHUB_SHA" ]] || refuse "the tag $TAG is there already, on another commit.
+If something was published with it, raise the version in src-tauri/tauri.conf.json. If nothing
+was, you can also delete the tag, and run this again: git push origin :refs/tags/$TAG"
 echo "$TAG is free."

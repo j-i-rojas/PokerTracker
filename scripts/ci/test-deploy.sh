@@ -27,7 +27,8 @@ expect() {
 git init -q -b dev "$scratch/path"
 cd "$scratch/path"
 commit() { git commit -q --allow-empty -m "$1"; }
-merge() { git merge -q --no-ff -m "merge $1" "$1"; }
+# Says where, or the same merge into two branches in one second is the same commit.
+merge() { git merge -q --no-ff -m "merge $1 into $(git branch --show-current)" "$1"; }
 # `came` checks the branch we are on, as it would be on GitHub.
 came() {
     for branch in dev pre-release main; do
@@ -109,7 +110,7 @@ git checkout -q pre-release; merge dev; came 0 "came through dev"
 name="a merge that holds something else"
 restart
 git checkout -q dev; commit work
-git checkout -q pre-release; git merge -q --no-ff --no-commit dev >/dev/null
+git checkout -q pre-release; git merge -q --no-ff --no-commit dev >/dev/null 2>&1
 echo stray >stray; git add stray; commit "merge dev"; came 1 "holds something else"
 git checkout -q dev; commit more
 git checkout -q pre-release; merge dev; came 1 "holds something else"
@@ -118,7 +119,7 @@ name="a merge in main that holds something else"
 restart
 git checkout -q dev; commit work
 git checkout -q pre-release; merge dev
-git checkout -q main; git merge -q --no-ff --no-commit pre-release >/dev/null
+git checkout -q main; git merge -q --no-ff --no-commit pre-release >/dev/null 2>&1
 echo stray >stray; git add stray; commit "merge pre-release"; came 1 "holds something else"
 name="files changed on both sides"
 restart
@@ -131,6 +132,52 @@ git checkout -q dev; echo b >both; git add both; commit b
 git checkout -q pre-release; merge other
 git merge dev >/dev/null 2>&1 || true
 echo c >both; git add both; commit "merge dev"; came 1 "conflict"
+
+# The newest commit of dev, and of pre-release, is a merge as well: of a pull request.
+# work <name>: such a pull request into dev
+work() {
+    git checkout -q -B "$1" dev; echo "$1" >"$1"; git add "$1"; commit "$1"
+    git checkout -q dev; merge "$1"
+}
+name="the whole path, with pull requests into dev"
+restart
+for n in 1 2; do
+    work "change$n"
+    git checkout -q pre-release; merge dev; came 0 "came through dev"
+    git checkout -q main; merge pre-release; came 0 "came through pre-release"
+done
+name="two merges into pre-release for one into main"
+work change3; git checkout -q pre-release; merge dev; came 0 "came through dev"
+work change4; git checkout -q pre-release; merge dev; came 0 "came through dev"
+git checkout -q main; merge pre-release; came 0 "came through pre-release"
+name="dev's newest, pushed to pre-release"
+work change5
+git checkout -q pre-release; git merge -q --ff-only dev 2>/dev/null || git reset -q --hard dev
+came 1 "is in dev itself"
+name="pre-release's newest, pushed to main"
+restart
+work change1; git checkout -q pre-release; merge dev
+git checkout -q main; git merge -q --ff-only pre-release; came 1 "is in pre-release itself"
+name="dev straight into main, after pre-release has it"
+restart
+work change1; git checkout -q pre-release; merge dev
+git checkout -q main; merge dev; came 1 "is in dev itself"
+name="something stray in pre-release"
+restart
+git checkout -q -B other; echo stray >stray; git add stray; commit stray
+git checkout -q pre-release; merge other; came 1 "isn't in dev"
+work change1; git checkout -q pre-release; merge dev; came 1 "isn't in dev"
+name="that, pushed to main"
+git checkout -q main; git merge -q --ff-only pre-release; came 1 "is in pre-release itself"
+name="that, merged into main"
+git reset -q --hard "$(git rev-list --max-parents=0 HEAD)"
+merge pre-release; came 1 "isn't in dev"
+name="that, deeper"
+work change2; git checkout -q pre-release; merge dev
+git checkout -q main; merge pre-release; came 1 "isn't in dev"
+name="the stray one straight into main"
+git reset -q --hard "$(git rev-list --max-parents=0 HEAD)"
+merge other; came 1 "not a merge"
 
 name="another branch's rule"
 expect 1 "no rule" "$here/came-through.sh" dev HEAD
@@ -452,6 +499,8 @@ for script in check-tag.sh publish.sh; do
     fresh; built poker-tracker.apk
     tag v0.2.0 "$older"
     run "$script" main 1 "another commit" "$scratch/files" "$sum"
+    [[ $output == *"raise the version"*"git push origin :refs/tags/v0.2.0"* ]] ||
+        fail "$name: it doesn't say what to do: $output"
     for FAILS in list tags; do
         export FAILS
         name="$script, no answer about $FAILS"
@@ -479,6 +528,17 @@ for FAILS in create upload damage publish; do
     name="$name, then again"
     publish main 0 "v0.2.0"
     is 'length == 1 and (.[0].draft | not)'
+done
+for branch in main pre-release; do
+    name="GitHub refuses to publish, $branch"
+    fresh; built "$([[ $branch == main ]] && echo poker-tracker.apk || echo poker-tracker-pre.apk)"
+    FAILS=publish publish "$branch" 1 "The draft is ready"
+    if [[ $branch == main ]]; then
+        how="gh release edit v0.2.0 --repo me/app --draft=false --prerelease=false --latest=true"
+    else
+        how="gh release edit v0.2.0-pre.14 --repo me/app --draft=false --prerelease=true --latest=false"
+    fi
+    [[ $output == *"$how"* ]] || fail "$name: it doesn't say how: $output"
 done
 name="GitHub refuses the tag"
 fresh; built poker-tracker.apk

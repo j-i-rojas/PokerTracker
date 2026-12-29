@@ -327,8 +327,14 @@ Then one job after another, each on a new machine:
 Each checks the SHA-256 of what it gets. If anything fails, users see nothing. Run the
 failed jobs again, which replaces the draft; after a day, run all of them, because the APKs
 between the jobs are gone. If it says that GitHub didn't let it make the tag, make it by
-hand as it says, and run the job again. A bad release can't be taken back from phones that
+hand as it says, and run the job again. If it won't publish the finished draft either,
+publish it yourself with the command that it prints. On the website that is: edit the
+draft, tick "Set as a pre-release" for PRE or "Set as the latest release" for stable, and
+publish. With other marks the app doesn't find it. A bad release can't be taken back from phones that
 have it: publish a higher version.
+
+A failed PRE that you don't run again leaves its draft, which only you see: delete it on the
+releases page.
 
 Deploys of one branch wait for each other. If several wait, only the newest runs. Don't
 rename `deploy.yml`: GitHub would count its runs from 1 again, and phones refuse a PRE with
