@@ -161,7 +161,8 @@ git checkout -q main; git merge -q --ff-only pre-release; came 1 "is in pre-rele
 name="dev straight into main, after pre-release has it"
 restart
 work change1; git checkout -q pre-release; merge dev
-git checkout -q main; merge dev; came 1 "is in dev itself"
+git checkout -q main; merge dev; came 1 "Nothing is published from main"
+[[ $output == *"is in dev itself"* ]] || fail "$name: it doesn't say what is wrong: $output"
 name="something stray in pre-release"
 restart
 git checkout -q -B other; echo stray >stray; git add stray; commit stray
@@ -402,6 +403,8 @@ elif args[0] == "api":
     else:
         release = next(r for r in releases if path == f"releases/{r['id']}")
         if method == "GET":
+            if fails == "blind" and "publish " in (state / "log").read_text():
+                stop("no answer")
             answer(shown(release), jq)
         elif method == "DELETE":
             assert release["draft"], "deletes a published release"
@@ -414,7 +417,7 @@ elif args[0] == "api":
             assert tags().get("refs/tags/" + release["tag_name"]) == os.environ["GITHUB_SHA"], "no tag"
             assert len(release["assets"]) == 2, "published without its files"
             log(f"publish {release['tag_name']}")
-            if fails == "publish":
+            if fails in ("publish", "blind"):
                 stop("no answer")
             release["draft"] = False
             release["prerelease"] = fields["prerelease"] == "true"
@@ -423,6 +426,9 @@ elif args[0] == "api":
                 for other in releases:
                     other["latest"] = other is release
             save()
+            # It did it, but the answer got lost.
+            if fails == "lost":
+                stop("no answer")
 else:
     stop(f"unexpected: {args}")
 GH
@@ -471,6 +477,7 @@ is 'length == 1 and (.[0] | .tag_name == "v0.2.0" and .latest and (.draft or .pr
 is '.[0].assets | map(.name) == ["poker-tracker.apk", "poker-tracker.apk.sha256"]'
 is '.[0].name == "Poker Tracker 0.2.0" and (.[0].body | contains("break") | not)'
 is ".[0].body | contains(\"$sum\") and contains(\"Your data stays\")"
+is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0/README.md#for-players)")'
 [[ $(git --git-dir "$server" rev-parse refs/tags/v0.2.0) == "$sha" ]] || fail "$name: the tag is on another commit"
 name="stable, run again"
 publish main 1 "is published already"
@@ -480,6 +487,7 @@ fresh "[$(published v0.1.0 false | jq -c '.latest = true')]"; built poker-tracke
 publish pre-release 0 "/releases/download/v0.2.0-pre.14/poker-tracker-pre.apk"
 is 'length == 2 and (.[0] | .tag_name == "v0.2.0-pre.14" and .prerelease and (.draft or .latest | not))'
 is '.[1].latest'
+is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0-pre.14/README.md#for-players)")'
 is '.[0].name == "Poker Tracker PRE 0.2.0-pre.14" and (.[0].body | contains("may break") and contains("separate app"))'
 
 name="PRE doesn't stop its stable"
@@ -512,6 +520,27 @@ for script in check-tag.sh publish.sh; do
     name="$script, another branch"
     run "$script" dev 1 "nothing is published from dev" "$scratch/files" "$sum"
 done
+# The PRE app offers only the highest version, so a PRE below it would reach nobody.
+for script in check-tag.sh publish.sh; do
+    for last in v0.3.0-pre.9 v0.10.0-pre.1 v0.2.1-pre.2; do
+        name="$script, PRE below $last"
+        fresh "[$(published v0.1.0-pre.2 true), $(published "$last" true)]"; built poker-tracker-pre.apk
+        run "$script" pre-release 1 "raise the version" "$scratch/files" "$sum"
+        did ""
+    done
+done
+name="a PRE of the same version as the last, or a higher one"
+for last in v0.2.0-pre.3 v0.1.9-pre.40; do
+    fresh "[$(published "$last" true)]"
+    run check-tag.sh pre-release 0 "v0.2.0-pre.14 is free"
+done
+name="only published PREs hold one back"
+fresh "[$(published v0.3.0-pre.9 true true), $(published v0.3.0 false)]"
+run check-tag.sh pre-release 0 "v0.2.0-pre.14 is free"
+name="a PRE doesn't hold a stable back"
+fresh "[$(published v0.3.0-pre.9 true)]"
+run check-tag.sh main 0 "v0.2.0 is free"
+
 name="nothing in the way"
 fresh "[$(published v0.1.0 false)]"
 run check-tag.sh main 0 "v0.2.0 is free"
@@ -540,6 +569,17 @@ for branch in main pre-release; do
     fi
     [[ $output == *"$how"* ]] || fail "$name: it doesn't say how: $output"
 done
+for branch in main pre-release; do
+    name="published, but the answer got lost, $branch"
+    fresh; built "$([[ $branch == main ]] && echo poker-tracker.apk || echo poker-tracker-pre.apk)"
+    FAILS=lost publish "$branch" 0 "Published: "
+    [[ $output != *"draft is ready"* ]] || fail "$name: it says that there is a draft: $output"
+    is 'length == 1 and (.[0].draft | not)'
+done
+name="no word on whether it is published"
+fresh; built poker-tracker.apk
+FAILS=blind publish main 1 "whether v0.2.0 is published"
+[[ $output != *"draft is ready"* ]] || fail "$name: it says that there is a draft: $output"
 name="GitHub refuses the tag"
 fresh; built poker-tracker.apk
 printf '#!/bin/sh\necho "without workflows permission"; exit 1\n' >"$server/hooks/pre-receive"

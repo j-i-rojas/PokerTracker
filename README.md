@@ -35,8 +35,10 @@ again.
 
 **Update.** When there is a newer version, the app says so on its main screens, never
 inside a game. Tap Download, and your browser gets the file; open it and choose Update.
-Your data stays. Later hides the notice until the app is loaded again. A file that
-someone gave you is opened the same way.
+Your data stays. The first time, Android may not let the browser install it: follow its
+link to Settings, allow the browser to install unknown apps, and go back. Tapping Later
+hides the notice until the app is loaded again. A file that someone gave you is opened
+the same way.
 **Don't uninstall the app first: that erases your data.** If Android says that the
 app was not installed, the file is older than your version or is not from the same
 source. Leave the app as it is, and ask whoever gave you the file.
@@ -221,7 +223,8 @@ Poker Tracker for all users: see [Publishing](#publishing).
 only `pre-release`, both of this repository. Rulesets on GitHub hold for everyone, the
 owner too: no pushing straight to the three, and no merging until every check below
 passes. The path itself is one of those checks. Never merge `pre-release` or `main`
-back into `dev`.
+back into `dev`, least of all before its Deploy has passed: running that Deploy again
+would be refused.
 
 GitHub keeps checks by commit, so `Branch path` and `Version` look at every open pull
 request with the same commit. If another one breaks the rules, they name it: close it,
@@ -313,7 +316,8 @@ Before Deploy touches the signing key, it runs `scripts/check.sh` again and refu
   Each must hold only what Git makes of the two sides, without a conflict.
   To get out of that, take those same commits through `dev` too, and undo there what you
   don't want;
-- a version that is published already or, for stable, isn't higher than the last.
+- a version that is published already, for stable one that isn't higher than the last, and
+  for PRE one that is lower than the last PRE's, because no phone would offer it.
 
 Then one job after another, each on a new machine:
 
@@ -373,7 +377,9 @@ Deploy does this by itself. By hand it also works, with the key on your computer
 
    `scripts/release.sh pre 14` does the same for the PRE app, as version `0.2.0-pre.14`
    in `target/release-apk/poker-tracker-pre.apk`. The number is Android's build number
-   of that app, so give each PRE build a higher one than the last.
+   of that app, so give each PRE build a higher one than the last. Put such a build on the
+   emulator only: Deploy counts its PRE builds from 1, and a phone that has a higher number
+   refuses them.
 
    It checks that, with `scripts/check-apk.sh`, which also takes a finished APK:
 
@@ -398,7 +404,9 @@ Deploy does this by itself. By hand it also works, with the key on your computer
    games, and only then send it to anyone.
 
 Never change `identifier` in `tauri.conf.json`: phones would see another app, without
-the data.
+the data. Nor rename the repository or the GitHub account: installed apps accept only
+addresses of `github.com/j-i-rojas/PokerTracker`, so they would ignore every release,
+while publishing seemed to work.
 
 ### Google's registration, in 2027
 
@@ -425,9 +433,8 @@ Release builds are signed with a key that is not in this repository:
 this computer, such as a USB stick at home and a password manager that stores files.
 Keep them private: whoever has both can make updates that phones accept as yours.
 
-**Back up this repository too,** in another place than the key. Without a copy
-elsewhere, the app's source is lost with this computer, and the key alone can't make
-an update. A clone on a USB stick is enough: `git clone . <folder on the stick>`.
+The source is on GitHub, so it isn't lost with this computer. The key is only where you
+keep it: GitHub's copy, in its secrets, can't be read back.
 
 To build on another computer:
 

@@ -40,7 +40,7 @@ notes="$about
 
 **Install or update:** download \`$apk\` below, open it on the phone, and choose Install or
 Update. Your data stays when you update. Don't uninstall the app first: that erases it.
-[More help](https://github.com/$GITHUB_REPOSITORY#for-players)
+[More help](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md#for-players)
 
 SHA-256 of \`$apk\`:
 
@@ -89,10 +89,20 @@ yourself and then run this job again: git push origin $GITHUB_SHA:refs/tags/$tag
 
 latest=true
 [[ $pre == false ]] || latest=false
-gh api --method PATCH "$api/releases/$id" -F draft=false -F prerelease=$pre -f make_latest=$latest --silent ||
-    fail "GitHub refused or didn't answer. The draft is ready, with both files and its tag. Run this
+if ! gh api --method PATCH "$api/releases/$id" -F draft=false -F prerelease=$pre -f make_latest=$latest --silent; then
+    # Its answer can get lost after it has published.
+    draft=$(gh api "$api/releases/$id" --jq .draft) || draft=
+    case $draft in
+        false) echo "GitHub gave no good answer, but $tag is published." ;;
+        true) fail "GitHub refused or didn't answer. The draft is ready, with both files and its tag. Run this
 job again. If GitHub refuses again, publish the draft yourself, with exactly these marks, which
-the app needs: gh release edit $tag --repo $GITHUB_REPOSITORY --draft=false --prerelease=$pre --latest=$latest"
+the app needs: gh release edit $tag --repo $GITHUB_REPOSITORY --draft=false --prerelease=$pre --latest=$latest" ;;
+        *)
+            fail "GitHub refused or didn't answer, and doesn't say whether $tag is published. Look at the
+releases page: if it is still a draft, run this job again."
+            ;;
+    esac
+fi
 
 # As the app sees it.
 place=releases/latest
