@@ -269,7 +269,20 @@ fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
     Payout {
         player: id(player),
         amount,
+        sent: if paid { amount } else { 0 },
         paid,
+        correction: None,
+    }
+}
+
+/// A payout that changed after `sent` was sent.
+fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> Payout {
+    Payout {
+        player: id(player),
+        amount,
+        sent,
+        paid: false,
+        correction: Some(correction),
     }
 }
 
@@ -824,6 +837,8 @@ fn ticks_payouts_and_totals_them() {
             bank_keeps: Some(1_200_000),
             sent: 0,
             to_send: 3_800_000,
+            still_to_send: 3_800_000,
+            to_get_back: 0,
         }
     );
     t.apply(set_paid(DANI, true)).unwrap();
@@ -920,47 +935,168 @@ fn all_paid() -> Table {
     t
 }
 
+/// The rows, and the amounts sent, to send, still to send and to get back.
+fn list(t: &Table) -> (Vec<Payout>, [Cents; 4]) {
+    let list = cash_payouts(t.game());
+    let totals = [
+        list.sent,
+        list.to_send,
+        list.still_to_send,
+        list.to_get_back,
+    ];
+    (list.rows, totals)
+}
+
 #[test]
-fn closing_again_keeps_only_unchanged_ticks() {
+fn closing_again_remembers_what_was_sent() {
     let mut t = all_paid();
     t.reopen();
-    assert!(!t.game().closed);
     t.count("Caro", [0, 0, 2, 4]); // $1,000 more
     t.count("Dani", [0, 0, 1, 2]); // $1,000 less
-
-    // Before closing, a tick shows only where the amount still matches.
-    let p = cash_payouts(t.game());
-    let paid: Vec<_> = p.rows.iter().map(|row| row.paid).collect();
-    assert_eq!(paid, [true, true, false, false]);
-    assert_eq!(p.sent, 1_700_000);
-
     t.close().unwrap();
     let paid = [ANA, BETO, CARO, DANI].map(|player| t.seat(player).paid);
-    assert_eq!(paid, [Some(1_200_000), Some(500_000), None, None]);
+    let sent = [1_200_000, 500_000, 2_100_000, 1_200_000].map(Some);
+    assert_eq!(paid, sent);
+    let (rows, totals) = list(&t);
+    assert_eq!(
+        rows,
+        [
+            payout(ANA, 1_200_000, true),
+            payout(BETO, 500_000, true),
+            changed(CARO, 2_200_000, 2_100_000, Correction::SendMore(100_000)),
+            changed(DANI, 1_100_000, 1_200_000, Correction::GetBack(100_000)),
+        ]
+    );
+    assert_eq!(totals, [5_000_000, 5_000_000, 100_000, 100_000]);
+
+    // Unticking what isn't ticked must not make anyone pay twice.
+    t.apply(set_paid(CARO, false)).unwrap();
+    assert_eq!(t.seat(CARO).paid, Some(2_100_000));
+
+    // Ticking settles it, and then it is a payout like any other.
+    t.apply(set_paid(CARO, true)).unwrap();
+    assert_eq!(list(&t).1, [5_100_000, 5_000_000, 0, 100_000]);
+    t.apply(set_paid(DANI, true)).unwrap();
+    assert_eq!(list(&t).1, [5_000_000, 5_000_000, 0, 0]);
+    assert_eq!(list(&t).0[3], payout(DANI, 1_100_000, true));
+    t.apply(set_paid(DANI, false)).unwrap();
+    assert_eq!(t.seat(DANI).paid, None);
 }
 
 #[test]
-fn closing_clears_the_new_banks_tick() {
+fn what_was_sent_outlives_several_corrections() {
     let mut t = all_paid();
-    t.reopen();
-    t.apply(set_bank(ANA)).unwrap();
-    t.close().unwrap();
-    assert_eq!(t.seat(ANA).paid, None);
-    assert_eq!(t.seat(BETO).paid, Some(500_000));
-}
+    for (caro, dani) in [([0, 0, 2, 4], [0, 0, 1, 2]), ([0, 0, 4, 4], [0, 0, 4, 1])] {
+        t.reopen();
+        t.count("Caro", caro);
+        t.count("Dani", dani);
+        t.close().unwrap();
+    }
+    let (rows, totals) = list(&t);
+    assert_eq!(
+        rows[2..],
+        [
+            changed(CARO, 2_400_000, 2_100_000, Correction::SendMore(300_000)),
+            changed(DANI, 900_000, 1_200_000, Correction::GetBack(300_000)),
+        ]
+    );
+    assert_eq!(totals, [5_000_000, 5_000_000, 300_000, 300_000]);
 
-#[test]
-fn a_cleared_tick_does_not_come_back() {
-    let mut t = all_paid();
-    t.reopen();
-    t.count("Caro", [0, 0, 2, 4]);
-    t.count("Dani", [0, 0, 1, 2]);
-    t.close().unwrap();
+    // Back at the first payouts, exactly those were sent.
     t.reopen();
     t.count("Caro", [0, 0, 1, 4]);
     t.count("Dani", [0, 0, 2, 2]);
     t.close().unwrap();
-    assert_eq!(t.seat(CARO).paid, None);
+    assert!(list(&t).0.iter().all(|row| row.paid));
+}
+
+#[test]
+fn money_sent_to_someone_who_gets_nothing_stays_listed_until_settled() {
+    let mut t = all_paid();
+    t.reopen();
+    t.count("Beto", [0; 4]);
+    t.count("Caro", [0, 0, 1, 5]);
+    t.close().unwrap();
+    let (rows, totals) = list(&t);
+    assert_eq!(
+        rows[1],
+        changed(BETO, 0, 500_000, Correction::GetBack(500_000))
+    );
+    assert_eq!(totals, [5_000_000, 5_000_000, 500_000, 500_000]);
+    t.apply(set_paid(BETO, false)).unwrap();
+    assert_eq!(t.seat(BETO).paid, Some(500_000));
+    t.apply(set_paid(BETO, true)).unwrap();
+    assert_eq!(t.seat(BETO).paid, None);
+    assert_eq!(list(&t).0.len(), 3);
+    t.refused(set_paid(BETO, true), RuleError::NotAPayout);
+}
+
+#[test]
+fn money_sent_to_the_new_bank_stays_listed_until_settled() {
+    let mut t = all_paid();
+    t.reopen();
+    t.apply(set_bank(ANA)).unwrap();
+    t.close().unwrap();
+    let (rows, totals) = list(&t);
+    assert_eq!(
+        rows[0],
+        changed(ANA, 0, 1_200_000, Correction::ReturnToBank(1_200_000))
+    );
+    assert_eq!(totals, [5_000_000, 3_800_000, 0, 1_200_000]);
+    assert_eq!(cash_payouts(t.game()).bank_keeps, Some(1_200_000));
+
+    // The bank changes back without a settlement: everything is as it was.
+    let mut back = t.data.clone();
+    let game = id(GAME);
+    for action in [Action::ReopenCashGame { game }, set_bank(EVA), close()] {
+        back.apply(action, 0).unwrap();
+    }
+    assert_eq!(back, all_paid().data);
+
+    t.apply(set_paid(ANA, true)).unwrap();
+    assert_eq!(t.seat(ANA).paid, None);
+    assert_eq!(list(&t).1, [3_800_000, 3_800_000, 0, 0]);
+}
+
+#[test]
+fn a_player_with_money_sent_cannot_be_removed() {
+    let mut t = friday();
+    let buy_in = t.next_buy_in + 1;
+    t.apply(add_seat(EVA)).unwrap();
+    t.apply(add_buy_in(EVA, buy_in, BUY_IN)).unwrap();
+    t.count("Ana", [0, 0, 0, 6]);
+    t.count("Beto", [0; 4]);
+    t.count("Caro", [0; 4]);
+    t.count("Dani", [0, 0, 0, 4]);
+    t.count("Eva", [0, 0, 0, 2]);
+    t.close().unwrap();
+    t.apply(set_paid(EVA, true)).unwrap();
+    t.reopen();
+    t.apply(set_count(EVA, None)).unwrap();
+    t.apply(delete_buy_in(buy_in)).unwrap();
+    t.refused(remove_seat(EVA), RuleError::HasSentMoney);
+
+    // Closing the game lists it, and then the seat can go.
+    t.close().unwrap();
+    let row = changed(EVA, 0, 1_000_000, Correction::GetBack(1_000_000));
+    assert_eq!(list(&t).0.last(), Some(&row));
+    t.apply(set_paid(EVA, true)).unwrap();
+    t.reopen();
+    t.apply(remove_seat(EVA)).unwrap();
+}
+
+#[test]
+fn a_game_holds_only_so_much_money() {
+    let mut t = table(NewGame::default());
+    for buy_in in 1..=1_000 {
+        t.apply(add_buy_in(BETO, buy_in, MAX_BUY_IN)).unwrap();
+    }
+    let smallest = 10_000;
+    t.refused(add_buy_in(ANA, 2_000, smallest), RuleError::TooMuchMoney);
+    // Sent again, a recorded one is still fine.
+    t.apply(add_buy_in(BETO, 1, MAX_BUY_IN)).unwrap();
+    t.apply(delete_buy_in(1)).unwrap();
+    t.apply(add_buy_in(ANA, 2_000, smallest)).unwrap();
 }
 
 #[test]

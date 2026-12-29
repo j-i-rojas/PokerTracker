@@ -15,17 +15,23 @@ use serde::{
 use serde_json::Value;
 
 use crate::{
-    AppData, CashGame, Elimination, Id, RuleError, Settings, Stage,
-    action::take_settings,
-    cash::{check_closable, check_count, game_name},
-    cash_payouts,
-    elimination::{UNSTARTED_TIMER, check_stakes, check_start},
-    elimination_payouts,
+    AppData, CashGame, Elimination, Id, MAX_POT, MAX_TIME_MS, RuleError, Settings, Stage,
+    action::{check_date, take_settings},
+    cash::{check_closable, check_count, game_name, in_bank},
+    elimination::{
+        UNSTARTED_TIMER, check_stakes, check_start, check_timer, is_possible_prize, pot,
+    },
     money::{check_buy_in, take_chip_set},
     players::{name_key, required_name},
 };
 
 /// The version of the export file written, and the newest one read.
+///
+/// Any new stored field needs a higher version, and code that reads the older ones:
+/// `from_export` refuses a file of this version that lacks a field, and an older app
+/// would drop a field it doesn't know. `tests/data/export-v1.json` holds a file of
+/// version 1, which must be read for good. The same goes for `SCHEMA_VERSION` in
+/// the store.
 pub const FORMAT_VERSION: u32 = 1;
 
 /// The `app` of our export files.
@@ -54,10 +60,10 @@ pub struct DataSummary {
 }
 
 impl DataSummary {
-    /// There are no players, games or tourneys. The settings may still differ
-    /// from the usual ones.
+    /// There are no players and no games of either kind, so no history. There may
+    /// still be cash tourneys without games, and other settings than the usual ones.
     pub fn is_empty(&self) -> bool {
-        self.players + self.cash_games + self.cash_tourneys + self.eliminations == 0
+        self.players + self.cash_games + self.eliminations == 0
     }
 }
 
@@ -66,9 +72,27 @@ impl DataSummary {
 pub struct ImportPreview {
     pub incoming: DataSummary,
     pub current: DataSummary,
-    /// Whether the phone also keeps the data from before the last import, which
-    /// this one would erase for good. `None` if it can't tell.
+    /// Whether the phone also keeps previous data. The import erases it for good,
+    /// unless `current` is empty. `None` if it can't tell.
     pub has_backup: Option<bool>,
+}
+
+/// What restoring the backup would bring back, and what it would replace.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RestorePreview {
+    pub previous: DataSummary,
+    /// `None` if it can't be read.
+    pub current: Option<DataSummary>,
+    /// Goes back with the confirmation, which counts only for this preview.
+    pub turn: u32,
+}
+
+/// The data after an import or a restore.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Replaced {
+    pub data: AppData,
+    /// Whether there is previous data to restore now.
+    pub has_backup: bool,
 }
 
 #[derive(Serialize)]
@@ -228,9 +252,11 @@ fn holds(written: &Json, ours: &Value) -> bool {
     }
 }
 
-/// Checks that `data` is something the actions could have produced.
+/// Checks that `data` is something the actions could have produced. So every
+/// number, time and date in it is one that the page can read, and sums stay far
+/// from the limits of `Cents`.
 pub fn validate(data: &AppData) -> Result<(), RuleError> {
-    check_settings(&data.settings)?;
+    check_stored_settings(&data.settings)?;
 
     unique(
         data.players.iter().map(|player| player.id),
@@ -309,7 +335,7 @@ fn unique<T: Eq + Hash>(
     Ok(())
 }
 
-fn check_settings(settings: &Settings) -> Result<(), RuleError> {
+fn check_stored_settings(settings: &Settings) -> Result<(), RuleError> {
     let taken = take_settings(settings.clone())?;
     stored(taken.chip_set, &settings.chip_set, RuleError::BadChipSet)?;
     stored(taken.currency, &settings.currency, RuleError::BadCurrency)
@@ -332,6 +358,7 @@ fn check_cash_game(
     players: &HashSet<Id>,
     tourneys: &HashSet<Id>,
 ) -> Result<(), RuleError> {
+    check_date(game.date)?;
     let name = game_name(game.name.as_deref().unwrap_or(""))?;
     stored(name, &game.name, RuleError::BadName)?;
     known(players, game.bank)?;
@@ -355,31 +382,31 @@ fn check_cash_game(
         known(players, seat.player)?;
         for buy_in in &seat.buy_ins {
             check_buy_in(&game.chip_set, buy_in.amount)?;
+            if !(0..=MAX_TIME_MS).contains(&buy_in.at_ms) {
+                return Err(RuleError::BadTime);
+            }
         }
         if let Some(counts) = &seat.count {
             check_count(seat, game.chip_set.len(), counts)?;
         }
-    }
-
-    let ticks = game
-        .seats
-        .iter()
-        .filter_map(|seat| Some((seat.player, seat.paid?)));
-    if game.closed {
-        check_closable(game)?;
-        let payouts = cash_payouts(game).rows;
-        let payouts: HashSet<_> = payouts.iter().map(|row| (row.player, row.amount)).collect();
-        if !ticks.into_iter().all(|tick| payouts.contains(&tick)) {
+        // Anyone's, and any amount one game can pay, whether it is open or closed:
+        // since the money was sent, the game may have been reopened, and then its
+        // chips, buy-ins, counts and bank can all have changed.
+        if seat.paid.is_some_and(|sent| !(1..=MAX_POT).contains(&sent)) {
             return Err(RuleError::BadPaidTick);
         }
-    } else if ticks.into_iter().any(|(_, paid)| paid < 0) {
-        // Stale ticks of a reopened game stay until it closes again.
-        return Err(RuleError::BadAmount);
+    }
+    if in_bank(game) > MAX_POT {
+        return Err(RuleError::TooMuchMoney);
+    }
+    if game.closed {
+        check_closable(game)?;
     }
     Ok(())
 }
 
 fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), RuleError> {
+    check_date(event.date)?;
     check_name(&event.name)?;
     known(players, event.bank)?;
     let entrants = event.entrants.iter().map(|entrant| entrant.player);
@@ -389,12 +416,13 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
     }
     check_stakes(
         event.buy_in,
+        event.entrants.len(),
         event.starting_chips,
         &event.levels,
         &event.split,
     )?;
 
-    let ticks = event
+    let mut marked = event
         .entrants
         .iter()
         .filter_map(|entrant| Some((entrant.player, entrant.prize_paid?)));
@@ -405,7 +433,7 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
         if event.timer != UNSTARTED_TIMER {
             return Err(RuleError::BadTimer);
         }
-        if ticks.into_iter().next().is_some() {
+        if marked.next().is_some() {
             return Err(RuleError::BadPaidTick);
         }
         return Ok(());
@@ -424,27 +452,22 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
         return Err(RuleError::OnePlayerLeft);
     }
 
-    if event.timer.level >= event.levels.len() {
-        return Err(RuleError::BadLevels);
-    }
-    if event.timer.elapsed_ms < 0 {
-        return Err(RuleError::BadTimer);
-    }
+    check_timer(&event.levels, &event.timer)?;
     if left == 1 && event.timer.running_since.is_some() {
         return Err(RuleError::OnePlayerLeft);
     }
 
-    if event.stage == Stage::Closed {
-        if left > 1 {
-            return Err(RuleError::StillPlaying);
-        }
-        let payouts = elimination_payouts(event).rows;
-        let payouts: HashSet<_> = payouts.iter().map(|row| (row.player, row.amount)).collect();
-        if !ticks.into_iter().all(|tick| payouts.contains(&tick)) {
-            return Err(RuleError::BadPaidTick);
-        }
-    } else if ticks.into_iter().any(|(_, paid)| paid < 0) {
-        return Err(RuleError::BadAmount);
+    if event.stage == Stage::Closed && left > 1 {
+        return Err(RuleError::StillPlaying);
+    }
+
+    // The bank, the players and the pot are fixed since the start, but the event may
+    // have been reopened, and then the places and the split can have changed.
+    let pot = pot(event);
+    let could_be =
+        |(player, sent)| player != event.bank && is_possible_prize(pot, event.entrants.len(), sent);
+    if !marked.all(could_be) {
+        return Err(RuleError::BadPaidTick);
     }
     Ok(())
 }

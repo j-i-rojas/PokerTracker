@@ -4,7 +4,9 @@
 use chrono::NaiveDate;
 
 use crate::{
-    AppData, BuyIn, CashGame, Cents, ChipKind, Id, MAX_CHIP_COUNT, MAX_NAME_CHARS, RuleError, Seat,
+    AppData, BuyIn, CashGame, Cents, ChipKind, Id, MAX_CHIP_COUNT, MAX_NAME_CHARS, MAX_POT,
+    RuleError, Seat,
+    action::check_date,
     money::{check_buy_in, take_chip_set},
 };
 
@@ -40,61 +42,102 @@ pub struct CashRow {
 /// What the bank sends, and what it keeps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PayoutList {
-    /// Players other than the bank with something to receive: in seat order for
-    /// a cash game, best place first for an elimination tourney.
+    /// Players other than the bank with something to receive, and anyone else with
+    /// money marked as sent: in seat order for a cash game, best place first for
+    /// an elimination tourney.
     pub rows: Vec<Payout>,
     /// The bank's own payout, if it is playing: with a buy-in in a cash game,
     /// as an entrant in an elimination tourney.
     pub bank_keeps: Option<Cents>,
-    /// Total of the rows ticked as paid.
+    /// Everything marked as sent, whatever the payouts are now.
     pub sent: Cents,
-    /// Total of all rows, ticked or not.
+    /// Total of all payouts, sent or not.
     pub to_send: Cents,
+    /// What the bank still has to send. It is `to_send - sent + to_get_back`.
+    pub still_to_send: Cents,
+    /// What was sent and has to come back to the bank.
+    pub to_get_back: Cents,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Payout {
     pub player: Id,
+    /// What the player should have got from the bank in all. Zero for the bank.
     pub amount: Cents,
-    /// The amount ticked as paid is this one.
+    /// What was marked as sent. Zero if nothing was.
+    pub sent: Cents,
+    /// Exactly `amount` was sent.
     pub paid: bool,
+    /// What to do about money that was sent, if it isn't `amount`.
+    pub correction: Option<Correction>,
+}
+
+/// How to put right a payout that changed after money was sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Correction {
+    /// Send this much more.
+    SendMore(Cents),
+    /// Ask for this much back.
+    GetBack(Cents),
+    /// The player is the bank now, so this much goes with the bank's money.
+    ReturnToBank(Cents),
 }
 
 impl Payout {
-    /// A payout of `amount`, with the amount ticked as paid, if any.
-    pub(crate) fn new(player: Id, amount: Cents, ticked: Option<Cents>) -> Self {
-        Self {
+    /// A payout of `amount`, and what was marked as sent, if anything. `None` if
+    /// there is nothing to say about the player.
+    pub(crate) fn new(
+        player: Id,
+        is_bank: bool,
+        amount: Cents,
+        marked: Option<Cents>,
+    ) -> Option<Self> {
+        let amount = if is_bank { 0 } else { amount };
+        let sent = marked.unwrap_or(0);
+        let correction = match amount - sent {
+            _ if sent == 0 => None,
+            0 => None,
+            more if more > 0 => Some(Correction::SendMore(more)),
+            less if is_bank => Some(Correction::ReturnToBank(-less)),
+            less => Some(Correction::GetBack(-less)),
+        };
+        (amount > 0 || sent > 0).then_some(Self {
             player,
             amount,
-            paid: ticked == Some(amount),
-        }
+            sent,
+            paid: sent == amount,
+            correction,
+        })
     }
 }
 
 impl PayoutList {
     pub(crate) fn new(rows: Vec<Payout>, bank_keeps: Option<Cents>) -> Self {
-        let sent = total(rows.iter().filter(|row| row.paid).map(|row| row.amount));
-        let to_send = total(rows.iter().map(|row| row.amount));
+        let sum = |of: fn(&Payout) -> Cents| total(rows.iter().map(of));
         Self {
-            rows,
             bank_keeps,
-            sent,
-            to_send,
+            sent: sum(|row| row.sent),
+            to_send: sum(|row| row.amount),
+            still_to_send: sum(|row| (row.amount - row.sent).max(0)),
+            to_get_back: sum(|row| (row.sent - row.amount).max(0)),
+            rows,
         }
     }
 
-    /// What `player` receives.
-    pub(crate) fn amount(&self, player: Id) -> Result<Cents, RuleError> {
-        self.rows
-            .iter()
+    /// What is marked as sent to `player` once their payout is ticked, or
+    /// unticked.
+    pub(crate) fn marked(&self, player: Id, paid: bool) -> Result<Option<Cents>, RuleError> {
+        let mut rows = self.rows.iter();
+        let row = rows
             .find(|row| row.player == player)
-            .map(|row| row.amount)
-            .ok_or(RuleError::NotAPayout)
-    }
-
-    /// `player` receives something and it is ticked. Other ticks are stale.
-    pub(crate) fn is_paid(&self, player: Id) -> bool {
-        self.rows.iter().any(|row| row.player == player && row.paid)
+            .ok_or(RuleError::NotAPayout)?;
+        let sent = match paid {
+            true => row.amount,
+            false if row.paid => 0,
+            // It isn't ticked, and what was sent must not be forgotten.
+            false => row.sent,
+        };
+        Ok((sent > 0).then_some(sent))
     }
 }
 
@@ -136,19 +179,18 @@ pub fn cash_summary(game: &CashGame) -> CashSummary {
     }
 }
 
-/// The payouts of `game`. Players not yet counted have nothing to receive.
+/// The payouts of `game`. Players not yet counted have nothing to receive, so
+/// while the game is open the corrections are not final.
 pub fn cash_payouts(game: &CashGame) -> PayoutList {
     let mut rows = Vec::new();
     let mut bank_keeps = None;
     for seat in &game.seats {
         let amount = payout(game, seat).unwrap_or(0);
-        if seat.player == game.bank {
-            if !seat.buy_ins.is_empty() {
-                bank_keeps = Some(amount);
-            }
-        } else if amount > 0 {
-            rows.push(Payout::new(seat.player, amount, seat.paid));
+        let is_bank = seat.player == game.bank;
+        if is_bank && !seat.buy_ins.is_empty() {
+            bank_keeps = Some(amount);
         }
+        rows.extend(Payout::new(seat.player, is_bank, amount, seat.paid));
     }
     PayoutList::new(rows, bank_keeps)
 }
@@ -168,7 +210,7 @@ fn payout(game: &CashGame, seat: &Seat) -> Option<Cents> {
     Some(chips_value(&game.chip_set, counts))
 }
 
-fn in_bank(game: &CashGame) -> Cents {
+pub(crate) fn in_bank(game: &CashGame) -> Cents {
     total(game.seats.iter().map(total_in))
 }
 
@@ -185,6 +227,16 @@ fn uncounted(game: &CashGame) -> impl Iterator<Item = Id> {
         .iter()
         .filter(|seat| !seat.buy_ins.is_empty() && seat.count.is_none())
         .map(|seat| seat.player)
+}
+
+/// Checks an amount before it is added to `game`: a good buy-in, and not more
+/// than the game can hold.
+pub fn check_new_buy_in(game: &CashGame, amount: Cents) -> Result<(), RuleError> {
+    check_buy_in(&game.chip_set, amount)?;
+    if in_bank(game).saturating_add(amount) > MAX_POT {
+        return Err(RuleError::TooMuchMoney);
+    }
+    Ok(())
 }
 
 /// The closing rules: why `game` can't be closed yet, if so.
@@ -254,6 +306,7 @@ impl AppData {
             return Err(RuleError::DuplicateId);
         }
         game.name = game_name(name)?;
+        check_date(game.date)?;
         self.player_mut(game.bank)?;
         self.check_tourney(game.tourney)?;
         for player in players {
@@ -273,6 +326,7 @@ impl AppData {
         name: &str,
     ) -> Result<(), RuleError> {
         let game = self.game_mut(id)?;
+        check_date(date)?;
         game.name = game_name(name)?;
         game.date = date;
         Ok(())
@@ -327,8 +381,13 @@ impl AppData {
 
     pub(crate) fn remove_cash_seat(&mut self, game: Id, player: Id) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
-        if !seat_mut(game, player)?.buy_ins.is_empty() {
+        let seat = seat_mut(game, player)?;
+        if !seat.buy_ins.is_empty() {
             return Err(RuleError::HasBuyIns);
+        }
+        // Without the seat nobody would know about it.
+        if seat.paid.is_some() {
+            return Err(RuleError::HasSentMoney);
         }
         game.seats.retain(|seat| seat.player != player);
         Ok(())
@@ -354,7 +413,7 @@ impl AppData {
                 Err(RuleError::DuplicateId)
             };
         }
-        check_buy_in(&game.chip_set, buy_in.amount)?;
+        check_new_buy_in(game, buy_in.amount)?;
         let seat = seat_mut(game, player)?;
         if seat.count.is_some() {
             return Err(RuleError::AlreadyCounted);
@@ -393,16 +452,11 @@ impl AppData {
         Ok(())
     }
 
-    /// Closes a game that balances, dropping the ticks of changed payouts.
+    /// Closes a game that balances. What was marked as sent stays, also where the
+    /// payout is another one now.
     pub(crate) fn close_cash_game(&mut self, game: Id) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
         check_closable(game)?;
-        let payouts = cash_payouts(game);
-        for seat in &mut game.seats {
-            if !payouts.is_paid(seat.player) {
-                seat.paid = None;
-            }
-        }
         game.closed = true;
         Ok(())
     }
@@ -419,8 +473,8 @@ impl AppData {
         paid: bool,
     ) -> Result<(), RuleError> {
         let game = self.closed_game_mut(game)?;
-        let amount = cash_payouts(game).amount(player)?;
-        seat_mut(game, player)?.paid = paid.then_some(amount);
+        let marked = cash_payouts(game).marked(player, paid)?;
+        seat_mut(game, player)?.paid = marked;
         Ok(())
     }
 

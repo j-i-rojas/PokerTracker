@@ -1,8 +1,14 @@
-use std::{collections::HashSet, mem};
+use std::{
+    collections::{BTreeMap, HashSet},
+    mem,
+};
 
 use chrono::NaiveDate;
 use poker_core::*;
 use serde_json::{Value, json};
+
+#[path = "data/v1.rs"]
+mod v1;
 
 const ANA: u128 = 1;
 const BETO: u128 = 2;
@@ -508,32 +514,63 @@ fn refuses_a_closed_game_that_would_not_close() {
 }
 
 #[test]
-fn checks_the_paid_ticks_of_cash_games() {
+fn checks_what_was_sent_in_cash_games() {
+    // Whoever it is now, someone else may have been the bank, and the game may have
+    // been reopened and closed with anything in it since.
+    for game in [OPEN, CLOSED, REOPENED] {
+        for seat in [0, 1, 2] {
+            for sent in [1, 7, 1_000_000, MAX_POT] {
+                accepted(|d| d.cash_games[game].seats[seat].paid = Some(sent));
+            }
+            for sent in [0, -1, MAX_POT + 1] {
+                damaged(
+                    |d| d.cash_games[game].seats[seat].paid = Some(sent),
+                    RuleError::BadPaidTick,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn refuses_more_money_than_a_game_can_hold() {
     use RuleError::*;
-    // Another amount, one for the bank, and one for someone who gets nothing.
-    damaged(
-        |d| d.cash_games[CLOSED].seats[1].paid = Some(1_000_000),
-        BadPaidTick,
-    );
-    damaged(
-        |d| d.cash_games[CLOSED].seats[0].paid = Some(500_000),
-        BadPaidTick,
-    );
-    damaged(
-        |d| {
-            d.cash_games[CLOSED].seats.push(Seat {
-                player: id(DANI),
-                buy_ins: Vec::new(),
-                count: None,
-                paid: Some(0),
-            });
-        },
-        BadPaidTick,
-    );
-    // Stale ticks are kept until the game closes again.
-    accepted(|d| d.cash_games[REOPENED].seats[0].paid = Some(7));
-    accepted(|d| d.cash_games[OPEN].seats[0].paid = Some(0));
-    damaged(|d| d.cash_games[OPEN].seats[0].paid = Some(-1), BadAmount);
+    let buy_ins = |count: u128| -> Vec<BuyIn> {
+        let buy_in = |n| BuyIn {
+            id: id(10_000 + n),
+            amount: MAX_BUY_IN,
+            at_ms: 0,
+        };
+        (0..count).map(buy_in).collect()
+    };
+    let fill = |d: &mut AppData, count| {
+        let seats = &mut d.cash_games[OPEN].seats;
+        for seat in seats.iter_mut() {
+            seat.buy_ins.clear();
+        }
+        seats[0].buy_ins = buy_ins(count);
+    };
+    accepted(|d| fill(d, 1_000));
+    damaged(|d| fill(d, 1_001), TooMuchMoney);
+
+    let fill = |d: &mut AppData, count: u128| {
+        let event = &mut d.eliminations[SETUP];
+        event.buy_in = MAX_BUY_IN;
+        event.entrants = (0..count)
+            .map(|n| Entrant {
+                player: id(20_000 + n),
+                buy_in_paid: false,
+                prize_paid: None,
+            })
+            .collect();
+        d.players.extend((0..count).map(|n| Player {
+            id: id(20_000 + n),
+            name: format!("Player {n}"),
+            hidden: false,
+        }));
+    };
+    accepted(|d| fill(d, 1_000));
+    damaged(|d| fill(d, 1_001), TooMuchMoney);
 }
 
 #[test]
@@ -650,6 +687,27 @@ fn refuses_an_impossible_timer() {
         damaged(|d| d.eliminations[event].timer.elapsed_ms = -1, BadTimer);
     }
     accepted(|d| d.eliminations[RUNNING].timer.level = levels - 1);
+    // The next level begins when the time of one is up, but not after the last.
+    let quarter = 15 * 60_000;
+    let at = |level, elapsed_ms, running_since| {
+        move |d: &mut AppData| {
+            d.eliminations[RUNNING].timer = Timer {
+                level,
+                elapsed_ms,
+                running_since,
+            }
+        }
+    };
+    accepted(at(0, quarter - 1, None));
+    damaged(at(0, quarter, None), BadTimer);
+    accepted(at(levels - 1, quarter, None));
+    damaged(at(levels - 1, quarter + 1, None), BadTimer);
+    for since in [0, MAX_TIME_MS] {
+        accepted(at(0, 0, Some(since)));
+    }
+    for since in [-1, MAX_TIME_MS + 1] {
+        damaged(at(0, 0, Some(since)), BadTimer);
+    }
     // One player left, so the timer is paused.
     damaged(
         |d| d.eliminations[DONE].timer.running_since = Some(1),
@@ -666,22 +724,67 @@ fn refuses_an_impossible_timer() {
 }
 
 #[test]
-fn checks_the_prize_ticks() {
-    use RuleError::*;
-    damaged(
-        |d| d.eliminations[DONE].entrants[1].prize_paid = Some(1),
-        BadPaidTick,
-    );
-    // Ana is the bank and keeps their share.
+fn checks_the_prizes_sent() {
+    let bad = RuleError::BadPaidTick;
+    // Three players, so a pot of $30,000.
+    for sent in [0, -1, 1, 3_000_100] {
+        for event in [RUNNING, DONE] {
+            damaged(
+                |d| d.eliminations[event].entrants[1].prize_paid = Some(sent),
+                bad.clone(),
+            );
+        }
+    }
+    // Any prize of any split, since the event may have been reopened.
+    for sent in [30_000, 900_000, 3_000_000] {
+        accepted(|d| d.eliminations[DONE].entrants[1].prize_paid = Some(sent));
+        accepted(|d| d.eliminations[DONE].entrants[2].prize_paid = Some(sent));
+    }
+    // Ana is the bank since the start, so no prize was ever sent to them.
     damaged(
         |d| d.eliminations[DONE].entrants[0].prize_paid = Some(900_000),
-        BadPaidTick,
+        bad,
     );
-    accepted(|d| d.eliminations[RUNNING].entrants[1].prize_paid = Some(1));
-    damaged(
-        |d| d.eliminations[RUNNING].entrants[1].prize_paid = Some(-1),
-        BadAmount,
-    );
+}
+
+/// Every way to cut `left` percent into up to `places` more places.
+fn splits(places: usize, left: u8, split: &mut Vec<u8>, found: &mut HashSet<Vec<u8>>) {
+    if left == 0 {
+        found.insert(split.clone());
+    } else if places > 0 {
+        for percent in 1..=left {
+            split.push(percent);
+            splits(places - 1, left - percent, split, found);
+            split.pop();
+        }
+    }
+}
+
+#[test]
+fn exactly_the_possible_prizes_can_have_been_sent() {
+    for (players, buy_ins) in [(2, &[1, 50, 99, 173][..]), (3, &[1, 33, 67, 111])] {
+        let mut all = HashSet::new();
+        splits(players, 100, &mut Vec::new(), &mut all);
+        for &buy_in in buy_ins {
+            let pot = buy_in * players as Cents;
+            let possible: HashSet<Cents> =
+                all.iter().flat_map(|split| prizes(pot, split)).collect();
+            let mut data = sample();
+            let event = &mut data.eliminations[DONE];
+            event.buy_in = buy_in;
+            event.entrants.truncate(players);
+            event.knocked_out = ids(&[CARO, ANA][3 - players..]);
+            event.split = vec![100];
+            for sent in 0..=pot + 1 {
+                data.eliminations[DONE].entrants[1].prize_paid = Some(sent);
+                assert_eq!(
+                    validate(&data).is_ok(),
+                    sent > 0 && possible.contains(&sent),
+                    "{sent} of {pot} for {players}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -766,6 +869,159 @@ fn exported_objects() -> (Value, Vec<String>) {
     let mut found = Vec::new();
     objects(&file, String::new(), &mut found);
     (file, found)
+}
+
+/// The JSON pointer of every value in `value` that `wanted` picks.
+fn leaves(value: &Value, path: String, wanted: fn(&Value) -> bool, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, field) in fields {
+                leaves(field, format!("{path}/{key}"), wanted, found);
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                leaves(item, format!("{path}/{i}"), wanted, found);
+            }
+        }
+        _ if wanted(value) => found.push(path),
+        _ => {}
+    }
+}
+
+/// The largest whole number the page can read, `Number.MAX_SAFE_INTEGER`.
+const PAGE_MAX: i64 = (1 << 53) - 1;
+
+/// The fields at `paths`, each once, without the places in lists.
+fn field_names(paths: &[String]) -> Vec<String> {
+    let name = |path: &String| {
+        let parts = path
+            .split('/')
+            .filter(|part| part.parse::<usize>().is_err());
+        parts.collect::<Vec<_>>().join("/")
+    };
+    let names: std::collections::BTreeSet<String> = paths.iter().map(name).collect();
+    names.into_iter().collect()
+}
+
+#[test]
+fn refuses_every_number_the_page_cannot_read() {
+    let (file, _) = exported_objects();
+    let mut numbers = Vec::new();
+    leaves(&file, String::new(), Value::is_number, &mut numbers);
+    // The first two never reach the page.
+    numbers.retain(|path| path != "/format_version" && path != "/exported_at_ms");
+    assert_eq!(
+        field_names(&numbers),
+        [
+            "/data/cash_games/chip_set/value",
+            "/data/cash_games/seats/buy_ins/amount",
+            "/data/cash_games/seats/buy_ins/at_ms",
+            "/data/cash_games/seats/count",
+            "/data/cash_games/seats/paid",
+            "/data/cash_games/usual_buy_in",
+            "/data/eliminations/buy_in",
+            "/data/eliminations/entrants/prize_paid",
+            "/data/eliminations/levels/big",
+            "/data/eliminations/levels/minutes",
+            "/data/eliminations/levels/small",
+            "/data/eliminations/split",
+            "/data/eliminations/starting_chips",
+            "/data/eliminations/timer/elapsed_ms",
+            "/data/eliminations/timer/level",
+            "/data/eliminations/timer/running_since",
+            "/data/settings/chip_set/value",
+            "/data/settings/usual_buy_in",
+        ]
+    );
+    for path in numbers {
+        for bad in [PAGE_MAX, PAGE_MAX + 1, i64::MAX, -1, i64::MIN] {
+            let mut changed = file.clone();
+            *changed.pointer_mut(&path).unwrap() = bad.into();
+            assert!(
+                from_export(&changed.to_string()).is_err(),
+                "{path} as {bad} was accepted"
+            );
+        }
+    }
+}
+
+#[test]
+fn refuses_every_date_the_page_cannot_show() {
+    let (file, _) = exported_objects();
+    let is_date = |value: &Value| {
+        let text = value.as_str().unwrap_or_default();
+        text.parse::<NaiveDate>().is_ok()
+    };
+    let mut dates = Vec::new();
+    leaves(&file, String::new(), is_date, &mut dates);
+    let names = field_names(&dates);
+    assert_eq!(names, ["/data/cash_games/date", "/data/eliminations/date"]);
+    for path in dates {
+        let with = |date: &str| {
+            let mut changed = file.clone();
+            *changed.pointer_mut(&path).unwrap() = date.into();
+            from_export(&changed.to_string())
+        };
+        for good in ["0001-01-01", "9999-12-31"] {
+            assert!(with(good).is_ok(), "{path} as {good}");
+        }
+        for bad in ["0000-12-31", "-0001-01-01", "+10000-01-01", "+262142-12-31"] {
+            let error = ImportError::Damaged(RuleError::BadDate);
+            assert_eq!(with(bad), Err(error), "{path} as {bad}");
+        }
+    }
+}
+
+#[test]
+fn actions_refuse_dates_and_hold_times_that_cannot_be_stored() {
+    let mut data = sample();
+    let far = NaiveDate::from_ymd_opt(10_000, 1, 1).unwrap();
+    let name = "Friday".to_string();
+    let before = data.clone();
+    for action in [
+        Action::EditCashGame {
+            id: id(200),
+            date: far,
+            name: name.clone(),
+        },
+        Action::EditEliminationDetails {
+            id: id(400),
+            date: far,
+            name: name.clone(),
+        },
+        Action::CreateElimination {
+            id: id(900),
+            setup: EliminationSetup {
+                date: far,
+                ..setup(&[ANA])
+            },
+        },
+        Action::CreateCashGame {
+            id: id(900),
+            date: far,
+            name,
+            bank: id(ANA),
+            tourney: None,
+            chip_set: chips(),
+            usual_buy_in: 1_000_000,
+            players: vec![],
+        },
+    ] {
+        assert_eq!(data.apply(action, 0), Err(RuleError::BadDate));
+    }
+    assert_eq!(data, before);
+    for (n, now_ms, stored) in [(1, i64::MAX, MAX_TIME_MS), (2, i64::MIN, 0)] {
+        let action = Action::AddBuyIn {
+            game: id(200),
+            player: id(ANA),
+            buy_in: id(900 + n),
+            amount: 1_000_000,
+        };
+        data.apply(action, now_ms).unwrap();
+        let buy_ins = &data.cash_games[OPEN].seats[0].buy_ins;
+        assert_eq!(buy_ins.last().unwrap().at_ms, stored);
+    }
 }
 
 #[test]
@@ -1383,6 +1639,50 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
     }
 }
 
+/// What is marked as sent, by game or event and player.
+fn sent(data: &AppData) -> BTreeMap<(Id, Id), Cents> {
+    let games = data.cash_games.iter().flat_map(|game| {
+        let seats = game.seats.iter();
+        seats.filter_map(|seat| Some(((game.id, seat.player), seat.paid?)))
+    });
+    let events = data.eliminations.iter().flat_map(|event| {
+        let entrants = event.entrants.iter();
+        entrants.filter_map(|entrant| Some(((event.id, entrant.player), entrant.prize_paid?)))
+    });
+    games.chain(events).collect()
+}
+
+/// Checks that the lists of the closed games and events account for all the money,
+/// and notes in `seen` which corrections there are.
+fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction>>) {
+    let games = data.cash_games.iter().filter(|game| game.closed);
+    let games = games.map(|game| (game.id, cash_payouts(game)));
+    let events = data.eliminations.iter();
+    let events = events.filter(|event| event.stage == Stage::Closed);
+    let events = events.map(|event| (event.id, elimination_payouts(event)));
+    let sent = sent(data);
+    for (id, list) in games.chain(events) {
+        let marked: BTreeMap<Id, Cents> = sent
+            .iter()
+            .filter(|((of, _), _)| *of == id)
+            .map(|((_, player), sent)| (*player, *sent))
+            .collect();
+        let rows = list.rows.iter().filter(|row| row.sent > 0);
+        let shown: BTreeMap<Id, Cents> = rows.map(|row| (row.player, row.sent)).collect();
+        assert_eq!(shown, marked, "everything sent is listed");
+        assert_eq!(list.sent, marked.values().sum::<Cents>());
+        assert_eq!(
+            list.sent - list.to_get_back + list.still_to_send,
+            list.to_send
+        );
+        for row in &list.rows {
+            assert_eq!(row.paid, row.sent == row.amount);
+            assert_eq!(row.correction.is_some(), row.sent > 0 && !row.paid);
+            seen.extend(row.correction.as_ref().map(mem::discriminant));
+        }
+    }
+}
+
 #[test]
 fn generated_actions_never_leave_invalid_data() {
     let mut random = Random(0x2545_f491_4f6c_dd1d);
@@ -1395,6 +1695,7 @@ fn generated_actions_never_leave_invalid_data() {
     let (mut total, mut refused) = (0, 0);
     let mut closed_games = 0;
     let mut stages = HashSet::new();
+    let mut corrections = HashSet::new();
 
     for step in 0..60_000 {
         let wanted = random.pick(&weighted);
@@ -1402,7 +1703,13 @@ fn generated_actions_never_leave_invalid_data() {
         assert_eq!(kind(&action), wanted);
         // The clock sometimes goes back.
         now_ms += random.below(200_000) as i64 - 10_000;
-        if data.apply(action.clone(), now_ms).is_err() {
+        let clock = match random.below(500) {
+            0 => i64::MAX,
+            1 => i64::MIN,
+            _ => now_ms,
+        };
+        let sent_before = sent(&data);
+        if data.apply(action.clone(), clock).is_err() {
             refused += 1;
             continue;
         }
@@ -1410,8 +1717,22 @@ fn generated_actions_never_leave_invalid_data() {
         total += 1;
         assert_eq!(validate(&data), Ok(()), "step {step}: {action:?}");
         if total % 100 == 0 {
-            assert_eq!(from_export(&export(&data)).as_ref(), Ok(&data));
+            let text = export(&data);
+            assert_eq!(from_export(&text).as_ref(), Ok(&data));
+            let too_large = |value: &Value| {
+                let small = value.as_i64().is_some_and(|n| (0..=PAGE_MAX).contains(&n));
+                value.is_number() && !small
+            };
+            let mut found = Vec::new();
+            let file = serde_json::from_str(&text).unwrap();
+            leaves(&file, String::new(), too_large, &mut found);
+            assert_eq!(found, [""; 0], "the page can read every number");
         }
+        // Only the payout list itself, or deleting everything, forgets money.
+        if !matches!(wanted, 9 | 17 | 18 | 35) {
+            assert_eq!(sent(&data), sent_before, "step {step}: {action:?}");
+        }
+        check_payouts(&data, &mut corrections);
         closed_games += u32::from(matches!(action, Action::CloseCashGame { .. }));
         for event in &data.eliminations {
             stages.insert(mem::discriminant(&event.stage));
@@ -1426,6 +1747,7 @@ fn generated_actions_never_leave_invalid_data() {
     // Closed, then reopened, games and events.
     assert!(closed_games >= 100 && accepted[16] >= 50 && accepted[34] >= 20);
     assert_eq!(stages.len(), 3);
+    assert_eq!(corrections.len(), 3, "every kind of correction came up");
     assert!(refused >= 10_000);
 }
 
@@ -1522,7 +1844,7 @@ fn export_files_are_named_after_the_day() {
 }
 
 #[test]
-fn data_is_empty_without_players_games_and_tourneys() {
+fn data_is_empty_without_players_and_games() {
     let mut data = AppData::default();
     assert!(summarize(&data).is_empty());
     let settings = Settings {
@@ -1530,18 +1852,32 @@ fn data_is_empty_without_players_games_and_tourneys() {
         ..Settings::default()
     };
     apply(&mut data, Action::UpdateSettings { settings });
-    assert!(summarize(&data).is_empty());
-    let mut with_tourney = data.clone();
+    // A tourney without games has no history either.
     let name = "Winter".to_string();
-    apply(
-        &mut with_tourney,
-        Action::CreateCashTourney {
-            id: id(TOURNEY),
-            name,
-        },
-    );
-    assert!(!summarize(&with_tourney).is_empty());
+    let tourney = id(TOURNEY);
+    apply(&mut data, Action::CreateCashTourney { id: tourney, name });
+    assert!(summarize(&data).is_empty());
     let name = "Ana".to_string();
     apply(&mut data, Action::AddPlayer { id: id(ANA), name });
     assert!(!summarize(&data).is_empty());
+}
+
+/// A file that a friend may have exported with the first release.
+const EXPORT_V1: &str = include_str!("data/export-v1.json");
+
+#[test]
+fn a_file_of_version_1_is_read_for_good() {
+    assert_eq!(from_export(EXPORT_V1), Ok(v1::data()));
+}
+
+/// Fails when the format changes. Then don't change the file: raise
+/// `FORMAT_VERSION`, whose comment says why, and leave this for the versions before.
+#[test]
+fn version_1_is_still_written_the_same() {
+    if FORMAT_VERSION == 1 {
+        assert_eq!(
+            to_export(&v1::data(), 1_798_400_000_123),
+            EXPORT_V1.trim_end()
+        );
+    }
 }

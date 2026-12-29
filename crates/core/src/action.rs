@@ -1,9 +1,9 @@
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppData, BuyIn, CashGame, Cents, ChipKind, EliminationSetup, Id, MAX_CURRENCY_CHARS, RuleError,
-    Settings,
+    AppData, BuyIn, CashGame, Cents, ChipKind, EliminationSetup, Id, MAX_CURRENCY_CHARS,
+    MAX_TIME_MS, RuleError, Settings, YEARS,
     money::{check_buy_in, take_chip_set},
 };
 
@@ -65,6 +65,7 @@ pub enum Action {
         game: Id,
         player: Id,
     },
+    /// Refused while the player has buy-ins, or money marked as sent.
     RemoveSeat {
         game: Id,
         player: Id,
@@ -91,6 +92,9 @@ pub enum Action {
     ReopenCashGame {
         game: Id,
     },
+    /// Ticking a payout says that the player has got exactly that by now, whatever
+    /// was marked as sent before. Unticking it says that nothing was sent. It does
+    /// nothing to a payout that isn't ticked.
     SetPayoutPaid {
         game: Id,
         player: Id,
@@ -162,6 +166,7 @@ pub enum Action {
     ReopenElimination {
         event: Id,
     },
+    /// Like `SetPayoutPaid`.
     SetPrizePaid {
         event: Id,
         player: Id,
@@ -173,8 +178,10 @@ pub enum Action {
 }
 
 impl AppData {
-    /// Applies `action`. On error the data is left unchanged.
+    /// Applies `action`. On error the data is left unchanged. A time that can't be
+    /// stored counts as the nearest that can.
     pub fn apply(&mut self, action: Action, now_ms: i64) -> Result<(), RuleError> {
+        let now_ms = now_ms.clamp(0, MAX_TIME_MS);
         let mut next = self.clone();
         match action {
             Action::AddPlayer { id, name } => next.add_player(id, &name)?,
@@ -279,6 +286,18 @@ impl AppData {
         self.settings = take_settings(settings)?;
         Ok(())
     }
+}
+
+/// Checks settings before they are saved.
+pub fn check_settings(settings: &Settings) -> Result<(), RuleError> {
+    take_settings(settings.clone()).map(|_| ())
+}
+
+pub(crate) fn check_date(date: NaiveDate) -> Result<(), RuleError> {
+    if !YEARS.contains(&date.year()) {
+        return Err(RuleError::BadDate);
+    }
+    Ok(())
 }
 
 /// Settings as they are stored: checked, with the texts trimmed.

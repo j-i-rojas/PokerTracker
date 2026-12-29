@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +19,14 @@ pub const MAX_CHIP_VALUE: Cents = 10_000_000_000;
 pub const MAX_CHIP_COUNT: u32 = 100_000;
 /// Largest buy-in. The smallest is 1 cent.
 pub const MAX_BUY_IN: Cents = 1_000_000_000_000;
+/// Most money in one cash game or elimination tourney. No payout can be larger,
+/// so every stored amount stays below 2^53, the limit of the page's numbers.
+pub const MAX_POT: Cents = 1_000_000_000_000_000;
+/// The latest time stored, the last millisecond of the year 9999 in UTC. The
+/// earliest is 0. The page can show no more of them, nor of the dates.
+pub const MAX_TIME_MS: i64 = 253_402_300_799_999;
+/// The years a date can be in. They are the ones written with four digits.
+pub const YEARS: RangeInclusive<i32> = 1..=9999;
 /// Starting chips of a new elimination tourney.
 pub const DEFAULT_STARTING_CHIPS: u32 = 5_000;
 /// Most starting chips. The fewest is 1.
@@ -106,7 +116,9 @@ pub struct Seat {
     /// Chips of each color, in the order of the game's `chip_set`. `None` means
     /// not counted yet.
     pub count: Option<Vec<u32>>,
-    /// Amount ticked as paid.
+    /// What was marked as sent to the player in all, above zero. It is ticked if
+    /// that is the payout. If the payout changed since, it stays as it was until
+    /// it is settled.
     pub paid: Option<Cents>,
 }
 
@@ -145,6 +157,7 @@ pub struct Elimination {
 pub struct Entrant {
     pub player: Id,
     pub buy_in_paid: bool,
+    /// What was marked as sent, like `Seat::paid`.
     pub prize_paid: Option<Cents>,
 }
 

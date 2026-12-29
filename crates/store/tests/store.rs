@@ -14,6 +14,9 @@ use poker_store::*;
 use rusqlite::{Connection, auto_extension, config::DbConfig, ffi, functions::FunctionFlags};
 use tempfile::TempDir;
 
+#[path = "../../core/tests/data/v1.rs"]
+mod v1;
+
 fn id(n: u128) -> Id {
     Id::from_u128(n)
 }
@@ -160,6 +163,19 @@ fn files(dir: &TempDir) -> Vec<String> {
     names
 }
 
+/// Confirms a restore, as the user would after seeing its preview.
+fn restore(store: &mut Store) -> Result<Replaced, StoreError> {
+    let turn = store.preview_restore()?.turn;
+    store.restore(turn, 77)
+}
+
+/// The data and the backup, if there is one.
+fn both(store: &Store, path: &Path) -> (AppData, Option<AppData>) {
+    let backup = store.has_backup().unwrap().then(|| backup_body(path));
+    let backup = backup.map(|body| serde_json::from_str(&body).unwrap());
+    (store.load().unwrap(), backup)
+}
+
 #[track_caller]
 fn assert_damaged<T: std::fmt::Debug>(result: Result<T, StoreError>) {
     assert!(matches!(result, Err(StoreError::Damaged(_))), "{result:?}");
@@ -297,7 +313,7 @@ fn exported_data_imported_into_a_second_store_loads_equal() {
     let (_dir, path) = temp();
     let mut second = with_players(&path, &["Zoe"]);
     let incoming = from_export(&export).unwrap();
-    assert_eq!(second.replace_all(&incoming).unwrap(), data);
+    assert_eq!(second.replace_all(&incoming).unwrap().data, data);
     drop(second);
     assert_eq!(open(&path).load().unwrap(), data);
 }
@@ -321,16 +337,13 @@ fn an_invalid_import_is_refused_and_changes_nothing() {
 fn a_failed_import_keeps_the_old_data_and_the_old_backup() {
     let (_dir, path) = temp();
     let mut store = with_players(&path, &["Ana"]);
-    store.replace_all(&AppData::default()).unwrap();
+    let mut beto = AppData::default();
+    beto.apply(add_player(2, "Beto"), 0).unwrap();
+    store.replace_all(&beto).unwrap();
     apply(&mut store, add_player(9, "Zoe"));
     let data = store.load().unwrap();
     let backup = backup_body(&path);
-    sql(
-        &path,
-        // The cash game, tourney and elimination are written before the players.
-        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
-         BEGIN SELECT RAISE(ABORT, 'no'); END;",
-    );
+    sql(&path, FAIL);
     let result = store.replace_all(&sample());
     assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
     assert_eq!(store.load().unwrap(), data);
@@ -338,66 +351,268 @@ fn a_failed_import_keeps_the_old_data_and_the_old_backup() {
 }
 
 #[test]
-fn the_backup_is_the_plain_data_and_a_second_import_replaces_it() {
+fn an_import_keeps_what_it_replaces_as_the_one_backup() {
     let (_dir, path) = temp();
     let mut store = with_players(&path, &["Ana"]);
     let first = store.load().unwrap();
-    store.replace_all(&sample()).unwrap();
-    let backup: AppData = serde_json::from_str(&backup_body(&path)).unwrap();
-    assert_eq!(backup, first);
+    let replaced = store.replace_all(&sample()).unwrap();
+    assert_eq!((&replaced.data, replaced.has_backup), (&sample(), true));
+    assert_eq!(both(&store, &path), (sample(), Some(first.clone())));
 
-    store.replace_all(&AppData::default()).unwrap();
-    assert_eq!(store.undo_import().unwrap(), sample());
+    store.replace_all(&first).unwrap();
+    assert_eq!(both(&store, &path), (first, Some(sample())));
 }
 
 #[test]
-fn undo_import_restores_the_previous_data_and_removes_the_backup() {
+fn importing_on_a_new_phone_leaves_nothing_to_restore() {
+    // Also with changed settings and a tourney without games.
+    for prepared in [false, true] {
+        let (_dir, path) = temp();
+        let mut store = open(&path);
+        if prepared {
+            let name = "Winter".to_string();
+            apply(&mut store, Action::CreateCashTourney { id: id(5), name });
+            let settings = sample().settings;
+            apply(&mut store, Action::UpdateSettings { settings });
+        }
+        assert!(!store.replace_all(&sample()).unwrap().has_backup);
+        assert!(!store.has_backup().unwrap());
+        assert!(matches!(store.preview_restore(), Err(StoreError::NoBackup)));
+        assert!(matches!(store.restore(1, 0), Err(StoreError::NoBackup)));
+        assert_eq!(store.load().unwrap(), sample());
+    }
+}
+
+#[test]
+fn importing_an_empty_file_by_mistake_keeps_the_original_data() {
     let (_dir, path) = temp();
     let mut store = with_players(&path, &["Ana"]);
-    let before = store.load().unwrap();
-    store.replace_all(&sample()).unwrap();
-    assert!(store.has_backup().unwrap());
-
-    assert_eq!(store.undo_import().unwrap(), before);
-    assert_eq!(store.load().unwrap(), before);
-    assert!(!store.has_backup().unwrap());
-    assert!(matches!(store.undo_import(), Err(StoreError::NoBackup)));
-    assert_eq!(store.load().unwrap(), before);
+    let original = store.load().unwrap();
+    let empty = AppData::default();
+    assert!(store.replace_all(&empty).unwrap().has_backup);
+    assert!(store.replace_all(&empty).unwrap().has_backup);
+    // Then the right one.
+    assert!(store.replace_all(&sample()).unwrap().has_backup);
+    assert_eq!(both(&store, &path), (sample(), Some(original)));
 }
 
 #[test]
-fn a_failed_undo_keeps_the_data_and_the_backup() {
-    let (_dir, path) = temp();
+fn restoring_swaps_the_data_and_the_backup_and_can_be_reversed() {
+    let (dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let old = store.load().unwrap();
+    store.replace_all(&sample()).unwrap();
+    // Months of history later.
+    let now = apply(&mut store, add_player(9, "Zoe"));
+
+    let preview = store.preview_restore().unwrap();
+    assert_eq!(preview.previous, summarize(&old));
+    assert_eq!(preview.current, Some(summarize(&now)));
+    let replaced = restore(&mut store).unwrap();
+    assert_eq!((&replaced.data, replaced.has_backup), (&old, true));
+    assert_eq!(both(&store, &path), (old.clone(), Some(now.clone())));
+
+    drop(store);
     let mut store = open(&path);
+    restore(&mut store).unwrap();
+    assert_eq!(both(&store, &path), (now, Some(old)));
+    assert_eq!(files(&dir), ["poker.db"], "nothing had to be set aside");
+}
+
+#[test]
+fn confirming_a_restore_twice_swaps_once() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let old = store.load().unwrap();
+    store.replace_all(&sample()).unwrap();
+    let turn = store.preview_restore().unwrap().turn;
+    store.restore(turn, 0).unwrap();
+    let outdated = |result| matches!(result, Err(StoreError::OutdatedPreview));
+    assert!(outdated(store.restore(turn, 0)));
+    assert_eq!(both(&store, &path), (old.clone(), Some(sample())));
+
+    // Nor does it count for another backup than the one shown.
+    let turn = store.preview_restore().unwrap().turn;
+    store.replace_all(&sample()).unwrap();
+    assert!(outdated(store.restore(turn, 0)));
+    assert_eq!(both(&store, &path), (sample(), Some(old)));
+}
+
+#[test]
+fn empty_data_does_not_become_the_backup_when_restoring() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let old = store.load().unwrap();
+    store.replace_all(&AppData::default()).unwrap();
+    let replaced = restore(&mut store).unwrap();
+    assert_eq!((&replaced.data, replaced.has_backup), (&old, false));
+    assert_eq!(both(&store, &path), (old, None));
+}
+
+/// Makes writing the players fail, after the games and tourneys.
+const FAIL: &str = "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
+    BEGIN SELECT RAISE(ABORT, 'no'); END;";
+
+#[test]
+fn a_failed_restore_keeps_the_data_and_the_backup() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
     store.replace_all(&sample()).unwrap();
     store.replace_all(&AppData::default()).unwrap();
-    let data = store.load().unwrap();
-    let backup = backup_body(&path);
-    sql(
-        &path,
-        // The cash game, tourney and elimination are written before the players.
-        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
-         BEGIN SELECT RAISE(ABORT, 'no'); END;",
-    );
-    let result = store.undo_import();
+    let before = both(&store, &path);
+    assert_eq!(before.1, Some(sample()));
+    sql(&path, FAIL);
+    let result = restore(&mut store);
     assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
-    assert_eq!(store.load().unwrap(), data);
-    assert_eq!(backup_body(&path), backup);
+    assert_eq!(both(&store, &path), before);
+    // And it can be tried again.
+    sql(&path, "DROP TRIGGER fail");
+    assert_eq!(restore(&mut store).unwrap().data, sample());
 }
 
 #[test]
 fn an_unreadable_backup_is_damaged_and_changes_nothing() {
-    let (_dir, path) = temp();
-    let mut store = open(&path);
+    let (dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
     store.replace_all(&sample()).unwrap();
     sql(&path, "UPDATE backup SET body = '{'");
+    // Nor if the data can't be read either.
+    for damage in ["", UNREADABLE] {
+        sql(&path, damage);
+        let before = snapshot(&dir);
+        let damaged = |error| matches!(error, StoreError::DamagedBackup(_));
+        assert!(damaged(store.preview_restore().unwrap_err()));
+        assert!(damaged(store.restore(1, 0).unwrap_err()));
+        assert_eq!(snapshot(&dir), before);
+    }
+}
+
+const UNREADABLE: &str = "UPDATE record SET body = 'nonsense' WHERE kind = 'player'";
+
+/// A store whose backup is `sample` and whose data can't be read.
+fn unreadable(path: &Path) -> Store {
+    let mut store = with_players(path, &["Ana"]);
+    store.replace_all(&sample()).unwrap();
+    store.replace_all(&sample()).unwrap();
+    sql(path, UNREADABLE);
+    store
+}
+
+#[test]
+fn unreadable_data_is_set_aside_before_a_restore() {
+    let (dir, path) = temp();
+    drop(unreadable(&path));
     let before = fs::read(&path).unwrap();
-    let result = store.undo_import();
+    let mut store = open(&path);
+    assert_damaged(store.load());
+    let preview = store.preview_restore().unwrap();
+    assert_eq!(preview.current, None);
+    assert_eq!(preview.previous, summarize(&sample()));
+
+    let replaced = restore(&mut store).unwrap();
+    assert_eq!((&replaced.data, replaced.has_backup), (&sample(), false));
+    assert_eq!(both(&store, &path), (sample(), None));
+    assert_eq!(files(&dir), ["poker.db", "unreadable-77.db"]);
+    let copy = dir.path().join("unreadable-77.db");
+    assert_eq!(fs::read(copy).unwrap(), before);
+    // The store goes on as usual.
+    apply(&mut store, add_player(9, "Zoe"));
+    drop(store);
+    assert_eq!(open(&path).load().unwrap().players.len(), 3);
+}
+
+#[test]
+fn nothing_is_restored_if_unreadable_data_cannot_be_set_aside() {
+    let (dir, path) = temp();
+    let mut store = unreadable(&path);
+    // The name is taken, by something that must not be overwritten either.
+    fs::write(dir.path().join("unreadable-77.db"), "older").unwrap();
+    let before = snapshot(&dir);
+    let result = restore(&mut store);
     assert!(
-        matches!(result, Err(StoreError::DamagedBackup(_))),
+        matches!(result, Err(StoreError::NotSetAside(_))),
+        "{result:?}"
+    );
+    assert_eq!(snapshot(&dir), before);
+    let turn = store.preview_restore().unwrap().turn;
+    assert_eq!(store.restore(turn, 78).unwrap().data, sample());
+}
+
+#[test]
+fn a_restore_of_unreadable_data_that_fails_leaves_everything_as_it_was() {
+    let (dir, path) = temp();
+    let mut store = unreadable(&path);
+    let before = fs::read(&path).unwrap();
+    // In the way of the new database.
+    let blocked = dir.path().join("poker.db.new");
+    fs::create_dir(&blocked).unwrap();
+    let result = restore(&mut store);
+    assert!(
+        matches!(result, Err(StoreError::NotSetAside(_))),
         "{result:?}"
     );
     assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(store.preview_restore().unwrap().previous.players, 2);
+
+    // What a try that was cut short left behind is no problem.
+    fs::remove_dir(&blocked).unwrap();
+    fs::write(&blocked, "half").unwrap();
+    let turn = store.preview_restore().unwrap().turn;
+    assert_eq!(store.restore(turn, 78).unwrap().data, sample());
+    assert!(!blocked.exists());
+    assert_eq!(open(&path).load().unwrap(), sample());
+}
+
+#[test]
+fn a_backup_in_a_corrupt_database_can_be_restored() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    store.replace_all(&sample()).unwrap();
+    store.replace_all(&sample()).unwrap();
+    drop(store);
+    let root: usize = raw(&path)
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'record'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    let page = 4096;
+    bytes[(root - 1) * page..root * page].fill(0xAA);
+    fs::write(&path, &bytes).unwrap();
+
+    let mut store = open(&path);
+    assert!(store.load().is_err());
+    assert_eq!(store.preview_restore().unwrap().current, None);
+    assert_eq!(restore(&mut store).unwrap().data, sample());
+    assert_eq!(
+        fs::read(path.with_file_name("unreadable-77.db")).unwrap(),
+        bytes
+    );
+    apply(&mut store, add_player(9, "Zoe"));
+}
+
+/// Such as a number that the page can't read, which locks the app all the same.
+#[test]
+fn data_that_breaks_a_rule_is_kept_as_the_backup_and_also_set_aside() {
+    let (dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let old = store.load().unwrap();
+    store.replace_all(&sample()).unwrap();
+    sql(
+        &path,
+        "UPDATE record SET body = replace(body, '\"at_ms\":1000', '\"at_ms\":9007199254740992')
+         WHERE kind = 'cash_game'",
+    );
+    let broken = store.load().unwrap();
+    assert_ne!(broken, sample());
+    let replaced = restore(&mut store).unwrap();
+    assert_eq!((&replaced.data, replaced.has_backup), (&old, true));
+    assert_eq!(both(&store, &path), (old, Some(broken)));
+    assert_eq!(files(&dir), ["poker.db", "unreadable-77.db"]);
 }
 
 /// A store with Ana, and `sample` picked for it.
@@ -427,9 +642,9 @@ fn a_picked_file_is_imported_once() {
     let (_dir, path) = temp();
     let (mut store, mut pending) = with_waiting(&path);
     let before = store.load().unwrap();
-    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+    assert_eq!(pending.confirm(&mut store).unwrap().data, sample());
     assert_nothing_waits(&mut pending, &mut store);
-    assert_eq!(store.undo_import().unwrap(), before);
+    assert_eq!(restore(&mut store).unwrap().data, before);
 }
 
 #[test]
@@ -463,7 +678,7 @@ fn a_pick_that_was_cancelled_or_followed_by_another_does_not_wait() {
     let second = pending.start();
     assert!(pending.finish(second, sample()));
     assert!(!pending.finish(first, AppData::default()));
-    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+    assert_eq!(pending.confirm(&mut store).unwrap().data, sample());
 }
 
 #[test]
@@ -471,16 +686,12 @@ fn a_file_that_could_not_be_imported_can_be_tried_again() {
     let (_dir, path) = temp();
     let (mut store, mut pending) = with_waiting(&path);
     let before = store.load().unwrap();
-    sql(
-        &path,
-        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
-         BEGIN SELECT RAISE(ABORT, 'no'); END;",
-    );
+    sql(&path, FAIL);
     let result = pending.confirm(&mut store);
     assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
     assert_eq!(store.load().unwrap(), before);
     sql(&path, "DROP TRIGGER fail");
-    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+    assert_eq!(pending.confirm(&mut store).unwrap().data, sample());
 }
 
 #[test]
@@ -498,8 +709,8 @@ fn records_that_cannot_be_loaded_are_damaged_and_never_overwritten() {
     ] {
         let (_dir, path) = temp();
         let mut store = open(&path);
-        // The second import leaves a backup of the sample's records.
         store.replace_all(&sample()).unwrap();
+        // The second import leaves a backup of the sample's records.
         store.replace_all(&sample()).unwrap();
         sql(&path, damage);
         let before = fs::read(&path).unwrap();
@@ -507,7 +718,6 @@ fn records_that_cannot_be_loaded_are_damaged_and_never_overwritten() {
         assert_damaged(open(&path).load());
         assert_damaged(store.apply(add_player(9, "Zoe"), 1_000));
         assert_damaged(store.replace_all(&AppData::default()));
-        assert_damaged(store.undo_import());
         assert_eq!(fs::read(&path).unwrap(), before, "{damage}");
     }
 }
@@ -668,11 +878,13 @@ fn a_database_that_is_not_ours_is_damaged_and_untouched() {
 
 #[test]
 fn errors_describe_themselves() {
-    let errors: [Box<dyn std::error::Error>; 4] = [
+    let errors: [Box<dyn std::error::Error>; 6] = [
         Box::new(StoreError::Rule(RuleError::NameTaken)),
         Box::new(StoreError::NoBackup),
         Box::new(StoreError::NewerDatabase),
         Box::new(StoreError::Damaged("no settings".to_string())),
+        Box::new(StoreError::OutdatedPreview),
+        Box::new(StoreError::NotSetAside(std::io::Error::other("full"))),
     ];
     let texts: Vec<String> = errors.iter().map(|error| error.to_string()).collect();
     assert!(texts[0].contains("NameTaken"), "{texts:?}");
@@ -866,4 +1078,32 @@ fn a_killed_process_leaves_every_saved_action_and_no_half_written_one() {
         assert_eq!(data, expected, "round {round}, {reported} reported");
     }
     println!("{done} actions saved, {interrupted} of {ROUNDS} kills left a journal behind");
+}
+
+/// The backup in the database: `data` before the games.
+fn previous_v1() -> AppData {
+    AppData {
+        cash_games: vec![],
+        eliminations: vec![],
+        settings: Settings {
+            theme: Theme::Light,
+            ..Settings::default()
+        },
+        ..v1::data()
+    }
+}
+
+/// A database that a friend may have from the first release.
+const DATABASE_V1: &[u8] = include_bytes!("data/v1.db");
+
+#[test]
+fn a_database_of_version_1_opens_for_good() {
+    let (_dir, path) = temp();
+    fs::write(&path, DATABASE_V1).unwrap();
+    let mut store = open(&path);
+    assert_eq!(store.load().unwrap(), v1::data());
+    // It can be changed, and its backup restored, there and back.
+    let changed = apply(&mut store, add_player(9, "Zoe"));
+    assert_eq!(restore(&mut store).unwrap().data, previous_v1());
+    assert_eq!(restore(&mut store).unwrap().data, changed);
 }

@@ -14,6 +14,9 @@ pub enum RuleError {
     PlayerHasHistory,
     BadCurrency,
     BadAmount,
+    /// More than one game can hold.
+    TooMuchMoney,
+    BadDate,
     NotAChipMultiple,
     BadChipSet,
     ChipValuesNotMultiples,
@@ -31,6 +34,8 @@ pub enum RuleError {
     AlreadyCounted,
     ChipSetLocked,
     HasBuyIns,
+    /// Money is marked as sent to the player and not settled yet.
+    HasSentMoney,
     BadCount,
     /// The player has nothing to receive.
     NotAPayout,
@@ -49,8 +54,10 @@ pub enum RuleError {
     NothingToUndo,
     /// More than one player is left.
     StillPlaying,
-    /// A paid tick that no payout explains.
+    /// An amount marked as sent that no payout could have been.
     BadPaidTick,
+    /// A time out of range.
+    BadTime,
     /// A timer in a state no action leads to.
     BadTimer,
 }

@@ -1,12 +1,15 @@
 //! Elimination tourneys: knockouts until one player is left, the blind timer
 //! and the prizes.
 
+use std::sync::OnceLock;
+
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     AppData, Cents, Elimination, Entrant, Id, Level, MAX_BUY_IN, MAX_LEVEL_MINUTES, MAX_LEVELS,
-    MAX_STARTING_CHIPS, Payout, PayoutList, RuleError, Stage, Timer, players::required_name,
+    MAX_POT, MAX_STARTING_CHIPS, MAX_TIME_MS, Payout, PayoutList, RuleError, Stage, Timer,
+    action::check_date, players::required_name,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -183,6 +186,54 @@ pub struct Standing {
     pub net: Option<Cents>,
 }
 
+/// The fewest places after the first that take `percent` of the pot in all and lose
+/// `lost` cents to rounding, as `[percent][lost]`. `NO_WAY` if none do.
+type LeastPlaces = [[u8; 100]; 100];
+const NO_WAY: u8 = u8::MAX;
+
+/// `LeastPlaces` for a pot that has `left` cents over a multiple of 100, which is
+/// all it depends on.
+fn least_places(left: usize) -> &'static LeastPlaces {
+    static ALL: [OnceLock<Box<LeastPlaces>>; 100] = [const { OnceLock::new() }; 100];
+    ALL[left].get_or_init(|| {
+        let mut least = Box::new([[NO_WAY; 100]; 100]);
+        least[0][0] = 0;
+        for percent in 1..100 {
+            let lost = left * percent / 100;
+            for all in percent..100 {
+                for all_lost in lost..100 {
+                    let before = least[all - percent][all_lost - lost];
+                    let places = before.saturating_add(1);
+                    least[all][all_lost] = least[all][all_lost].min(places);
+                }
+            }
+        }
+        least
+    })
+}
+
+/// Whether `prize` is what some place gets in some split of `pot` among
+/// `players`, of whom there are two or more.
+pub(crate) fn is_possible_prize(pot: Cents, players: usize, prize: Cents) -> bool {
+    if !(1..=pot).contains(&prize) {
+        return false;
+    }
+    let (each, left) = (pot / 100, pot % 100);
+    let after_first = |percent| each * percent + left * percent / 100;
+    if (1..100).any(|percent| after_first(percent) == prize) {
+        return true;
+    }
+    // First place gets the pot without what the other places get.
+    let least = least_places(left as usize);
+    (0..100).any(|others: usize| {
+        let lost = pot - each * others as Cents - prize;
+        usize::try_from(lost)
+            .ok()
+            .and_then(|lost| least[others].get(lost))
+            .is_some_and(|&places| places != NO_WAY && usize::from(places) < players)
+    })
+}
+
 /// Players still in, in entry order, then the others, best place first. The
 /// last player left has first place once the event has started.
 pub fn standings(e: &Elimination) -> Vec<Standing> {
@@ -229,16 +280,16 @@ fn still_in(e: &Elimination) -> impl Iterator<Item = Id> {
         .filter(|player| !e.knocked_out.contains(player))
 }
 
-/// The payouts of the places decided so far, best place first.
+/// The payouts of the places decided so far, best place first. While more than one
+/// player is in, the corrections are not final.
 pub fn elimination_payouts(e: &Elimination) -> PayoutList {
     let standings = standings(e);
     let entrant = |player| e.entrants.iter().find(|entrant| entrant.player == player);
     let rows = standings
         .iter()
-        .filter(|row| row.player != e.bank && row.prize > 0)
-        .map(|row| {
-            let ticked = entrant(row.player).and_then(|entrant| entrant.prize_paid);
-            Payout::new(row.player, row.prize, ticked)
+        .filter_map(|row| {
+            let marked = entrant(row.player).and_then(|entrant| entrant.prize_paid);
+            Payout::new(row.player, row.player == e.bank, row.prize, marked)
         })
         .collect();
     let bank_keeps = entrant(e.bank).map(|_| {
@@ -282,15 +333,31 @@ pub fn check_start(event: &Elimination) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// The setup rules for everything but the name and the people.
+/// Checks the amounts, levels and split of a setup before it is saved. The action
+/// checks the rest.
+pub fn check_setup(setup: &EliminationSetup) -> Result<(), RuleError> {
+    check_stakes(
+        setup.buy_in,
+        setup.players.len(),
+        setup.starting_chips,
+        &setup.levels,
+        &setup.split,
+    )
+}
+
+/// The setup rules for everything but the date, the name and who plays.
 pub(crate) fn check_stakes(
     buy_in: Cents,
+    players: usize,
     starting_chips: u32,
     levels: &[Level],
     split: &[u8],
 ) -> Result<(), RuleError> {
     if !(1..=MAX_BUY_IN).contains(&buy_in) || !(1..=MAX_STARTING_CHIPS).contains(&starting_chips) {
         return Err(RuleError::BadAmount);
+    }
+    if buy_in.saturating_mul(players as Cents) > MAX_POT {
+        return Err(RuleError::TooMuchMoney);
     }
     check_levels(levels)?;
     check_split(split)
@@ -309,13 +376,27 @@ pub fn check_levels(levels: &[Level]) -> Result<(), RuleError> {
     Ok(())
 }
 
+/// Whether an action can leave the timer of a started event like this.
+pub(crate) fn check_timer(levels: &[Level], timer: &Timer) -> Result<(), RuleError> {
+    let level = levels.get(timer.level).ok_or(RuleError::BadLevels)?;
+    let is_last = timer.level + 1 == levels.len();
+    // Any other level goes on to the next one when its time is up.
+    let longest = duration_ms(level) - i64::from(!is_last);
+    let since = timer.running_since.unwrap_or(0);
+    if !(0..=longest).contains(&timer.elapsed_ms) || !(0..=MAX_TIME_MS).contains(&since) {
+        return Err(RuleError::BadTimer);
+    }
+    Ok(())
+}
+
 /// Stops the timer, keeping the level and time it has reached.
 fn pause(event: &mut Elimination, now_ms: i64) {
     if event.timer.running_since.is_some() {
         let (level, elapsed_ms) = position(&event.levels, &event.timer, now_ms);
         event.timer = Timer {
             level,
-            elapsed_ms,
+            // Once the last level is over, more time changes nothing.
+            elapsed_ms: elapsed_ms.min(duration_ms(&event.levels[level])),
             running_since: None,
         };
     }
@@ -368,6 +449,7 @@ impl AppData {
     /// A checked event that has not started.
     fn set_up(&mut self, id: Id, setup: EliminationSetup) -> Result<Elimination, RuleError> {
         let name = required_name(&setup.name)?;
+        check_date(setup.date)?;
         self.player_mut(setup.bank)?;
         let mut entrants: Vec<Entrant> = Vec::new();
         for player in setup.players {
@@ -383,6 +465,7 @@ impl AppData {
         }
         check_stakes(
             setup.buy_in,
+            entrants.len(),
             setup.starting_chips,
             &setup.levels,
             &setup.split,
@@ -410,6 +493,7 @@ impl AppData {
         name: &str,
     ) -> Result<(), RuleError> {
         let event = self.event_mut(id)?;
+        check_date(date)?;
         event.name = required_name(name)?;
         event.date = date;
         Ok(())
@@ -513,17 +597,12 @@ impl AppData {
         Ok(())
     }
 
-    /// Closes an event with a winner, dropping the ticks of changed prizes.
+    /// Closes an event with a winner. What was marked as sent stays, also where the
+    /// prize is another one now.
     pub(crate) fn close_elimination(&mut self, event: Id) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Running)?;
         if still_in(event).count() > 1 {
             return Err(RuleError::StillPlaying);
-        }
-        let payouts = elimination_payouts(event);
-        for entrant in &mut event.entrants {
-            if !payouts.is_paid(entrant.player) {
-                entrant.prize_paid = None;
-            }
         }
         event.stage = Stage::Closed;
         Ok(())
@@ -543,8 +622,8 @@ impl AppData {
         paid: bool,
     ) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Closed)?;
-        let amount = elimination_payouts(event).amount(player)?;
-        entrant_mut(event, player)?.prize_paid = paid.then_some(amount);
+        let marked = elimination_payouts(event).marked(player, paid)?;
+        entrant_mut(event, player)?.prize_paid = marked;
         Ok(())
     }
 

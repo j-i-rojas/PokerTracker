@@ -1,12 +1,22 @@
 //! The app's data in SQLite, the only copy there is. Every change is one
-//! transaction, so it is saved whole or not at all.
+//! transaction, so it is saved whole or not at all. An import or a restore keeps
+//! what it replaces as the one backup, unless that has no players and no games.
 
 mod pending;
 mod save;
 
-use std::{collections::BTreeMap, error::Error, fmt, fs::File, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
 
-use poker_core::{Action, AppData, Id, RuleError, Settings, validate};
+use poker_core::{
+    Action, AppData, Id, Replaced, RestorePreview, RuleError, Settings, summarize, validate,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -16,6 +26,13 @@ pub use rusqlite::ErrorCode;
 pub use save::{SaveTarget, Unsaved, save_checked};
 
 /// The `user_version` of the databases written, and the newest one opened.
+///
+/// Any new stored field needs a higher version: without one, a database of this
+/// version that lacks the field counts as damaged, and an older app would open the
+/// new one and drop the field. Raise `poker_core::FORMAT_VERSION` too. The migration
+/// must convert the row of `backup` as well as those of `record`: it is an `AppData`
+/// in the same format. `tests/data/v1.db` is a database of version 1, which must
+/// open for good.
 const SCHEMA_VERSION: i64 = 1;
 
 const SCHEMA: &str = "
@@ -36,8 +53,11 @@ const SETTINGS_ID: &str = "settings";
 pub enum StoreError {
     /// The action or the incoming data was refused.
     Rule(RuleError),
-    /// There is no import to undo.
+    /// There is no previous data to restore.
     NoBackup,
+    /// The restore was confirmed for a preview that no longer holds, because
+    /// everything was replaced since.
+    OutdatedPreview,
     /// No checked file waits to be imported.
     NothingToImport,
     /// The database was written by a newer version of the app.
@@ -47,6 +67,8 @@ pub enum StoreError {
     Damaged(String),
     /// The backup cannot be read. The data itself is not affected.
     DamagedBackup(String),
+    /// Data that cannot be read could not be set aside, so it was not replaced.
+    NotSetAside(io::Error),
 }
 
 impl fmt::Display for StoreError {
@@ -54,6 +76,8 @@ impl fmt::Display for StoreError {
         match self {
             Self::Rule(error) => write!(f, "refused: {error:?}"),
             Self::NoBackup => f.write_str("there is no backup"),
+            Self::OutdatedPreview => f.write_str("everything was replaced since the preview"),
+            Self::NotSetAside(error) => write!(f, "could not set the data aside: {error}"),
             Self::NothingToImport => f.write_str("there is no file to import"),
             Self::NewerDatabase => f.write_str("the database is from a newer version"),
             Self::Sql(error) => write!(f, "database error: {error}"),
@@ -67,6 +91,7 @@ impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Sql(error) => Some(error),
+            Self::NotSetAside(error) => Some(error),
             _ => None,
         }
     }
@@ -86,6 +111,9 @@ impl From<RuleError> for StoreError {
 
 pub struct Store {
     conn: Connection,
+    path: PathBuf,
+    /// Counts how often everything was replaced since the store was opened.
+    turn: u32,
 }
 
 impl Store {
@@ -104,7 +132,11 @@ impl Store {
         if version == 0 {
             create(&mut conn)?;
         }
-        Ok(Store { conn })
+        Ok(Store {
+            conn,
+            path: path.to_path_buf(),
+            turn: 0,
+        })
     }
 
     pub fn load(&self) -> Result<AppData, StoreError> {
@@ -123,44 +155,209 @@ impl Store {
         Ok(new)
     }
 
-    /// Replaces everything with `incoming`, keeping the old data as the backup.
-    pub fn replace_all(&mut self, incoming: &AppData) -> Result<AppData, StoreError> {
+    /// Replaces everything with `incoming`. The old data becomes the backup, in the
+    /// place of the one there was. If it has no players and no games, it does not,
+    /// and the backup there was stays.
+    pub fn replace_all(&mut self, incoming: &AppData) -> Result<Replaced, StoreError> {
         validate(incoming)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old = read(&tx)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO backup (id, body) VALUES (1, ?1)",
-            [json(&old)],
-        )?;
+        if !summarize(&old).is_empty() {
+            write_backup(&tx, &old)?;
+        }
         write(&tx, &old, incoming)?;
+        let has_backup = has_backup(&tx)?;
         tx.commit()?;
-        Ok(incoming.clone())
+        self.turn += 1;
+        Ok(Replaced {
+            data: incoming.clone(),
+            has_backup,
+        })
     }
 
     pub fn has_backup(&self) -> Result<bool, StoreError> {
-        let query = "SELECT EXISTS (SELECT 1 FROM backup)";
-        Ok(self.conn.query_row(query, [], |row| row.get(0))?)
+        has_backup(&self.conn)
     }
 
-    /// Restores the data from before the last import and drops the backup.
-    pub fn undo_import(&mut self) -> Result<AppData, StoreError> {
+    /// What `restore` would do now. Works too if the current data cannot be read.
+    pub fn preview_restore(&self) -> Result<RestorePreview, StoreError> {
+        Ok(RestorePreview {
+            previous: summarize(&read_backup(&self.conn)?),
+            current: read_if_readable(&self.conn)?.as_ref().map(summarize),
+            turn: self.turn,
+        })
+    }
+
+    /// Swaps the data and the backup, so that doing it again brings everything back.
+    /// Data without players and games does not become the backup, and then there is
+    /// none. `turn` is that of the preview the user saw, so confirming it twice
+    /// swaps once.
+    ///
+    /// Data that breaks a rule may be what keeps the app from starting, so first the
+    /// whole database is copied to another file. That is also where data goes that
+    /// cannot be read at all, as it cannot become the backup. Without the copy
+    /// nothing is restored.
+    pub fn restore(&mut self, turn: u32, now_ms: i64) -> Result<Replaced, StoreError> {
+        if turn != self.turn {
+            return Err(StoreError::OutdatedPreview);
+        }
+        read_backup(&self.conn)?;
+        let is_sound = |data: AppData| validate(&data).is_ok();
+        if !read_if_readable(&self.conn)?.is_some_and(is_sound) {
+            // Outside of a transaction: closing the file drops SQLite's locks on it.
+            self.set_aside(now_ms).map_err(StoreError::NotSetAside)?;
+        }
+
+        let backup = read_backup(&self.conn)?;
+        let has_backup = match read_if_readable(&self.conn)? {
+            Some(_) => self.swap(&backup)?,
+            None => {
+                self.rebuild(&backup)?;
+                false
+            }
+        };
+        self.turn += 1;
+        Ok(Replaced {
+            data: backup,
+            has_backup,
+        })
+    }
+
+    /// Makes `backup` the data and the data the backup. Returns whether there is a
+    /// backup now.
+    fn swap(&mut self, backup: &AppData) -> Result<bool, StoreError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let body: Option<Result<String, _>> = tx
-            .query_row("SELECT body FROM backup", [], |row| Ok(row.get(0)))
-            .optional()?;
-        let body = body
-            .ok_or(StoreError::NoBackup)?
-            .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
-        let backup: AppData = serde_json::from_str(&body)
-            .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
-        write(&tx, &read(&tx)?, &backup)?;
-        tx.execute("DELETE FROM backup", [])?;
+        let old = read(&tx)?;
+        write(&tx, &old, backup)?;
+        if summarize(&old).is_empty() {
+            tx.execute("DELETE FROM backup", [])?;
+        } else {
+            write_backup(&tx, &old)?;
+        }
+        let has_backup = has_backup(&tx)?;
         tx.commit()?;
-        Ok(backup)
+        Ok(has_backup)
+    }
+
+    /// Puts a new database with `data` in the place of one that cannot be read, which
+    /// may be too damaged to write to. Until the new one is complete, the old one
+    /// stays, and then it is replaced in one step.
+    fn rebuild(&mut self, data: &AppData) -> Result<(), StoreError> {
+        let new = beside(&self.path, ".new");
+        for leftover in [&new, &beside(&new, "-journal")] {
+            match fs::remove_file(leftover) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(StoreError::NotSetAside(error));
+                }
+                _ => {}
+            }
+        }
+        let mut store = Store::open(&new)?;
+        let tx = store
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write(&tx, &read(&tx)?, data)?;
+        tx.commit()?;
+        if store.load()? != *data {
+            return Err(damaged("the new database reads back different"));
+        }
+        store.conn.close().map_err(|(_, error)| error)?;
+
+        // Never two connections to one file, so the old one is closed first.
+        self.conn = Connection::open_in_memory()?;
+        // A journal of the old database would be applied to the new one.
+        let replaced = if beside(&self.path, "-journal").exists() {
+            Err(io::Error::other("the old database has a journal"))
+        } else {
+            fs::rename(&new, &self.path)
+        };
+        // Whichever is there now.
+        self.conn = Store::open(&self.path)?.conn;
+        replaced.map_err(StoreError::NotSetAside)?;
+        // If this fails, a power cut may bring back the old database, whole.
+        let _ = sync_folder(&self.path);
+        Ok(())
+    }
+
+    /// Copies the database to a new file beside it, for someone to rescue the data
+    /// from, and checks the copy.
+    fn set_aside(&self, now_ms: i64) -> io::Result<()> {
+        let copy = self.path.with_file_name(format!("unreadable-{now_ms}.db"));
+        let bytes = fs::read(&self.path)?;
+        let mut file = File::create_new(&copy)?;
+        let write = |file: &mut File| {
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            if fs::read(&copy)? != bytes {
+                return Err(io::Error::other("the copy reads back different"));
+            }
+            sync_folder(&copy)
+        };
+        write(&mut file).inspect_err(|_| {
+            // Part of a copy is of no use, and takes room that may be missing.
+            let _ = fs::remove_file(&copy);
+        })
+    }
+}
+
+/// `path` with `suffix` after its name.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut file = path.as_os_str().to_owned();
+    file.push(suffix);
+    file.into()
+}
+
+/// Has the phone store the names in the folder of `path`, so that a power cut can't
+/// lose a new one.
+fn sync_folder(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) => File::open(folder)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+fn has_backup(conn: &Connection) -> Result<bool, StoreError> {
+    let query = "SELECT EXISTS (SELECT 1 FROM backup)";
+    Ok(conn.query_row(query, [], |row| row.get(0))?)
+}
+
+fn write_backup(conn: &Connection, data: &AppData) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO backup (id, body) VALUES (1, ?1)",
+        [json(data)],
+    )?;
+    Ok(())
+}
+
+fn read_backup(conn: &Connection) -> Result<AppData, StoreError> {
+    let body: Option<Result<String, _>> = conn
+        .query_row("SELECT body FROM backup", [], |row| Ok(row.get(0)))
+        .optional()?;
+    let body = body
+        .ok_or(StoreError::NoBackup)?
+        .map_err(|error| StoreError::DamagedBackup(error.to_string()))?;
+    serde_json::from_str(&body).map_err(|error| StoreError::DamagedBackup(error.to_string()))
+}
+
+/// The stored data, or `None` if it is there but cannot be read. Any other failure,
+/// such as of the disk, may pass, so it is an error.
+fn read_if_readable(conn: &Connection) -> Result<Option<AppData>, StoreError> {
+    match read(conn) {
+        Ok(data) => Ok(Some(data)),
+        Err(StoreError::Damaged(_)) => Ok(None),
+        Err(StoreError::Sql(error))
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -187,13 +384,9 @@ fn check_untouched(path: &Path) -> Result<(), StoreError> {
     if header_version(path).is_some_and(|version| version > SCHEMA_VERSION) {
         return Err(StoreError::NewerDatabase);
     }
-    let beside = |suffix| {
-        let mut file = path.as_os_str().to_owned();
-        file.push(suffix);
-        Path::new(&file).exists()
-    };
+    let exists = |suffix| beside(path, suffix).exists();
     // With a journal to roll back, a read-only connection cannot read at all.
-    if beside("-wal") && !beside("-journal") {
+    if exists("-wal") && !exists("-journal") {
         check_version(&peek(path)?)?;
     }
     Ok(())

@@ -1,4 +1,4 @@
-use poker_core::AppData;
+use poker_core::{AppData, Replaced};
 
 use crate::{Store, StoreError};
 
@@ -40,10 +40,10 @@ impl PendingImport {
     /// Replaces everything in `store` with the file that waits. Only once, since
     /// a second time would replace the backup with the imported data. If it
     /// fails, the file goes on waiting.
-    pub fn confirm(&mut self, store: &mut Store) -> Result<AppData, StoreError> {
+    pub fn confirm(&mut self, store: &mut Store) -> Result<Replaced, StoreError> {
         let incoming = self.data.as_ref().ok_or(StoreError::NothingToImport)?;
-        let data = store.replace_all(incoming)?;
+        let replaced = store.replace_all(incoming)?;
         self.cancel();
-        Ok(data)
+        Ok(replaced)
     }
 }

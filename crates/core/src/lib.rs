@@ -11,15 +11,15 @@ mod players;
 mod stats;
 mod transfer;
 
-pub use action::Action;
+pub use action::{Action, check_settings};
 pub use cash::{
-    CashRow, CashSummary, Payout, PayoutList, cash_payouts, cash_summary, check_closable,
-    chips_value,
+    CashRow, CashSummary, Correction, Payout, PayoutList, cash_payouts, cash_summary,
+    check_closable, check_new_buy_in, chips_value,
 };
 pub use elimination::{
-    EliminationSetup, Standing, TimerView, check_levels, check_places, check_start, default_levels,
-    default_split, elimination_payouts, next_level, pot, prizes, split_total, standings,
-    timer_view, winner,
+    EliminationSetup, Standing, TimerView, check_levels, check_places, check_setup, check_start,
+    default_levels, default_split, elimination_payouts, next_level, pot, prizes, split_total,
+    standings, timer_view, winner,
 };
 pub use error::{CommandError, RuleError};
 pub use model::*;
@@ -31,6 +31,6 @@ pub use stats::{
     EventRef, HistoryRow, LeaderRow, PlayerHistory, Scope, leaderboard, player_history,
 };
 pub use transfer::{
-    DataSummary, FORMAT_VERSION, ImportError, ImportPreview, export_file_name, from_export,
-    summarize, to_export, validate,
+    DataSummary, FORMAT_VERSION, ImportError, ImportPreview, Replaced, RestorePreview,
+    export_file_name, from_export, summarize, to_export, validate,
 };

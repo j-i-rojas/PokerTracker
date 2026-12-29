@@ -141,7 +141,20 @@ fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
     Payout {
         player: id(player),
         amount,
+        sent: if paid { amount } else { 0 },
         paid,
+        correction: None,
+    }
+}
+
+/// A payout that changed after `sent` was sent.
+fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> Payout {
+    Payout {
+        player: id(player),
+        amount,
+        sent,
+        paid: false,
+        correction: Some(correction),
     }
 }
 
@@ -809,6 +822,8 @@ fn payouts_list_decided_places_without_the_bank() {
             bank_keeps: Some(0),
             sent: 0,
             to_send: 900_000,
+            still_to_send: 900_000,
+            to_get_back: 0,
         }
     );
     t.apply(knock_out(ANA)).unwrap();
@@ -824,6 +839,8 @@ fn payouts_list_decided_places_without_the_bank() {
             bank_keeps: Some(1_200_000),
             sent: 0,
             to_send: 4_800_000,
+            still_to_send: 4_800_000,
+            to_get_back: 0,
         }
     );
 }
@@ -893,15 +910,50 @@ fn reopening_returns_to_a_paused_event() {
 }
 
 #[test]
-fn closing_again_clears_only_the_changed_ticks() {
+fn closing_again_remembers_the_prizes_sent() {
     let mut t = closed();
     t.apply(prize_paid(DANI, true)).unwrap();
     t.apply(prize_paid(CARO, true)).unwrap();
     t.apply(reopen()).unwrap();
     t.apply(set_split(&[50, 20, 30])).unwrap();
     t.apply(close()).unwrap();
-    let ticks: Vec<_> = t.event().entrants.iter().map(|e| e.prize_paid).collect();
-    assert_eq!(ticks, [None, None, None, Some(3_000_000), None, None]);
+    let list = elimination_payouts(t.event());
+    assert_eq!(
+        list.rows,
+        [
+            payout(DANI, 3_000_000, true),
+            changed(CARO, 1_800_000, 1_200_000, Correction::SendMore(600_000)),
+        ]
+    );
+    assert_eq!((list.sent, list.still_to_send), (4_200_000, 600_000));
+    t.apply(prize_paid(CARO, true)).unwrap();
+    let list = elimination_payouts(t.event());
+    assert_eq!((list.sent, list.still_to_send), (4_800_000, 0));
+
+    // Fewer paid places: Caro gets nothing now, and stays until it is settled.
+    t.apply(reopen()).unwrap();
+    t.apply(set_split(&[60, 40])).unwrap();
+    t.apply(close()).unwrap();
+    let list = elimination_payouts(t.event());
+    assert_eq!(
+        list.rows,
+        [
+            changed(DANI, 3_600_000, 3_000_000, Correction::SendMore(600_000)),
+            changed(CARO, 0, 1_800_000, Correction::GetBack(1_800_000)),
+        ]
+    );
+    assert_eq!((list.sent, list.to_send), (4_800_000, 3_600_000));
+    t.apply(prize_paid(CARO, true)).unwrap();
+    assert_eq!(elimination_payouts(t.event()).rows.len(), 1);
+}
+
+#[test]
+fn time_after_the_last_level_is_not_counted() {
+    let mut t = running();
+    t.at(MINUTE, set_level(7));
+    t.at(100 * 365 * 24 * 60 * MINUTE, pause());
+    assert_eq!(t.event().timer.elapsed_ms, 15 * MINUTE);
+    assert_eq!(t.view(0).remaining_ms, 0);
 }
 
 #[test]
@@ -1024,6 +1076,8 @@ fn generated_events_always_add_up() {
                 bank_keeps,
                 sent: 0,
                 to_send,
+                still_to_send: to_send,
+                to_get_back: 0,
             },
             "night {night}"
         );
@@ -1055,6 +1109,8 @@ fn nobody_has_a_place_before_the_start() {
                 bank_keeps: Some(0),
                 sent: 0,
                 to_send: 0,
+                still_to_send: 0,
+                to_get_back: 0,
             }
         );
     }
@@ -1082,7 +1138,7 @@ fn a_clock_that_moves_back_and_forward_loses_no_time() {
 }
 
 #[test]
-fn a_different_winner_clears_exactly_the_changed_ticks() {
+fn a_different_winner_changes_only_some_payouts() {
     let mut t = running();
     t.apply(set_split(&[40, 25, 20, 15])).unwrap();
     // Dani, Ana, Caro, then Beto in fourth.
@@ -1100,21 +1156,22 @@ fn a_different_winner_clears_exactly_the_changed_ticks() {
     t.apply(knock_out(DANI)).unwrap();
     t.apply(knock_out(ANA)).unwrap();
     t.apply(close()).unwrap();
-    let ticks: Vec<(Id, Option<Cents>)> = t
-        .event()
-        .entrants
-        .iter()
-        .filter_map(|e| Some((e.player, Some(e.prize_paid?))))
-        .collect();
-    assert_eq!(ticks, [(id(BETO), Some(900_000))]);
+    let list = elimination_payouts(t.event());
     assert_eq!(
-        elimination_payouts(t.event()).rows,
+        list.rows,
         [
-            payout(CARO, 2_400_000, false),
-            payout(DANI, 1_200_000, false),
+            changed(CARO, 2_400_000, 1_200_000, Correction::SendMore(1_200_000)),
+            changed(DANI, 1_200_000, 2_400_000, Correction::GetBack(1_200_000)),
             payout(BETO, 900_000, true),
         ]
     );
+    let totals = [
+        list.sent,
+        list.to_send,
+        list.still_to_send,
+        list.to_get_back,
+    ];
+    assert_eq!(totals, [4_500_000, 4_500_000, 1_200_000, 1_200_000]);
 }
 
 #[test]
