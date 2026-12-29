@@ -160,3 +160,8 @@ fn whole_numbers_have_no_separators() {
         assert_eq!(parse_whole(typed), None, "{typed:?}");
     }
 }
+
+#[test]
+fn throwaway_that_fails() {
+    assert_eq!(1, 2);
+}
