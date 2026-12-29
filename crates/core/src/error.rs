@@ -45,6 +45,10 @@ pub enum RuleError {
     /// The latest handover of the bank came from this, or the bank would change
     /// without one.
     BeforeHandover,
+    /// The player was marked as paid after what would change.
+    PaidSince,
+    /// The bank that would leave isn't the bank, maybe since another handover.
+    NotTheBank,
     /// The new bank is the bank already.
     SameBank,
     /// The bank would keep more than it holds.

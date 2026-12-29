@@ -48,6 +48,18 @@ pub fn preview_handover(
     Ok(HandoverPreview { held, kept, amount })
 }
 
+/// What the bank gives back to the one before if the latest handover is undone now,
+/// or `None` without handovers. It is all that the bank holds, except what it had
+/// been sent as a player, which stays theirs. So it is the handover's `amount`, plus
+/// buy-ins and minus payments since. Below zero, the bank paid that much with its own
+/// money, and the one before owes it. `Action::UndoHandover` can still be refused.
+pub fn undo_handover_returns(game: &CashGame) -> Option<Cents> {
+    game.handovers.last()?;
+    let mut seats = game.seats.iter();
+    let own = seats.find(|seat| seat.player == game.bank);
+    Some(bank_holds(game) - own.map_or(0, |seat| latest(&seat.sent)))
+}
+
 /// How many of the player's entries the latest handover counted, always the first
 /// ones. They can't change, since its amount came from them. Those counted by the
 /// handovers before are among them.
@@ -72,26 +84,23 @@ fn mark(seat: &Seat) -> SeatMark {
 }
 
 impl AppData {
-    /// Records that the bank leaves and sent `amount` to `to`, the new bank.
-    /// Sending a recorded one again changes nothing.
+    /// Records `new`, in which the bank leaves with these chips. What follows from
+    /// the game is filled in here. Sending a recorded one again changes nothing.
     pub(crate) fn hand_over_bank(
         &mut self,
         game: Id,
-        id: Id,
-        to: Id,
+        mut new: Handover,
         counts: Option<Vec<u32>>,
-        amount: Cents,
-        now_ms: i64,
     ) -> Result<(), RuleError> {
         self.open_game_mut(game)?;
-        self.player_mut(to)?;
+        self.player_mut(new.to)?;
         let game = self.open_game_mut(game)?;
         let mut cash_outs = game.seats.iter().flat_map(|seat| &seat.cash_outs);
-        let cash_out = cash_outs.find(|cash_out| cash_out.id == id);
-        if let Some(recorded) = game.handovers.iter().find(|other| other.id == id) {
+        let cash_out = cash_outs.find(|cash_out| cash_out.id == new.id);
+        if let Some(recorded) = game.handovers.iter().find(|other| other.id == new.id) {
             let recorded_counts = cash_out.map(|cash_out| &cash_out.counts);
-            return if recorded.to == to
-                && recorded.amount == amount
+            return if (recorded.from, recorded.to) == (new.from, new.to)
+                && recorded.amount == new.amount
                 && recorded_counts == counts.as_ref()
             {
                 Ok(())
@@ -102,49 +111,42 @@ impl AppData {
         if cash_out.is_some() {
             return Err(RuleError::DuplicateId);
         }
-        if to == game.bank {
+        // A request from an old screen, or one that came late.
+        if new.from != game.bank {
+            return Err(RuleError::NotTheBank);
+        }
+        if new.to == game.bank {
             return Err(RuleError::SameBank);
         }
         let shown = preview_handover(game, counts.as_deref())?;
-        if shown.amount != amount {
+        if shown.amount != new.amount {
             return Err(RuleError::AmountChanged);
         }
 
-        let from = game.bank;
-        let cash_out = counts.is_some().then_some(id);
-        let mut from_sent = 0;
+        new.kept = shown.kept;
+        new.cash_out = counts.is_some().then_some(new.id);
         // A bank that isn't playing may have no seat, and then it keeps nothing.
-        if let Ok(seat) = seat_mut(game, from) {
+        if let Ok(seat) = seat_mut(game, new.from) {
             if let Some(counts) = counts {
                 seat.cash_outs.push(CashOut {
-                    id,
+                    id: new.id,
                     counts,
-                    at_ms: now_ms,
+                    at_ms: new.at_ms,
                     buy_ins: seat.buy_ins.len(),
                 });
                 seat.count = None;
             }
-            from_sent = seat.sent.len();
+            new.from_sent = seat.sent.len();
             // They have what they keep, so nobody is to send it to them.
             if latest(&seat.sent) != shown.kept {
                 seat.sent.push(shown.kept);
             }
         }
-        game.bank = to;
+        game.bank = new.to;
         // Someone without buy-ins can still have been sent money.
         let recorded = |seat: &&Seat| !seat.buy_ins.is_empty() || !seat.sent.is_empty();
-        let before = game.seats.iter().filter(recorded).map(mark).collect();
-        game.handovers.push(Handover {
-            id,
-            from,
-            to,
-            kept: shown.kept,
-            amount,
-            at_ms: now_ms,
-            cash_out,
-            from_sent,
-            before,
-        });
+        new.before = game.seats.iter().filter(recorded).map(mark).collect();
+        game.handovers.push(new);
         Ok(())
     }
 
@@ -159,8 +161,12 @@ impl AppData {
         let last = last.cloned().ok_or(RuleError::NotTheLatest)?;
         let then = locked(game, last.from);
         if let Ok(seat) = seat_mut(game, last.from) {
-            if mark(seat) != then {
+            let now = mark(seat);
+            if (now.buy_ins, now.cash_outs) != (then.buy_ins, then.cash_outs) {
                 return Err(RuleError::LeftSince);
+            }
+            if now.sent != then.sent {
+                return Err(RuleError::PaidSince);
             }
             seat.cash_outs
                 .retain(|cash_out| Some(cash_out.id) != last.cash_out);

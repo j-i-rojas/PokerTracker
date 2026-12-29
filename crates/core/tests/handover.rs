@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::HashMap;
+
 use common::{BUY_IN, GAME, Table, friday};
 use poker_core::*;
 
@@ -135,6 +137,7 @@ fn the_new_bank_is_another_known_player() {
     let action = Action::HandOverBank {
         game: GAME,
         handover,
+        from: t.id("Ana"),
         to: Id::from_u128(77),
         counts: Some(TWELVE.to_vec()),
         amount: 3_800_000,
@@ -255,7 +258,8 @@ fn an_old_bank_is_the_bank_again() {
 fn a_transfer_that_is_not_the_one_shown_is_refused() {
     let mut t = friday();
     let id = t.new_id();
-    let try_with = |t: &mut Table, amount| t.hand_over_as(id, "Beto", Some(TWELVE), amount);
+    let ana = t.id("Ana");
+    let try_with = |t: &mut Table, amount| t.hand_over_as(id, ana, "Beto", Some(TWELVE), amount);
     t.buy_in("Dani", BUY_IN).unwrap(); // since the preview
     assert_eq!(try_with(&mut t, 3_800_000), Err(RuleError::AmountChanged));
     assert_eq!(try_with(&mut t, -4_800_000), Err(RuleError::AmountChanged));
@@ -458,7 +462,8 @@ fn a_handover_stays_once_the_old_bank_did_something() {
     t.pay("Ana", true).unwrap();
     t.undo_cash_out(cash_out).unwrap();
     t.delete_buy_in(rebuy).unwrap();
-    assert_eq!(t.undo_handover(id), left, "a payment is still marked");
+    // Only the payment is left to undo.
+    assert_eq!(t.undo_handover(id), Err(RuleError::PaidSince));
     t.pay("Ana", false).unwrap();
     t.undo_handover(id).unwrap();
 
@@ -495,9 +500,11 @@ fn closing_and_reopening_keeps_handovers() {
 fn a_repeated_handover_is_recorded_once() {
     let mut t = friday();
     let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    let (ana, dani) = (t.id("Ana"), t.id("Dani"));
     let repeat = |t: &mut Table| {
         let before = t.data.clone();
-        t.hand_over_as(id, "Beto", Some(TWELVE), 3_800_000).unwrap();
+        t.hand_over_as(id, ana, "Beto", Some(TWELVE), 3_800_000)
+            .unwrap();
         assert_eq!(t.data, before);
     };
     repeat(&mut t);
@@ -508,20 +515,97 @@ fn a_repeated_handover_is_recorded_once() {
 
     // The same ID for anything else is refused.
     let duplicate = Err(RuleError::DuplicateId);
-    let mut other = |to, counts, amount| t.hand_over_as(id, to, counts, amount);
+    let mut other = |to, counts, amount| t.hand_over_as(id, ana, to, counts, amount);
     assert_eq!(other("Caro", Some(TWELVE), 3_800_000), duplicate);
     assert_eq!(other("Beto", Some(CAROS), 3_800_000), duplicate);
     assert_eq!(other("Beto", None, 3_800_000), duplicate);
     assert_eq!(other("Beto", Some(TWELVE), 3_700_000), duplicate);
+    let from_dani = t.hand_over_as(id, dani, "Beto", Some(TWELVE), 3_800_000);
+    assert_eq!(from_dani, duplicate);
     assert_eq!(t.cash_out_as(second, "Dani", [0; 4]), duplicate);
 
     // Nor does a handover take the ID of a cash-out, or the other way round.
     let mut t = friday();
     t.set_bank("Eva");
     let cash_out = t.cash_out("Caro", CAROS).unwrap();
-    assert_eq!(t.hand_over_as(cash_out, "Beto", None, 5_000_000), duplicate);
+    let eva = t.id("Eva");
+    assert_eq!(
+        t.hand_over_as(cash_out, eva, "Beto", None, 5_000_000),
+        duplicate
+    );
     let handover = t.hand_over("Beto", None).unwrap();
     assert_eq!(t.cash_out_as(handover, "Dani", [0; 4]), duplicate);
+}
+
+#[test]
+fn a_late_request_does_not_hand_over_for_the_next_bank() {
+    let mut t = friday();
+    let ana = t.id("Ana");
+    t.hand_over("Beto", Some([0; 4])).unwrap(); // $50,000
+    // From the old screen, which still shows Ana as the bank. Beto holds as much.
+    for counts in [None, Some([0; 4])] {
+        for to in ["Caro", "Beto"] {
+            let id = t.new_id();
+            let late = t.hand_over_as(id, ana, to, counts, 5_000_000);
+            assert_eq!(late, Err(RuleError::NotTheBank));
+        }
+    }
+    assert_eq!(t.game().handovers.len(), 1);
+    assert_eq!(t.game().bank, t.id("Beto"));
+}
+
+/// Undoes the handover from Ana to Beto, and checks that Ana has all that the bank
+/// holds once Beto gave `returns` back.
+#[track_caller]
+fn undo_returning(mut t: Table, returns: Cents) {
+    assert_eq!(undo_handover_returns(t.game()), Some(returns));
+    let kept = t.game().handovers.last().unwrap().kept;
+    let id = t.game().handovers.last().unwrap().id;
+    t.undo_handover(id).unwrap();
+    assert_eq!(bank_holds(t.game()), kept + returns);
+}
+
+#[test]
+fn undoing_a_handover_returns_what_is_left_of_it() {
+    assert_eq!(undo_handover_returns(friday().game()), None);
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.hand_over("Beto", Some(TWELVE)).unwrap(); // $38,000
+    undo_returning(t.clone(), 3_800_000);
+
+    // Buy-ins since went to Beto, also their own.
+    let mut more = t.clone();
+    more.buy_in("Dani", BUY_IN).unwrap();
+    more.buy_in("Beto", BUY_IN).unwrap();
+    undo_returning(more, 5_800_000);
+
+    // Beto paid Caro out of it, and then Dani the rest.
+    t.pay("Caro", true).unwrap();
+    undo_returning(t.clone(), 1_200_000);
+    let danis = t.cash_out("Dani", TWELVE).unwrap();
+    t.pay("Dani", true).unwrap();
+    undo_returning(t.clone(), 0);
+
+    // Dani's was a mistake and hasn't come back, and Caro got $5,000 more. Beto
+    // paid that with their own money, so Ana owes it to them.
+    t.undo_cash_out(danis).unwrap();
+    t.buy_in("Caro", 100_000).unwrap();
+    t.cash_out("Caro", [0, 0, 0, 1]).unwrap();
+    t.pay("Caro", true).unwrap();
+    undo_returning(t, -400_000);
+}
+
+#[test]
+fn a_new_bank_paid_before_keeps_that_when_it_is_undone() {
+    let mut t = friday();
+    t.cash_out("Beto", CAROS).unwrap();
+    t.pay("Beto", true).unwrap();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(bank_holds(t.game()), 3_800_000);
+    undo_returning(t.clone(), 1_200_000);
+    t.cash_out("Caro", [0, 0, 0, 1]).unwrap();
+    t.pay("Caro", true).unwrap();
+    undo_returning(t, 700_000);
 }
 
 #[test]
@@ -649,6 +733,7 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
         56..64 => Action::HandOverBank {
             game: GAME,
             handover: id,
+            from: game.bank,
             to: player,
             counts: None,
             amount: 0,
@@ -690,7 +775,11 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
 /// Gives a handover the bank's chips and the amount that the preview shows.
 fn with_preview(random: &mut Random, t: &Table, action: Action) -> Action {
     let Action::HandOverBank {
-        game, handover, to, ..
+        game,
+        handover,
+        from,
+        to,
+        ..
     } = action
     else {
         return action;
@@ -703,42 +792,71 @@ fn with_preview(random: &mut Random, t: &Table, action: Action) -> Action {
     Action::HandOverBank {
         game,
         handover,
+        from,
         to,
         counts,
         amount: shown.map_or(0, |shown| shown.amount),
     }
 }
 
-/// What the bank has in its hands after `action`, given what it had: only the money
-/// that this action moved.
-fn moved(held: Cents, before: &CashGame, after: &CashGame, action: &Action) -> Cents {
+/// Moves the money of `action` between the hands of the players, as they would. The
+/// bank's has all it holds, and anyone else's what they got from the game.
+fn move_money(
+    hands: &mut HashMap<Id, Cents>,
+    before: &CashGame,
+    after: &CashGame,
+    action: &Action,
+) {
+    let mut add = |player: Id, amount: Cents| *hands.entry(player).or_default() += amount;
+    let mut send = |from: Id, to: Id, amount: Cents| {
+        add(from, -amount);
+        add(to, amount);
+    };
     match action {
-        Action::AddBuyIn { .. } | Action::DeleteBuyIn { .. } => {
-            held + bought_in(after) - bought_in(before)
-        }
         Action::MarkPayoutPaid { player, .. } | Action::UnmarkPayout { player, .. }
             if *player != after.bank =>
         {
-            held + got(before, *player) - got(after, *player)
+            send(
+                after.bank,
+                *player,
+                got(after, *player) - got(before, *player),
+            );
         }
-        // Nothing moves, but another player had it.
-        Action::SetCashBank { bank, .. } => held + got(before, *bank) - got(after, before.bank),
-        // The new bank adds what they had been sent.
-        Action::HandOverBank { to, amount, .. } => amount + got(before, *to),
+        // Nothing moves, but the new bank had the money all the time.
+        Action::SetCashBank { bank, .. } if *bank != before.bank => {
+            let held = bought_in(after) - total_sent_to_others(after);
+            hands.insert(before.bank, got(after, before.bank));
+            hands.insert(*bank, held);
+        }
+        Action::HandOverBank {
+            from, to, amount, ..
+        } => send(*from, *to, *amount),
         Action::UndoHandover { .. } => {
             let undone = before.handovers.last().unwrap();
-            held - got(before, undone.to) + undone.kept
+            let back = undo_handover_returns(before).unwrap();
+            send(undone.to, undone.from, back);
         }
-        _ => held,
+        _ => add(after.bank, bought_in(after) - bought_in(before)),
     }
 }
 
-fn check_money(game: &CashGame, held: Cents, context: &str) {
+fn total_sent_to_others(game: &CashGame) -> Cents {
+    let others = game.seats.iter().filter(|seat| seat.player != game.bank);
+    others.map(|seat| got(game, seat.player)).sum()
+}
+
+fn check_money(game: &CashGame, hands: &HashMap<Id, Cents>, context: &str) {
+    let held = hands.get(&game.bank).copied().unwrap_or(0);
+    for (&player, &has) in hands.iter().filter(|(player, _)| **player != game.bank) {
+        assert_eq!(has, got(game, player), "{context}");
+    }
     assert!(on_table(game) >= 0, "{context}");
     assert_eq!(bank_holds(game), held, "{context}");
-    let others = game.seats.iter().filter(|seat| seat.player != game.bank);
-    let others: Cents = others.map(|seat| got(game, seat.player)).sum();
-    assert_eq!(held, bought_in(game) - others, "{context}");
+    assert_eq!(
+        held,
+        bought_in(game) - total_sent_to_others(game),
+        "{context}"
+    );
 
     // Each transfer is still what the entries it counted make it.
     let mut banks = Vec::new();
@@ -778,11 +896,11 @@ fn check_money(game: &CashGame, held: Cents, context: &str) {
 #[test]
 fn random_nights_always_balance() {
     let (mut handovers, mut undone, mut closed, mut locked) = (0, 0, 0, 0);
-    let mut longest = 0;
+    let (mut longest, mut changed, mut negative) = (0, 0, 0);
     for seed in 1..=10 {
         let mut random = Random(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
         let mut t = friday();
-        let mut held = 5_000_000;
+        let mut hands = HashMap::from([(t.game().bank, 5_000_000)]);
         for step in 0..2_000 {
             // The clock often goes back.
             t.now_ms = random.below(1_000_000) as i64;
@@ -794,11 +912,14 @@ fn random_nights_always_balance() {
                 locked += u32::from(error == RuleError::BeforeHandover);
                 continue;
             }
-            held = moved(held, before.game(), t.game(), &action);
-            check_money(t.game(), held, &context);
+            move_money(&mut hands, before.game(), t.game(), &action);
+            check_money(t.game(), &hands, &context);
             longest = longest.max(t.game().handovers.len());
             match action {
-                Action::HandOverBank { handover, .. } => {
+                Action::HandOverBank {
+                    handover, amount, ..
+                } => {
+                    assert_eq!(undo_handover_returns(t.game()), Some(amount), "{context}");
                     handovers += 1;
                     let mut again = t.clone();
                     again.apply(action).unwrap();
@@ -816,7 +937,13 @@ fn random_nights_always_balance() {
                     }
                     assert_eq!(back.data, expected, "{context}");
                 }
-                Action::UndoHandover { .. } => undone += 1,
+                Action::UndoHandover { .. } => {
+                    undone += 1;
+                    let amount = before.game().handovers.last().unwrap().amount;
+                    let back = undo_handover_returns(before.game()).unwrap();
+                    changed += u32::from(back != amount);
+                    negative += u32::from(back < 0);
+                }
                 Action::CloseCashGame { .. } => {
                     closed += u32::from(!t.game().handovers.is_empty());
                 }
@@ -824,7 +951,8 @@ fn random_nights_always_balance() {
             }
         }
     }
+    println!("{changed} undone with another amount, {negative} of them negative");
     println!("{handovers} handovers, {undone} undone, {closed} closed, {locked} locked");
     assert!(handovers >= 200 && undone >= 50 && closed >= 50 && locked >= 200);
-    assert!(longest >= 3);
+    assert!(longest >= 3 && changed >= 50 && negative >= 1);
 }

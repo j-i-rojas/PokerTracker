@@ -1000,6 +1000,12 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::BeforeHandover => {
             "The bank left after that and handed the money over. Undo that transfer first.".into()
         }
+        RuleError::PaidSince => {
+            "This player was marked as paid after that. Undo that payment first.".into()
+        }
+        RuleError::NotTheBank => {
+            "The bank has changed in the meantime. Check who it is and try again.".into()
+        }
         RuleError::SameBank => {
             "This player is the bank already. Choose someone else as the new bank.".into()
         }

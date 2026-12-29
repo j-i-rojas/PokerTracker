@@ -23,7 +23,7 @@ pub use elimination::{
     standings, timer_view, winner,
 };
 pub use error::{CommandError, RuleError};
-pub use handover::{HandoverPreview, bank_holds, preview_handover};
+pub use handover::{HandoverPreview, bank_holds, preview_handover, undo_handover_returns};
 pub use model::*;
 pub use money::{
     check_buy_in, check_chip_set, format_money, format_signed, parse_count, parse_money,

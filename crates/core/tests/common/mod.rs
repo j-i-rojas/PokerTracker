@@ -151,13 +151,15 @@ impl Table {
     pub fn hand_over(&mut self, to: &str, counts: Option<[u32; 4]>) -> Result<Id, RuleError> {
         let shown = preview_handover(self.game(), counts.as_ref().map(<[u32; 4]>::as_slice))?;
         let handover = self.new_id();
-        self.hand_over_as(handover, to, counts, shown.amount)?;
+        let bank = self.game().bank;
+        self.hand_over_as(handover, bank, to, counts, shown.amount)?;
         Ok(handover)
     }
 
     pub fn hand_over_as(
         &mut self,
         handover: Id,
+        from: Id,
         to: &str,
         counts: Option<[u32; 4]>,
         amount: Cents,
@@ -166,6 +168,7 @@ impl Table {
         self.apply(Action::HandOverBank {
             game: GAME,
             handover,
+            from,
             to,
             counts: counts.map(Vec::from),
             amount,

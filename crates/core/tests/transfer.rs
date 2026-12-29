@@ -1700,6 +1700,7 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             HandOverBank {
                 game,
                 handover: random.id(HANDOVER_IDS, 40),
+                from: bank,
                 to: player,
                 counts,
                 amount: shown.map_or(0, |shown| shown.amount),
