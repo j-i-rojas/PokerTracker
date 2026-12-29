@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Cents;
+use crate::{Cents, ImportError};
 
 /// Why an action or value was refused. The UI words the message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,4 +61,6 @@ pub enum CommandError {
     Rule(RuleError),
     Storage(String),
     File(String),
+    /// A picked file cannot be imported.
+    Import(ImportError),
 }

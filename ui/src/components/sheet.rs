@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use leptos::{context::Provider, ev::Event, html, prelude::*, task::spawn_local};
-use poker_core::{Action, CommandError, Id, RuleError};
+use poker_core::{CommandError, Id, RuleError};
 use wasm_bindgen::prelude::*;
 
 use super::{
@@ -11,7 +11,7 @@ use super::{
     settle::view_changed,
 };
 use crate::{
-    state::{AppState, SaveError},
+    state::{AppState, Change, SaveError},
     text,
 };
 
@@ -39,15 +39,15 @@ pub struct SheetHandle {
 impl SheetHandle {
     /// Saves a change and closes the sheet. If it fails, the sheet stays and
     /// shows why, or the screen does if the sheet was closed in the meantime.
-    pub fn save(self, action: Action) {
-        self.save_then(action, move || self.close());
+    pub fn save(self, change: impl Into<Change> + 'static) {
+        self.save_then(change, move || self.close());
     }
 
     /// Like `save`, but does `then` instead of closing. Not called if the sheet
     /// is gone, so it may use the sheet's own signals.
-    pub fn save_then(self, action: Action, then: impl FnOnce() + 'static) {
+    pub fn save_then(self, change: impl Into<Change> + 'static, then: impl FnOnce() + 'static) {
         spawn_local(async move {
-            let Some(result) = self.state.save(action, self.id).await else {
+            let Some(result) = self.state.save(change, self.id).await else {
                 return;
             };
             match result {

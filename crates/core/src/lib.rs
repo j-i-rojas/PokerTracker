@@ -31,6 +31,6 @@ pub use stats::{
     EventRef, HistoryRow, LeaderRow, PlayerHistory, Scope, leaderboard, player_history,
 };
 pub use transfer::{
-    DataSummary, FORMAT_VERSION, ImportError, ImportPreview, from_export, summarize, to_export,
-    validate,
+    DataSummary, FORMAT_VERSION, ImportError, ImportPreview, export_file_name, from_export,
+    summarize, to_export, validate,
 };

@@ -30,7 +30,7 @@ impl Database {
         });
     }
 
-    fn with<T>(
+    pub fn with<T>(
         &self,
         run: impl FnOnce(&mut Store) -> Result<T, StoreError>,
     ) -> Result<T, CommandError> {
@@ -55,7 +55,7 @@ pub fn apply(database: State<'_, Database>, action: Action) -> Result<AppData, C
     database.with(|store| store.apply(action, now_ms()))
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     // A clock set before 1970 counts as 1970.
     let since_1970 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -68,6 +68,8 @@ const NEWER_DATABASE: &str = "newer_database";
 const DAMAGED: &str = "damaged";
 const DISK_FULL: &str = "disk_full";
 const STORAGE: &str = "storage";
+const NO_BACKUP: &str = "no_backup";
+const NOTHING_TO_IMPORT: &str = "nothing_to_import";
 
 fn describe(error: StoreError) -> CommandError {
     let code = match &error {
@@ -79,7 +81,8 @@ fn describe(error: StoreError) -> CommandError {
             Some(ErrorCode::DiskFull) => DISK_FULL,
             _ => STORAGE,
         },
-        StoreError::NoBackup => STORAGE,
+        StoreError::NoBackup => NO_BACKUP,
+        StoreError::NothingToImport => NOTHING_TO_IMPORT,
     };
     eprintln!("{code}: {error}");
     CommandError::Storage(code.into())

@@ -1,12 +1,15 @@
 //! The app's data in SQLite, the only copy there is. Every change is one
 //! transaction, so it is saved whole or not at all.
 
+mod pending;
+
 use std::{collections::BTreeMap, error::Error, fmt, fs::File, io::Read, path::Path};
 
 use poker_core::{Action, AppData, Id, RuleError, Settings, validate};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig};
 use serde::{Serialize, de::DeserializeOwned};
 
+pub use pending::{PendingImport, Pick};
 /// Tells apart what is inside [`StoreError::Sql`].
 pub use rusqlite::ErrorCode;
 
@@ -33,6 +36,8 @@ pub enum StoreError {
     Rule(RuleError),
     /// There is no import to undo.
     NoBackup,
+    /// No checked file waits to be imported.
+    NothingToImport,
     /// The database was written by a newer version of the app.
     NewerDatabase,
     Sql(rusqlite::Error),
@@ -45,6 +50,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Rule(error) => write!(f, "refused: {error:?}"),
             Self::NoBackup => f.write_str("there is no backup"),
+            Self::NothingToImport => f.write_str("there is no file to import"),
             Self::NewerDatabase => f.write_str("the database is from a newer version"),
             Self::Sql(error) => write!(f, "database error: {error}"),
             Self::Damaged(what) => write!(f, "damaged database: {what}"),

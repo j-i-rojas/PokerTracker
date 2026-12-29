@@ -1,6 +1,7 @@
 //! Calls to the Rust side of the app.
 
-use poker_core::{Action, AppData, CommandError};
+use chrono::NaiveDate;
+use poker_core::{Action, AppData, CommandError, ImportPreview};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -20,6 +21,43 @@ pub async fn apply(action: Action) -> Result<AppData, CommandError> {
         action: Action,
     }
     call("apply", &Args { action }).await
+}
+
+/// Saves a file with all the data, named after `today`. `false` means that the
+/// user cancelled.
+pub async fn export_data(today: NaiveDate) -> Result<bool, CommandError> {
+    #[derive(Serialize)]
+    struct Args {
+        today: NaiveDate,
+    }
+    call("export_data", &Args { today }).await
+}
+
+pub async fn share_last_export() -> Result<(), CommandError> {
+    call("share_last_export", &()).await
+}
+
+/// Has the user pick a file, which then waits for `confirm_import`. `None`
+/// means that they cancelled.
+pub async fn pick_import() -> Result<Option<ImportPreview>, CommandError> {
+    call("pick_import", &()).await
+}
+
+pub async fn confirm_import() -> Result<AppData, CommandError> {
+    call("confirm_import", &()).await
+}
+
+/// Drops the file that waits for `confirm_import`.
+pub async fn cancel_import() -> Result<(), CommandError> {
+    call("cancel_import", &()).await
+}
+
+pub async fn has_backup() -> Result<bool, CommandError> {
+    call("has_backup", &()).await
+}
+
+pub async fn undo_import() -> Result<AppData, CommandError> {
+    call("undo_import", &()).await
 }
 
 async fn call<T: DeserializeOwned>(

@@ -2,8 +2,8 @@
 
 use chrono::{Datelike, NaiveDate};
 use poker_core::{
-    Cents, CommandError, Level, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE, MAX_CURRENCY_CHARS,
-    MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
+    Cents, CommandError, ImportError, Level, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE,
+    MAX_CURRENCY_CHARS, MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
 };
 
 use crate::state::SaveError;
@@ -283,6 +283,7 @@ pub const NO_TOURNEYS: &str = "No tourneys yet";
 pub const NO_TOURNEYS_HELP: &str = "A cash tourney adds up the results of several cash games, such as all those of a summer. An \
      elimination tourney is one event, played until one player is left.";
 pub const CASH_TOURNEYS: &str = "Cash tourneys";
+pub const CASH_GAMES: &str = "Cash games";
 pub const ELIMINATION_TOURNEYS: &str = "Elimination tourneys";
 pub const NEW_TOURNEY: &str = "New tourney";
 pub const NEW_CASH_TOURNEY: &str = "New cash tourney";
@@ -645,6 +646,43 @@ pub const SAVE_SETTINGS: &str = "Save settings";
 pub const SETTINGS_SAVED: &str = "Settings saved.";
 pub const UNSAVED: &str = "Not saved yet.";
 
+// Export, import and undo
+pub const YOUR_DATA: &str = "Your data";
+pub const YOUR_DATA_HELP: &str =
+    "It is only on this phone. Export it now and then, and keep the file somewhere else.";
+pub const EXPORT_DATA: &str = "Export data";
+pub const EXPORT_UNSAVED: &str = "Export without your changes?";
+pub const EXPORT_UNSAVED_HELP: &str =
+    "Your changes in Settings aren't saved yet, so they won't be in the file.";
+pub const EXPORT_ANYWAY: &str = "Export anyway";
+pub const EXPORTED: &str = "Data exported";
+pub const EXPORTED_HELP: &str = "Changes you make later won't be in that file.";
+pub const SHARE_FILE: &str = "Share file";
+pub const IMPORT_DATA: &str = "Import data";
+pub const IMPORT_REPLACES: &str =
+    "Everything on this phone will be replaced with what is in the file.";
+pub const IMPORT_INTO_EMPTY: &str = "There are no players or games on this phone yet, so none are \
+                                     lost. The settings come from the file too.";
+pub const IMPORT_DROPS_EDITS: &str = "Your unsaved changes in Settings will be lost.";
+pub const IN_THE_FILE: &str = "In the file";
+pub const ON_THIS_PHONE: &str = "On this phone";
+pub const LATEST_GAME: &str = "Latest game";
+pub const IMPORT_THIS_FILE: &str = "Import this file";
+pub const REPLACE_TITLE: &str = "Replace everything?";
+pub const REPLACE_HELP: &str = "The players, games, tourneys and settings on this phone are \
+                                replaced with those in the file. Settings then offers to undo it.";
+pub const REPLACE_DATA: &str = "Replace data";
+pub const IMPORTED: &str = "Import finished";
+pub const IMPORTED_HELP: &str = "This phone now has everything from the file.";
+pub const UNDO_IMPORT: &str = "Undo last import";
+pub const UNDO_IMPORT_TITLE: &str = "Undo last import?";
+pub const UNDO_IMPORT_HELP: &str = "This phone goes back to the data it had before. The imported \
+                                    data is removed, and changes made since the import will be \
+                                    lost.";
+pub const UNDO_IMPORT_CONFIRM: &str = "Undo import";
+pub const IMPORT_UNDONE: &str = "Import undone";
+pub const IMPORT_UNDONE_HELP: &str = "This phone has the data from before the import again.";
+
 // Chips
 pub const ADD_COLOR: &str = "Add a color";
 pub const CHANGE_CHIP: &str = "Change chip";
@@ -677,6 +715,7 @@ pub fn error_message(error: &CommandError, currency: &str) -> String {
         CommandError::Rule(rule) => rule_message(rule, currency),
         CommandError::Storage(code) => storage_message(code).into(),
         CommandError::File(code) => file_message(code).into(),
+        CommandError::Import(error) => import_message(error).into(),
     }
 }
 
@@ -699,6 +738,10 @@ fn storage_message(code: &str) -> &'static str {
              you got the app."
         }
         "disk_full" => "The phone is full, so this wasn't saved. Free some space and try again.",
+        "no_backup" => "There is no import to undo.",
+        "nothing_to_import" => {
+            "There is no file waiting to be imported. Go back and pick it again."
+        }
         _ => {
             "The phone couldn't read or save your data. Check that it has free space, then close \
              the app and open it again."
@@ -711,7 +754,27 @@ fn file_message(code: &str) -> &'static str {
         "too_large" => "That file is larger than 20 MB, so it isn't from this app. Pick another.",
         "not_text" => "That file isn't from this app. Pick another.",
         "not_saved" => "The file was not saved correctly. Save it again somewhere else.",
+        "not_shared" => {
+            "The file can't be shared. It may have been moved or deleted. Export your data again."
+        }
         _ => "The phone couldn't use that file. Try again, or pick another place.",
+    }
+}
+
+fn import_message(error: &ImportError) -> &'static str {
+    match error {
+        ImportError::NotOurFile => {
+            "That file isn't from this app, or part of it is missing. Nothing was changed. Pick \
+             another, or export it again."
+        }
+        ImportError::NewerVersion { .. } => {
+            "That file is from a newer version of Poker Tracker. Nothing was changed. Install the \
+             newest version on this phone, then import it again."
+        }
+        ImportError::Damaged(_) => {
+            "The data in that file doesn't add up, so it can't be used. Nothing was changed. Pick \
+             another, or export it again."
+        }
     }
 }
 
@@ -874,8 +937,35 @@ mod tests {
     }
 
     #[test]
+    fn files_that_cannot_be_used_have_their_own_messages() {
+        let files = ["too_large", "not_text", "not_saved", "not_shared", "failed"]
+            .map(|code| CommandError::File(code.into()));
+        let imports = [
+            ImportError::NotOurFile,
+            ImportError::NewerVersion { found: 2 },
+            ImportError::Damaged(RuleError::NameTaken),
+        ]
+        .map(CommandError::Import);
+        let messages: Vec<_> = files
+            .iter()
+            .chain(&imports)
+            .map(|error| error_message(error, "$"))
+            .collect();
+        for (at, message) in messages.iter().enumerate() {
+            assert!(!messages[at + 1..].contains(message), "{message}");
+        }
+    }
+
+    #[test]
     fn storage_codes_have_their_own_messages() {
-        let codes = ["newer_database", "damaged", "disk_full", "storage"];
+        let codes = [
+            "newer_database",
+            "damaged",
+            "disk_full",
+            "no_backup",
+            "nothing_to_import",
+            "storage",
+        ];
         for (i, code) in codes.iter().enumerate() {
             for other in &codes[i + 1..] {
                 assert_ne!(storage_message(code), storage_message(other));

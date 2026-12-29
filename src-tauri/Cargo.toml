@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = { version = "0.4", default-features = false }
 poker-core = { path = "../crates/core" }
 poker-store = { path = "../crates/store" }
 tauri = { version = "2", features = [] }

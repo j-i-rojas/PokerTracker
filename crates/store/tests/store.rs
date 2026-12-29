@@ -396,6 +396,89 @@ fn an_unreadable_backup_is_damaged_and_changes_nothing() {
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 
+/// A store with Ana, and `sample` picked for it.
+fn with_waiting(path: &Path) -> (Store, PendingImport) {
+    let store = with_players(path, &["Ana"]);
+    let mut pending = PendingImport::default();
+    let pick = pending.start();
+    assert!(pending.finish(pick, sample()));
+    (store, pending)
+}
+
+#[track_caller]
+fn assert_nothing_waits(pending: &mut PendingImport, store: &mut Store) {
+    let before = store.load().unwrap();
+    let had_backup = store.has_backup().unwrap();
+    let result = pending.confirm(store);
+    assert!(
+        matches!(result, Err(StoreError::NothingToImport)),
+        "{result:?}"
+    );
+    assert_eq!(store.load().unwrap(), before);
+    assert_eq!(store.has_backup().unwrap(), had_backup);
+}
+
+#[test]
+fn a_picked_file_is_imported_once() {
+    let (_dir, path) = temp();
+    let (mut store, mut pending) = with_waiting(&path);
+    let before = store.load().unwrap();
+    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+    assert_nothing_waits(&mut pending, &mut store);
+    assert_eq!(store.undo_import().unwrap(), before);
+}
+
+#[test]
+fn nothing_is_imported_before_a_file_was_picked_or_after_it_was_dropped() {
+    let (_dir, path) = temp();
+    let (mut store, mut pending) = with_waiting(&path);
+    assert_nothing_waits(&mut PendingImport::default(), &mut store);
+
+    pending.cancel();
+    assert_nothing_waits(&mut pending, &mut store);
+
+    // Picking again drops the last file, even if nothing comes of it.
+    let pick = pending.start();
+    assert!(pending.finish(pick, sample()));
+    pending.start();
+    assert_nothing_waits(&mut pending, &mut store);
+}
+
+#[test]
+fn a_pick_that_was_cancelled_or_followed_by_another_does_not_wait() {
+    let (_dir, path) = temp();
+    let mut store = with_players(&path, &["Ana"]);
+    let mut pending = PendingImport::default();
+
+    let cancelled = pending.start();
+    pending.cancel();
+    assert!(!pending.finish(cancelled, sample()));
+    assert_nothing_waits(&mut pending, &mut store);
+
+    let first = pending.start();
+    let second = pending.start();
+    assert!(pending.finish(second, sample()));
+    assert!(!pending.finish(first, AppData::default()));
+    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+}
+
+#[test]
+fn a_file_that_could_not_be_imported_can_be_tried_again() {
+    let (_dir, path) = temp();
+    let (mut store, mut pending) = with_waiting(&path);
+    let before = store.load().unwrap();
+    sql(
+        &path,
+        "CREATE TRIGGER fail BEFORE INSERT ON record WHEN new.kind = 'player'
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    );
+    let result = pending.confirm(&mut store);
+    assert!(matches!(result, Err(StoreError::Sql(_))), "{result:?}");
+    assert_eq!(store.load().unwrap(), before);
+    sql(&path, "DROP TRIGGER fail");
+    assert_eq!(pending.confirm(&mut store).unwrap(), sample());
+}
+
 #[test]
 fn records_that_cannot_be_loaded_are_damaged_and_never_overwritten() {
     for damage in [

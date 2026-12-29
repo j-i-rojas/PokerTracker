@@ -15,8 +15,8 @@ use crate::{
     screen_lock,
     screens::{
         CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame,
-        EditElimination, Elimination, EliminationResults, Games, NewElimination, Player, Players,
-        Settings, Tourneys,
+        EditElimination, Elimination, EliminationResults, Games, ImportPreview, LeaveOldData,
+        NewElimination, Player, Players, Settings, SettingsEdits, Tourneys,
     },
     state::AppState,
     text,
@@ -30,19 +30,28 @@ pub fn App() -> impl IntoView {
     screen_lock::keep_on(false);
 
     let loaded = RwSignal::new(None);
-    spawn_local(async move { loaded.set(Some(backend::load().await)) });
+    spawn_local(async move {
+        let result = async {
+            let data = backend::load().await?;
+            // Data that can be read must be shown, whatever is wrong with the
+            // backup. Until the next start there is just no undo.
+            Ok((data, backend::has_backup().await.unwrap_or(false)))
+        };
+        loaded.set(Some(result.await));
+    });
     move || {
         loaded.get().map(|result| match result {
-            Ok(data) => view! { <Ready data /> }.into_any(),
+            Ok((data, has_backup)) => view! { <Ready data has_backup /> }.into_any(),
             Err(error) => view! { <CannotOpen error /> }.into_any(),
         })
     }
 }
 
 #[component]
-fn Ready(data: AppData) -> impl IntoView {
-    let state = AppState::new(data);
+fn Ready(data: AppData, has_backup: bool) -> impl IntoView {
+    let state = AppState::new(data, has_backup);
     provide_context(state);
+    provide_context(SettingsEdits::default());
     Effect::new(move || show_theme(state.data.read().settings.theme));
 
     let first_screen = || {
@@ -55,6 +64,7 @@ fn Ready(data: AppData) -> impl IntoView {
     view! {
         <Router>
             <CompleteHistory />
+            <LeaveOldData />
             <div class="app">
                 <AppNotice />
                 <FlatRoutes fallback=first_screen>
@@ -75,6 +85,7 @@ fn Ready(data: AppData) -> impl IntoView {
                     <Route path=path!("/players") view=Players />
                     <Route path=path!("/players/:id") view=Player />
                     <Route path=path!("/settings") view=Settings />
+                    <Route path=path!("/settings/import") view=ImportPreview />
                 </FlatRoutes>
             </div>
         </Router>

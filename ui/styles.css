@@ -449,6 +449,38 @@ a.card > .leader {
   line-height: 1;
 }
 
+/* What is in the file and on the phone, side by side. */
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+.compare th,
+.compare td {
+  padding: 10px 0 10px 12px;
+  border-bottom: 3px solid var(--line);
+  font-weight: 600;
+  text-align: left;
+}
+.compare tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.compare thead th {
+  font-size: 13px;
+  font-weight: 700;
+}
+.compare tr > :last-child {
+  padding-right: 12px;
+}
+.compare thead th + th,
+.compare td {
+  width: 28%;
+  text-align: right;
+}
+.compare td {
+  font-weight: 800;
+}
+
 /* Buttons ----------------------------------------------------------------- */
 
 button {

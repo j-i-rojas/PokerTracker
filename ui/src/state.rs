@@ -5,7 +5,9 @@ use std::{
 
 use futures_channel::oneshot;
 use leptos::{prelude::*, task::spawn_local};
-use poker_core::{Action, AppData, Cents, CommandError, Id, RuleError, format_money};
+use poker_core::{
+    Action, AppData, Cents, CommandError, Id, ImportPreview, RuleError, format_money,
+};
 
 use crate::backend;
 
@@ -39,16 +41,44 @@ pub struct FailedTick {
     pub error: CommandError,
 }
 
-/// A change that waits to be saved.
-struct Queued {
-    action: Action,
-    origin: Origin,
+/// What `AppState::save` can do.
+pub enum Change {
+    Action(Action),
+    /// Replaces everything.
+    Replace(Replacement),
 }
 
-enum Origin {
-    Tick(Tick),
-    /// `save`, which waits for the result.
+impl From<Action> for Change {
+    fn from(action: Action) -> Self {
+        Self::Action(action)
+    }
+}
+
+impl From<Replacement> for Change {
+    fn from(replacement: Replacement) -> Self {
+        Self::Replace(replacement)
+    }
+}
+
+/// Where other data than the phone's comes from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Replacement {
+    /// The file whose preview was shown last.
+    Import,
+    /// The backup from before the last import.
+    Undo,
+}
+
+/// A change that waits to be saved.
+enum Queued {
+    Tick {
+        action: Action,
+        tick: Tick,
+    },
+    /// Whoever asked for it waits for the result.
     Save {
+        /// `None` only waits for its turn.
+        change: Option<Change>,
         asker: Id,
         done: oneshot::Sender<Result<(), SaveError>>,
     },
@@ -71,10 +101,22 @@ pub struct AppState {
     pub failed_ticks: RwSignal<Vec<FailedTick>>,
     /// Whether a sheet covers the screen.
     pub sheet_open: RwSignal<bool>,
+    /// Whether there is an import to undo.
+    pub has_backup: RwSignal<bool>,
+    /// Whether there is a file to share, exported since the app started and
+    /// since the last import or undo.
+    pub exported: RwSignal<bool>,
+    /// What the file that waits to be imported holds, for its screen.
+    pub preview: RwSignal<Option<ImportPreview>>,
+    /// How often everything was replaced. A screen that outlives it must start
+    /// again, since what it holds is from the old data.
+    pub replacements: RwSignal<u32>,
+    /// The last replacement, until Settings tells the user about it.
+    pub just_replaced: StoredValue<Option<Replacement>>,
 }
 
 impl AppState {
-    pub fn new(data: AppData) -> Self {
+    pub fn new(data: AppData, has_backup: bool) -> Self {
         Self {
             data: RwSignal::new(data),
             saving: StoredValue::new(false),
@@ -83,6 +125,11 @@ impl AppState {
             error: RwSignal::new(None),
             failed_ticks: RwSignal::new(Vec::new()),
             sheet_open: RwSignal::new(false),
+            has_backup: RwSignal::new(has_backup),
+            exported: RwSignal::new(false),
+            preview: RwSignal::new(None),
+            replacements: RwSignal::new(0),
+            just_replaced: StoredValue::new(None),
         }
     }
 
@@ -105,26 +152,44 @@ impl AppState {
     /// Does nothing and returns `None` while another change like this one is
     /// saving or waiting, so a double tap counts once. Also returns `None` if it
     /// is dropped with `drop_waiting(asker)`.
-    pub async fn save(&self, action: Action, asker: Id) -> Option<Result<(), SaveError>> {
+    pub async fn save(
+        &self,
+        change: impl Into<Change>,
+        asker: Id,
+    ) -> Option<Result<(), SaveError>> {
         if self.saving.get_value() {
             return None;
         }
         self.saving.set_value(true);
-        let (done, result) = oneshot::channel();
-        let origin = Origin::Save { asker, done };
-        self.add_to_queue(Queued { action, origin });
-        let result = result.await.ok();
+        let result = self.in_turn(Some(change.into()), asker).await;
         self.saving.set_value(false);
         result
+    }
+
+    /// Waits until everything asked for so far is saved. Fails if a tick among
+    /// it does.
+    pub async fn all_saved(&self) -> Result<(), SaveError> {
+        // Only an import or undo drops it, and then there is nothing to wait for.
+        self.in_turn(None, Id::new_v4()).await.unwrap_or(Ok(()))
+    }
+
+    async fn in_turn(&self, change: Option<Change>, asker: Id) -> Option<Result<(), SaveError>> {
+        let (done, result) = oneshot::channel();
+        self.add_to_queue(Queued::Save {
+            change,
+            asker,
+            done,
+        });
+        result.await.ok()
     }
 
     /// Drops the change that `asker` wants saved, if it still waits its turn.
     /// One that is being saved is left alone.
     pub fn drop_waiting(&self, asker: Id) {
         self.queue.update_value(|queue| {
-            queue.retain(|queued| {
-                !matches!(queued.origin, Origin::Save { asker: other, .. } if other == asker)
-            });
+            queue.retain(
+                |queued| !matches!(queued, Queued::Save { asker: other, .. } if *other == asker),
+            );
         });
     }
 
@@ -133,8 +198,7 @@ impl AppState {
     /// tap must be harmless, since both count. If one fails, `failed_ticks` has
     /// it. The ticks after it are still saved, but not what waits in `save`.
     pub fn save_in_turn(self, action: Action, tick: Tick) {
-        let origin = Origin::Tick(tick);
-        self.add_to_queue(Queued { action, origin });
+        self.add_to_queue(Queued::Tick { action, tick });
     }
 
     fn add_to_queue(self, queued: Queued) {
@@ -147,19 +211,47 @@ impl AppState {
 
     async fn save_queue(self) {
         let next = || self.queue.try_update_value(VecDeque::pop_front).flatten();
-        while let Some(Queued { action, origin }) = next() {
-            let kind = discriminant(&action);
-            let result = backend::apply(action).await;
-            let result = result.map(|data| self.data.set(data));
-            match origin {
-                Origin::Save { done, .. } => {
-                    // Only fails if nobody waits, and `save` always does.
+        while let Some(queued) = next() {
+            match queued {
+                Queued::Tick { action, tick } => {
+                    let kind = discriminant(&action);
+                    let result = self.apply(action).await;
+                    self.ticked(kind, tick, result.err());
+                }
+                Queued::Save { change, done, .. } => {
+                    let result = match change {
+                        Some(Change::Action(action)) => self.apply(action).await,
+                        Some(Change::Replace(with)) => self.replace(with).await,
+                        None => Ok(()),
+                    };
+                    // Only fails if nobody waits, and `in_turn` always does.
                     let _ = done.send(result.map_err(SaveError::Command));
                 }
-                Origin::Tick(tick) => self.ticked(kind, tick, result.err()),
             }
         }
         self.queue_runs.set_value(false);
+    }
+
+    async fn apply(self, action: Action) -> Result<(), CommandError> {
+        self.data.set(backend::apply(action).await?);
+        Ok(())
+    }
+
+    /// Replaces all the data. Nothing that is about the old data stays.
+    async fn replace(self, with: Replacement) -> Result<(), CommandError> {
+        let data = match with {
+            Replacement::Import => backend::confirm_import().await?,
+            Replacement::Undo => backend::undo_import().await?,
+        };
+        // Whatever was ticked in the meantime was ticked in the old data.
+        self.queue.update_value(VecDeque::clear);
+        self.data.set(data);
+        self.failed_ticks.set(Vec::new());
+        self.has_backup.set(with == Replacement::Import);
+        self.exported.set(false);
+        self.just_replaced.set_value(Some(with));
+        self.replacements.update(|times| *times += 1);
+        Ok(())
     }
 
     /// Brings `failed_ticks` up to date with a tick that was saved, or not.
@@ -175,15 +267,15 @@ impl AppState {
         self.stop_waiting();
     }
 
-    /// Stops the change that waits in `save`, and leaves the ticks.
+    /// Stops what waits in `save` or `all_saved`, and leaves the ticks.
     fn stop_waiting(self) {
         let queue = self.queue.try_update_value(std::mem::take);
         for queued in queue.unwrap_or_default() {
-            match queued.origin {
-                Origin::Save { done, .. } => {
+            match queued {
+                Queued::Save { done, .. } => {
                     let _ = done.send(Err(SaveError::Stopped));
                 }
-                Origin::Tick(_) => self.queue.update_value(|queue| queue.push_back(queued)),
+                Queued::Tick { .. } => self.queue.update_value(|queue| queue.push_back(queued)),
             }
         }
     }

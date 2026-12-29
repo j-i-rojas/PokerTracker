@@ -92,6 +92,7 @@ node e2e/players.mjs
 node e2e/cash.mjs
 node e2e/tourneys.mjs
 node e2e/elimination.mjs    # takes minutes: it leaves a clock running for 70 seconds
+node e2e/transfer.mjs    # uses Android's file pickers and its Downloads folder
 node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 ```
 

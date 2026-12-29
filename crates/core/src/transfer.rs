@@ -53,6 +53,14 @@ pub struct DataSummary {
     pub latest: Option<NaiveDate>,
 }
 
+impl DataSummary {
+    /// There are no players, games or tourneys. The settings may still differ
+    /// from the usual ones.
+    pub fn is_empty(&self) -> bool {
+        self.players + self.cash_games + self.cash_tourneys + self.eliminations == 0
+    }
+}
+
 /// What an import would bring, and what it would replace.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImportPreview {
@@ -83,6 +91,11 @@ struct Body<T> {
     #[serde(rename = "exported_at_ms")]
     _exported_at_ms: i64,
     data: T,
+}
+
+/// The name of an export file made on `day`.
+pub fn export_file_name(day: NaiveDate) -> String {
+    format!("{APP}-{day}.json")
 }
 
 /// The export file of `data`.

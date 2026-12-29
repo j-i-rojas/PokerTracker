@@ -1514,3 +1514,34 @@ fn a_cut_or_corrupted_file_never_panics_or_passes_unsound() {
     println!("accepted {accepted}, not ours {not_ours}, newer {newer}, damaged {damaged}");
     assert!(accepted > 0 && not_ours > 0 && damaged > 0);
 }
+
+#[test]
+fn export_files_are_named_after_the_day() {
+    let day = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+    assert_eq!(export_file_name(day), "poker-tracker-2027-01-05.json");
+}
+
+#[test]
+fn data_is_empty_without_players_games_and_tourneys() {
+    let mut data = AppData::default();
+    assert!(summarize(&data).is_empty());
+    let settings = Settings {
+        currency: "€".into(),
+        ..Settings::default()
+    };
+    apply(&mut data, Action::UpdateSettings { settings });
+    assert!(summarize(&data).is_empty());
+    let mut with_tourney = data.clone();
+    let name = "Winter".to_string();
+    apply(
+        &mut with_tourney,
+        Action::CreateCashTourney {
+            id: id(TOURNEY),
+            name,
+        },
+    );
+    assert!(!summarize(&with_tourney).is_empty());
+    let name = "Ana".to_string();
+    apply(&mut data, Action::AddPlayer { id: id(ANA), name });
+    assert!(!summarize(&data).is_empty());
+}

@@ -96,15 +96,19 @@ export async function closeApp({ device, page }) {
  * Makes every save take `delay` ms more, and the next `failures` fail with
  * `error` (a `CommandError`) if given. Only in this page, until it is loaded
  * again. The actions sent from now on are listed in the page's `window.saves`.
+ * With `commands`, those are changed instead of `apply`, and listed by name.
  */
-export async function changeSaves(page, { delay = 0, error, failures = 1_000 }) {
+export async function changeSaves(
+  page,
+  { delay = 0, error, failures = 1_000, commands = ["apply"] },
+) {
   await page.evaluate(
-    ([delay, error, failures]) => {
+    ([delay, error, failures, commands]) => {
       window.realInvoke ??= window.__TAURI__.core.invoke;
       window.saves = [];
       const invoke = async (command, args) => {
-        if (command === "apply") {
-          window.saves.push(args.action);
+        if (commands.includes(command)) {
+          window.saves.push(args?.action ?? command);
           await new Promise((resolve) => setTimeout(resolve, delay));
           if (error && failures-- > 0) throw error;
         }
@@ -113,7 +117,7 @@ export async function changeSaves(page, { delay = 0, error, failures = 1_000 }) 
       const value = { core: { invoke } };
       Object.defineProperty(window, "__TAURI__", { configurable: true, value });
     },
-    [delay, error, failures],
+    [delay, error, failures, commands],
   );
 }
 
@@ -180,6 +184,86 @@ export async function connect() {
       app: () => shell(device, `am start -W -n ${PACKAGE}/.MainActivity`),
       at: ({ x, y }) => shell(device, `input tap ${x} ${y}`),
     },
+  };
+}
+
+/** What is on the phone's screen, whichever app it is from. */
+async function onScreen(device) {
+  // Fails while something moves.
+  const dump = await shell(device, "uiautomator dump /data/local/tmp/screen.xml && cat /data/local/tmp/screen.xml");
+  return [...dump.matchAll(/<node [^>]*>/g)].map(([node]) => {
+    const get = (name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
+    const [left, top, right, bottom] = (get("bounds").match(/\d+/g) ?? [0, 0, 0, 0]).map(Number);
+    return {
+      app: get("package"),
+      text: get("text"),
+      label: get("content-desc"),
+      isField: get("class").endsWith("EditText"),
+      at: `${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`,
+    };
+  });
+}
+
+/** Android's own screens over the app: its file pickers and its share menu.
+    `device` returns the connection, which changes when the app is opened again. */
+export function phone(device) {
+  /** Waits for the text or label `name` outside the app, and returns it. */
+  const find = async (name) => {
+    const end = Date.now() + STEP_LIMIT;
+    while (Date.now() < end) {
+      const all = await onScreen(device());
+      const named = (node) => node.text === name || node.label === name;
+      const found = all.find((node) => node.app !== PACKAGE && named(node));
+      if (found) return found;
+    }
+    throw new Error(`"${name}" is not on the phone's screen.`);
+  };
+  const tap = async (name) => shell(device(), `input tap ${(await find(name)).at}`);
+  /** Waits until the app is in front again. */
+  const backInApp = async () => {
+    const end = Date.now() + STEP_LIMIT;
+    while (Date.now() < end) {
+      const top = await shell(device(), "dumpsys activity activities | grep topResumedActivity");
+      if (top.includes(PACKAGE)) return;
+    }
+    throw new Error("The app is not in front.");
+  };
+  /** Shows Downloads in a file picker, wherever it opened. */
+  const goToDownloads = async () => {
+    await find("Show roots");
+    const inDownloads = (await onScreen(device())).some((node) => node.text === "Files in Downloads");
+    if (inDownloads) return;
+    await tap("Show roots");
+    await find("Open from");
+    await tap("Downloads");
+    await find("Files in Downloads");
+  };
+  return {
+    find,
+    backInApp,
+    async cancel() {
+      await find("Show roots");
+      await shell(device(), "input keyevent KEYCODE_BACK");
+      await backInApp();
+    },
+    /** Saves to Downloads under the name the app gives, which it returns. */
+    async save() {
+      await goToDownloads();
+      const name = (await onScreen(device())).find((node) => node.isField).text;
+      await tap("SAVE");
+      await backInApp();
+      return name;
+    },
+    async pick(name) {
+      await goToDownloads();
+      await tap(name);
+      await backInApp();
+    },
+    async back() {
+      await shell(device(), "input keyevent KEYCODE_BACK");
+      await backInApp();
+    },
+    shell: (command) => shell(device(), command),
   };
 }
 

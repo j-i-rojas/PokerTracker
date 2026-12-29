@@ -1,7 +1,8 @@
 //! Saving, opening and sharing files through Android's own pickers.
 //!
-//! Errors are strings. The ones a user can cause are the codes below, which
-//! the UI turns into messages; anything else is the plugin's own description.
+//! Errors are strings. The ones a user can cause are the `CODES` below, which
+//! the UI turns into messages; anything else is the plugin's own description,
+//! which is for the log.
 
 use std::io::Read;
 
@@ -12,6 +13,12 @@ const MAX_BYTES: u64 = 20 * 1024 * 1024;
 const TOO_LARGE: &str = "too_large";
 const NOT_TEXT: &str = "not_text";
 const NOT_SAVED: &str = "not_saved";
+pub const CODES: [&str; 3] = [TOO_LARGE, NOT_TEXT, NOT_SAVED];
+
+// Two more codes for the UI, for the commands to use.
+pub const NOT_SHARED: &str = "not_shared";
+/// Anything unexpected.
+pub const FAILED: &str = "failed";
 
 /// Asks where to save and writes `text` there. `None` means cancelled.
 pub async fn save_text(

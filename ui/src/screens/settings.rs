@@ -1,14 +1,46 @@
-use leptos::{prelude::*, task::spawn_local};
-use poker_core::{Action, Cents, RuleError, Settings as Saved, Theme};
+use std::pin::Pin;
 
+use leptos::{html, prelude::*, task::spawn_local};
+use leptos_router::hooks::use_navigate;
+use poker_core::{Action, Cents, RuleError, Settings as Saved, Theme};
+use web_sys::ScrollLogicalPosition;
+
+use super::import::IMPORT;
 use crate::{
+    backend, clock,
     components::{
-        Actions, Button, Card, ChipDraft, ChipEditor, MoneyInput, Screen, Section, TextInput,
-        read_chips,
+        Actions, Button, ButtonKind, Card, CardColor, ChipContents, ChipDraft, ChipEditor, Confirm,
+        MoneyInput, Screen, Section, Sheet, SheetHandle, TextInput, read_chips, scroll_to,
+        view_changed,
     },
-    state::AppState,
+    state::{AppState, Replacement, SaveError},
     text,
 };
+
+/// Settings that are not saved, kept while the preview of an import covers the
+/// screen. Not for an import or undo that was done: then they are about nothing.
+#[derive(Clone, Copy, Default)]
+pub struct SettingsEdits(StoredValue<Option<Edits>>);
+
+struct Edits {
+    theme: Theme,
+    currency: String,
+    chips: Vec<ChipContents>,
+    usual_buy_in: Option<Cents>,
+}
+
+impl SettingsEdits {
+    /// Whether there are any.
+    pub fn exist(self) -> bool {
+        self.0.with_value(Option::is_some)
+    }
+
+    fn take(self) -> Option<Edits> {
+        self.0.try_update_value(Option::take).flatten()
+    }
+}
+
+type LocalWork = Pin<Box<dyn Future<Output = Result<(), SaveError>>>>;
 
 /// The settings on screen, which may not be valid yet.
 #[derive(Clone, Copy)]
@@ -29,6 +61,25 @@ impl Draft {
         }
     }
 
+    fn from_edits(edits: &Edits) -> Self {
+        Self {
+            theme: RwSignal::new(edits.theme),
+            currency: RwSignal::new(edits.currency.clone()),
+            chips: RwSignal::new(edits.chips.iter().map(ChipDraft::from_contents).collect()),
+            usual_buy_in: RwSignal::new(edits.usual_buy_in),
+        }
+    }
+
+    fn edits(&self) -> Edits {
+        let chips = self.chips.read_untracked();
+        Edits {
+            theme: self.theme.get_untracked(),
+            currency: self.currency.get_untracked(),
+            chips: chips.iter().map(ChipDraft::contents).collect(),
+            usual_buy_in: self.usual_buy_in.get_untracked(),
+        }
+    }
+
     /// Fails while an amount cannot be read; the action checks the rest.
     fn read(&self) -> Result<Saved, RuleError> {
         Ok(Saved {
@@ -43,10 +94,27 @@ impl Draft {
 #[component]
 pub fn Settings() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let draft = Draft::new(&state.data.read_untracked().settings);
+    move || {
+        // Then the fields must show the new settings.
+        state.replacements.track();
+        view! { <CurrentSettings /> }
+    }
+}
+
+#[component]
+fn CurrentSettings() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let kept = expect_context::<SettingsEdits>();
+    let replaced = state.just_replaced.try_update_value(Option::take).flatten();
+    let edits = kept.take().filter(|_| replaced.is_none());
+    let draft = match &edits {
+        Some(edits) => Draft::from_edits(edits),
+        None => Draft::new(&state.data.read_untracked().settings),
+    };
     let just_saved = RwSignal::new(false);
+    let unsaved = Memo::new(move |_| draft.read().as_ref() != Ok(&state.data.read().settings));
     let status = Signal::derive(move || {
-        if draft.read().as_ref() != Ok(&state.data.read().settings) {
+        if unsaved.get() {
             Some(text::UNSAVED.to_string())
         } else {
             just_saved.get().then(|| text::SETTINGS_SAVED.to_string())
@@ -63,6 +131,7 @@ pub fn Settings() -> impl IntoView {
 
     view! {
         <Screen section=Section::Cash title=text::SETTINGS nav=true>
+            {replaced.map(|by| view! { <Replaced by /> })}
             <ThemeChoice theme=draft.theme />
             <Card pad=true>
                 <TextInput label=text::CURRENCY value=draft.currency />
@@ -75,10 +144,218 @@ pub fn Settings() -> impl IntoView {
             <Card pad=true>
                 <MoneyInput label=text::USUAL_BUY_IN value=draft.usual_buy_in />
             </Card>
+            <YourData
+                unsaved
+                keep_edits=move |()| {
+                    kept.0.set_value(unsaved.get_untracked().then(|| draft.edits()));
+                }
+            />
             <Actions status>
                 <Button on_click=save>{text::SAVE_SETTINGS}</Button>
             </Actions>
         </Screen>
+    }
+}
+
+/// Says that everything was replaced.
+#[component]
+fn Replaced(by: Replacement) -> impl IntoView {
+    let (title, help) = match by {
+        Replacement::Import => (text::IMPORTED, text::IMPORTED_HELP),
+        Replacement::Undo => (text::IMPORT_UNDONE, text::IMPORT_UNDONE_HELP),
+    };
+    view! {
+        <Card color=CardColor::Green pad=true>
+            <b>{title}</b>
+            <p class="sub">{help}</p>
+        </Card>
+    }
+}
+
+/// The question that is open.
+#[derive(Clone, Copy, PartialEq)]
+enum Question {
+    ExportWithoutEdits,
+    Undo,
+}
+
+/// Exporting, importing, and undoing an import.
+#[component]
+fn YourData(
+    /// The form has changes that are not saved.
+    #[prop(into)]
+    unsaved: Signal<bool>,
+    /// Keeps them for when the user comes back from the preview.
+    #[prop(into)]
+    keep_edits: Callback<()>,
+) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let navigate = use_navigate();
+    let question = RwSignal::new(None);
+    let ask = move |new| move |_| question.set(Some(new));
+    let close = move |()| question.set(None);
+    let exported = NodeRef::<html::Div>::new();
+
+    // Gone once the screen is.
+    let alive = StoredValue::new(());
+    // Android's screens take a moment to open, and only one may.
+    let busy = RwSignal::new(false);
+    let start = move |work: LocalWork| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        spawn_local(async move {
+            let error = work.await.err();
+            let is_here = !alive.is_disposed();
+            if is_here || error.is_some() {
+                // A message or a button comes or goes.
+                view_changed();
+                state.error.set(error);
+            }
+            if is_here {
+                busy.set(false);
+            }
+        });
+    };
+
+    let save_file = move || async move {
+        let result = backend::export_data(clock::today()).await;
+        // Also after a failure: the file of an earlier export is an old one.
+        match &result {
+            Ok(false) => {}
+            _ => state.exported.set(result.is_ok()),
+        }
+        if result.map_err(SaveError::Command)? {
+            request_animation_frame(move || {
+                if let Some(exported) = exported.try_get_untracked().flatten() {
+                    scroll_to(&exported, ScrollLogicalPosition::Nearest);
+                }
+            });
+        }
+        Ok(())
+    };
+    let export = move |_| {
+        start(Box::pin(async move {
+            state.all_saved().await?;
+            if alive.is_disposed() {
+                return Ok(());
+            }
+            if unsaved.get_untracked() {
+                question.set(Some(Question::ExportWithoutEdits));
+                return Ok(());
+            }
+            save_file().await
+        }));
+    };
+    let export_anyway = move |_| {
+        question.set(None);
+        start(Box::pin(save_file()));
+    };
+    let share = move |_| {
+        start(Box::pin(async {
+            let shared = backend::share_last_export().await;
+            shared.map_err(SaveError::Command)
+        }));
+    };
+    let import = move |_| {
+        let navigate = navigate.clone();
+        start(Box::pin(async move {
+            // So that the preview counts them, and none comes after it.
+            state.all_saved().await?;
+            if alive.is_disposed() {
+                return Ok(());
+            }
+            let picked = backend::pick_import().await;
+            let Some(preview) = picked.map_err(SaveError::Command)? else {
+                return Ok(());
+            };
+            if alive.is_disposed() {
+                // Nobody will see the preview.
+                return backend::cancel_import().await.map_err(SaveError::Command);
+            }
+            keep_edits.run(());
+            state.preview.set(Some(preview));
+            navigate(IMPORT, Default::default());
+            Ok(())
+        }));
+    };
+
+    view! {
+        <div>
+            <h2>{text::YOUR_DATA}</h2>
+            <small>{text::YOUR_DATA_HELP}</small>
+        </div>
+        <div class="pair">
+            <Button kind=ButtonKind::Plain disabled=busy on_click=export>
+                {text::EXPORT_DATA}
+            </Button>
+            <Button kind=ButtonKind::Plain disabled=busy on_click=import>
+                {text::IMPORT_DATA}
+            </Button>
+        </div>
+        <Show when=move || state.exported.get()>
+            <div node_ref=exported>
+                <Card color=CardColor::Green pad=true>
+                    <div class="fields" role="status">
+                        <div>
+                            <b>{text::EXPORTED}</b>
+                            <p class="sub">{text::EXPORTED_HELP}</p>
+                        </div>
+                        <Button kind=ButtonKind::Plain disabled=busy on_click=share>
+                            {text::SHARE_FILE}
+                        </Button>
+                    </div>
+                </Card>
+            </div>
+        </Show>
+        <Show when=move || state.has_backup.get()>
+            <div class="pair">
+                <Button
+                    kind=ButtonKind::Plain
+                    disabled=busy
+                    on_click=ask(Question::Undo)
+                >
+                    {text::UNDO_IMPORT}
+                </Button>
+            </div>
+        </Show>
+        {move || {
+            question
+                .get()
+                .map(|question| match question {
+                    Question::ExportWithoutEdits => {
+                        view! {
+                            <Sheet title=text::EXPORT_UNSAVED on_close=close let:sheet>
+                                <p>{text::EXPORT_UNSAVED_HELP}</p>
+                                <Actions>
+                                    <Button
+                                        kind=ButtonKind::Plain
+                                        on_click=move |_| sheet.close()
+                                    >
+                                        {text::CANCEL}
+                                    </Button>
+                                    <Button on_click=export_anyway>{text::EXPORT_ANYWAY}</Button>
+                                </Actions>
+                            </Sheet>
+                        }
+                            .into_any()
+                    }
+                    Question::Undo => {
+                        view! {
+                            <Confirm
+                                title=text::UNDO_IMPORT_TITLE
+                                action=text::UNDO_IMPORT_CONFIRM
+                                on_confirm=|sheet: SheetHandle| sheet.save(Replacement::Undo)
+                                on_close=close
+                            >
+                                {text::UNDO_IMPORT_HELP}
+                            </Confirm>
+                        }
+                            .into_any()
+                    }
+                })
+        }}
     }
 }
 

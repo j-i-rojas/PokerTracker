@@ -19,7 +19,7 @@ mod tick_row;
 pub use amount::{Amount, Big};
 pub use button::{Button, ButtonKind};
 pub use card::{Card, CardColor, Empty, LinkRow, Row, RowColor};
-pub use chip_editor::{ChipDraft, ChipEditor, read_chips};
+pub use chip_editor::{ChipContents, ChipDraft, ChipEditor, read_chips};
 pub use chip_icon::{ChipIcon, ChipStack};
 pub use fields::{CountInput, DateInput, MoneyInput, NumberInput, Select, TextInput};
 pub use form::{Actions, scroll_to};

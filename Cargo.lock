@@ -2820,6 +2820,7 @@ dependencies = [
 name = "poker-tracker"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "poker-core",
  "poker-store",
  "tauri",

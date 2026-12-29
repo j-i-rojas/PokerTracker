@@ -32,9 +32,26 @@ pub struct ChipDraft {
     value: RwSignal<Option<Cents>>,
 }
 
+/// The name, the color and the value of a `ChipDraft`.
+pub type ChipContents = (String, String, Option<Cents>);
+
 impl ChipDraft {
     pub fn new(chip: &ChipKind) -> Self {
         Self::with(&chip.name, &chip.color, Some(chip.value))
+    }
+
+    /// What it holds, for `from_contents`. Unlike the draft, it outlives the
+    /// screen.
+    pub fn contents(&self) -> ChipContents {
+        (
+            self.name.get_untracked(),
+            self.color.get_untracked(),
+            self.value.get_untracked(),
+        )
+    }
+
+    pub fn from_contents((name, color, value): &ChipContents) -> Self {
+        Self::with(name, color, *value)
     }
 
     fn with(name: &str, color: &str, value: Option<Cents>) -> Self {
