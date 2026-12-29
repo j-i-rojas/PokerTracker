@@ -120,7 +120,7 @@ jobs:
               | def files($id): [$metrics[] | select(.ruleId == $id) | .value] | add // 0;
               files("rust/summary/number-of-successfully-extracted-files") as $good
               | files("rust/summary/number-of-files-extracted-with-errors") as $bad
-              | "\($good) files understood, \($bad) with errors", $good > $bad
+              | "\($good) files understood, \($bad) with errors", $good > 0 and $bad == 0
           ' "$SARIF/rust.sarif"
         env:
           SARIF: ${{ steps.analyze.outputs.sarif-output }}

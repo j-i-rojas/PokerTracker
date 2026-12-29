@@ -21,8 +21,8 @@ unused-ignored-advisory = "deny"
 # Every entry needs a reason why it can't affect the app. A vulnerability found later
 # in one of these gets an ID of its own, so it still fails.
 ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no known vulnerability. Leptos uses it to write code while compiling, only from our own source, and nothing of it is in the app" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known vulnerability. The app uses only its plain calendar date, to read, write and compare days, and none of its time zones or clock. Every date is also checked to be in the years 1 to 9999" },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no known vulnerability. Leptos's own crates use it to write code while compiling. It is a macro, so none of its own code is in the app, and our code never calls it directly" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, with no known vulnerability. The app uses only its plain calendar date, to read, write and compare days, and none of its time zones or clock. Every saved or imported date is checked to be in the years 1 to 9999. The one that names an export file isn't, but it is today's, from the phone's clock" },
 ]
 
 [licenses]

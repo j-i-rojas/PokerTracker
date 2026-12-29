@@ -39,6 +39,72 @@ bad version-raised.sh "" 0.2.0
 bad version-raised.sh 0.3.0 nonsense
 bad version-raised.sh 0.1000.0 0.2.0     # Android's number would mix with the next part
 
+# The checks that look at every open pull request with the same commit, with a `gh`
+# that answers from here: PULLS is what GitHub lists, TAGS its stable releases.
+fake=$(mktemp -d)
+trap 'rm -rf "$fake"' EXIT
+cat >"$fake/gh" <<'GH'
+#!/usr/bin/env bash
+[[ ${GH_FAILS:-} != "$1" ]] || { echo "gh: no answer" >&2; exit 1; }
+case $1 in
+    api)
+        while (($#)) && [[ $1 != --jq ]]; do shift; done
+        jq -r "$2" <<<"$PULLS"
+        ;;
+    release) printf '%s' "${TAGS:-}" ;;
+esac
+GH
+chmod +x "$fake/gh"
+# pull <number> <commit> <head> <base> <head repository, or nothing if deleted>
+pull() {
+    jq -nc '$ARGS.positional as [$number, $sha, $head, $base, $repo]
+        | {number: $number | tonumber, base: {ref: $base}, head: {sha: $sha, ref: $head,
+            repo: (if $repo == "" then null else {full_name: $repo} end)}}' --args "$@"
+}
+# on <exit code> <words it must say> <head> <base> <head repository> <script>, for number 7
+on() {
+    local wanted=$1 words=$2 got=0 output
+    output=$(PATH="$fake:$PATH" PULLS="[$pulls]" REPO=me/app NUMBER=7 SHA=abc \
+        HEAD=$3 BASE=$4 HEAD_REPO=$5 "./$6" 2>&1) || got=$?
+    if [[ $got != "$wanted" || $output != *"$words"* ]]; then
+        echo "FAILED: $6 for $3 into $4 of \"$5\" should exit $wanted and say \"$words\"," \
+            "but it exits $got: $output" >&2
+        failed=yes
+    fi
+}
+another="close #8, and run this check again"
+
+pulls=$(pull 7 abc cash-out dev me/app)
+on 0 "may go into dev" cash-out dev me/app check-branch-path.sh
+# A shared commit, whichever of the two is checked.
+pulls+=,$(pull 8 abc cash-out pre-release me/app)
+on 1 "$another" cash-out dev me/app check-branch-path.sh
+pulls=$(pull 8 abc cash-out dev me/app)
+on 1 "pre-release takes changes only from dev" cash-out pre-release me/app check-branch-path.sh
+# Other commits, and branches without rules, don't matter.
+pulls=$(pull 8 def cash-out pre-release me/app),$(pull 9 abc cash-out other me/app)
+on 0 "may go into dev" cash-out dev me/app check-branch-path.sh
+# This one was just moved to another branch, and GitHub's list is late.
+pulls=$(pull 7 abc cash-out pre-release me/app)
+on 0 "may go into dev" cash-out dev me/app check-branch-path.sh
+# Deleted forks.
+pulls=$(pull 8 abc dev pre-release "")
+on 1 "$another" cash-out dev me/app check-branch-path.sh
+pulls=
+on 1 "a deleted fork" dev pre-release "" check-branch-path.sh
+on 0 "may go into dev" cash-out dev "" check-branch-path.sh
+# Without an answer there is no pass.
+GH_FAILS=api on 1 "no answer" cash-out dev me/app check-branch-path.sh
+GH_FAILS=api on 1 "no answer" cash-out dev me/app check-version.sh
+GH_FAILS=release on 1 "no answer" pre-release main me/app check-version.sh
+
+on 0 "Only changes to main" cash-out dev me/app check-version.sh
+on 0 "first stable release" pre-release main me/app check-version.sh
+TAGS=$'v0.0.9\nv0.0.10\n' on 0 "is higher than 0.0.10" pre-release main me/app check-version.sh
+TAGS=v999.0.0 on 1 "raise the version" pre-release main me/app check-version.sh
+pulls=$(pull 8 abc cash-out main me/app)
+TAGS=v999.0.0 on 1 "$another" cash-out dev me/app check-version.sh
+
 # The versions that GitHub's machines install are the ones people install by hand.
 for tool in trunk tauri-cli; do
     version=$(grep -oE "$tool@[0-9.]+" ../../README.md | cut -d@ -f2)

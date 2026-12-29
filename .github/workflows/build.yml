@@ -32,13 +32,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          pulls=$(scripts/ci/same-commit.sh)
-          while IFS=$'\t' read -r head base head_repo; do
-              scripts/ci/branch-path.sh "$head" "$base" "$head_repo" "$REPO"
-          done <<<"$pulls"
+      - run: scripts/ci/check-branch-path.sh
         env:
           REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
           HEAD: ${{ github.event.pull_request.head.ref }}
           BASE: ${{ github.event.pull_request.base.ref }}
@@ -86,21 +83,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compare with the last stable release
+      - run: scripts/ci/check-version.sh
         env:
           REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
           HEAD: ${{ github.event.pull_request.head.ref }}
           BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          bases=$(scripts/ci/same-commit.sh | cut -f 2)
-          if ! grep -qx main <<<"$bases"; then
-              echo "Only changes to main need a higher version."
-              exit
-          fi
-          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 \
-              --json tagName --jq '.[].tagName')
-          last=$(sort -V <<<"$tags" | tail -n 1)
-          scripts/ci/version-raised.sh "$(jq -r .version src-tauri/tauri.conf.json)" "${last#v}"

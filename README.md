@@ -131,7 +131,7 @@ scripts/check.sh
 ```
 
 It tests the rules for pull requests, checks formatting, runs Clippy with warnings as errors (the UI for
-WebAssembly, the app for Android) and tests every crate but the app. The app
+WebAssembly, the app for Android) and tests every crate but the app. It needs `jq`. The app
 crate is never built for the desktop, so it needs no webkit2gtk. A new crate
 goes in both `members` and `default-members` in `Cargo.toml`.
 
@@ -176,13 +176,30 @@ any branch → dev → pre-release → main
 ```
 
 `dev` takes any branch, also from a fork. `pre-release` takes only `dev`, and `main`
-only `pre-release`, both of this repository. Rulesets on GitHub enforce this for
-everyone, the owner too: no pushing straight to the three, and no merging until every
-check below passes. Never merge `pre-release` or `main` back into `dev`.
+only `pre-release`, both of this repository. Rulesets on GitHub hold for everyone, the
+owner too: no pushing straight to the three, and no merging until every check below
+passes. The path itself is one of those checks. Never merge `pre-release` or `main`
+back into `dev`.
 
 GitHub keeps checks by commit, so `Branch path` and `Version` look at every open pull
-request with the same commit. If one of them breaks the rules they fail in all: close
-it, and run the failed check again in the others.
+request with the same commit. If another one breaks the rules, they name it: close it,
+and run the failed check again.
+
+**The checks don't stop everything:**
+
+- A pull request can change the workflows and scripts that check it, and so pass.
+- Green checks can come from another pull request with the same commit, when this one
+  started no run of its own. That happens when a fork's run waits for approval, or when
+  the pull request has a merge conflict and later loses it because its base moved.
+
+So before you merge into `pre-release` or `main`, look at:
+
+1. The source: `dev` for `pre-release`, `pre-release` for `main`, and from this
+   repository, not from a fork.
+2. The checks: open the Build and Security runs, and see that they ran for this very
+   pull request, by its number, after its last change.
+3. The changed files: read every change to `.github/workflows`, `scripts/ci`,
+   `deny.toml` and `.gitleaks.toml`.
 
 The checks run on GitHub for each pull request, without the signing key:
 
