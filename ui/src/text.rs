@@ -1,0 +1,1131 @@
+//! All user-facing text.
+
+use chrono::{Datelike, NaiveDate};
+use poker_core::{
+    Cents, CommandError, Correction, ImportError, Level, MAX_BUY_IN, MAX_CHIP_KINDS,
+    MAX_CHIP_VALUE, MAX_CURRENCY_CHARS, MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, MAX_POT,
+    RuleError, format_money,
+};
+
+use crate::state::SaveError;
+
+// Places
+pub const GAMES: &str = "Games";
+pub const TOURNEYS: &str = "Tourneys";
+pub const PLAYERS: &str = "Players";
+pub const SETTINGS: &str = "Settings";
+
+// Shared
+pub const ADD: &str = "Add";
+pub const CANCEL: &str = "Cancel";
+pub const CHANGE: &str = "Change";
+pub const CLOSE: &str = "Close";
+pub const DONE: &str = "Done";
+pub const EDIT: &str = "Edit";
+pub const NAME: &str = "Name";
+pub const SAVE: &str = "Save";
+pub const DELETE: &str = "Delete";
+pub const AMOUNT_BLANK: &str = "Type an amount";
+pub const AMOUNT_UNREADABLE: &str = "Can't read this. Type it like 10,000";
+/// The hint of an amount out of range.
+pub fn amount_up_to(max: &str) -> String {
+    format!("Above zero, {max} at most")
+}
+pub const COUNT_UNREADABLE: &str = "Whole number, 100,000 at most";
+pub const CHOOSE_PLAYER: &str = "Choose a player";
+pub const NONE: &str = "None";
+
+// Something that is no longer there
+pub const NOT_HERE_HELP: &str = "It may have been deleted.";
+pub const GAME_NOT_HERE: &str = "This game isn't here";
+pub const GO_TO_GAMES: &str = "Go to Games";
+pub const TOURNEY_NOT_HERE: &str = "This tourney isn't here";
+pub const GO_TO_TOURNEYS: &str = "Go to Tourneys";
+pub const PLAYER_NOT_HERE: &str = "This player isn't here";
+pub const PLAYER_NOT_HERE_HELP: &str = "They may have been deleted.";
+pub const GO_TO_PLAYERS: &str = "Go to Players";
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Such as `25 Dec`, or `25 Dec 2025` outside `this_year`.
+pub fn day(date: NaiveDate, this_year: i32) -> String {
+    let month = MONTHS[date.month0() as usize];
+    if date.year() == this_year {
+        format!("{} {month}", date.day())
+    } else {
+        format!("{} {month} {}", date.day(), date.year())
+    }
+}
+
+/// A number of chips, with its thousands apart. Money looks the same but for the
+/// symbol.
+fn number(chips: u32) -> String {
+    format_money(Cents::from(chips) * 100, "")
+}
+
+// Games
+pub const NO_GAMES: &str = "No games yet";
+pub const NO_GAMES_HELP: &str = "Start one, and add the people you play with on the way.";
+pub const NEW_GAME: &str = "New game";
+pub const CASH_GAME: &str = "Cash game";
+pub const OPEN: &str = "Open";
+
+pub fn players_open(count: usize) -> String {
+    match count {
+        1 => "1 player, open".into(),
+        _ => format!("{count} players, open"),
+    }
+}
+
+pub fn cash_game_on(day: &str) -> String {
+    format!("{day}, cash game")
+}
+
+// Setting up and editing a cash game
+pub const NEW_CASH_GAME: &str = "New cash game";
+pub const DATE: &str = "Date";
+pub const OPTIONAL_NAME: &str = "Name (optional)";
+pub const NAME_AND_DATE: &str = "Name and date";
+pub const BANK: &str = "Bank";
+pub const BANK_HELP: &str = "Who holds the money and pays at the end. They don't have to play.";
+pub const BANK_MISSING: &str = "Choose who holds the money.";
+pub const WHO_PLAYS: &str = "Who plays";
+pub const NOBODY_TO_PICK: &str = "Nobody to pick yet. Add the first player below.";
+pub const NEW_PLAYER: &str = "New player";
+pub const CHIPS: &str = "Chips";
+pub const CHIPS_UNREADABLE: &str = "Some values need fixing";
+pub const START_GAME: &str = "Start game";
+pub const EDIT_GAME: &str = "Edit game";
+pub const SAVE_CHANGES: &str = "Save changes";
+pub const CHANGES_SAVED: &str = "Changes saved.";
+pub const DELETE_GAME: &str = "Delete game";
+pub const DELETE_GAME_HELP: &str =
+    "Its buy-ins, counts, results and payments are erased. This can't be undone.";
+
+pub fn chips_summary(colors: usize, smallest: &str) -> String {
+    match colors {
+        1 => format!("1 color, worth {smallest}"),
+        _ => format!("{colors} colors, the smallest worth {smallest}"),
+    }
+}
+
+pub fn delete_game(name: &str) -> String {
+    format!("Delete {name}?")
+}
+
+// Cash game
+pub const IN_THE_BANK: &str = "In the bank";
+pub const ADD_MONEY: &str = "Add money";
+pub const COUNT_CHIPS: &str = "Count chips";
+pub const NOBODY_SEATED: &str = "Nobody is playing yet";
+pub const NOBODY_SEATED_HELP: &str = "Add the players first, then the money each one hands over.";
+pub const EVERYONE_SEATED: &str = "Everyone on your list is already in this game.";
+pub const NO_MONEY_IN: &str = "No money in yet";
+pub const CASH_OUT: &str = "Cash out";
+pub const CASH_OUT_HELP: &str = "For someone leaving early: count their chips now.";
+pub const CHANGE_COUNT: &str = "Change count";
+pub const CLEAR_COUNT: &str = "Clear count";
+pub const COUNTED_HELP: &str = "Clear the count to add money or delete a buy-in.";
+pub const CLEAR_COUNT_HELP: &str =
+    "Clear the count to add money. Their chips will have to be counted again at the end.";
+pub const CLEAR_ONLY_HELP: &str = "Their chips will have to be counted again.";
+pub const REMOVE_FROM_GAME: &str = "Remove from game";
+pub const DELETE_BUY_IN: &str = "Delete buy-in";
+
+pub fn is_the_bank(name: &str) -> String {
+    format!("{name} is the bank")
+}
+
+pub fn add_money_for(name: &str) -> String {
+    format!("Add money for {name}")
+}
+
+/// What a player has put in, for a list.
+pub fn put_in(buy_ins: usize, total: &str, counted: Option<&str>) -> String {
+    match (buy_ins, counted) {
+        (0, _) => NO_MONEY_IN.into(),
+        (_, Some(counted)) => format!("{total} in, counted {counted}"),
+        (1, None) => format!("{total} in"),
+        (2, None) => format!("{total} in, 1 rebuy"),
+        (_, None) => format!("{total} in, {} rebuys", buy_ins - 1),
+    }
+}
+
+pub fn already_counted(name: &str) -> String {
+    format!("{name} is already counted")
+}
+
+pub fn clear_count(name: &str) -> String {
+    format!("Clear {name}'s count?")
+}
+
+pub fn delete_amount_from(amount: &str, time: &str) -> String {
+    format!("Delete {amount} from {time}")
+}
+
+pub fn delete_buy_in(amount: &str, name: &str) -> String {
+    format!("Delete {amount} from {name}?")
+}
+
+pub fn delete_buy_in_help(amount: &str, time: &str) -> String {
+    format!("Recorded at {time}. The bank will hold {amount} less.")
+}
+
+// Buy-in
+pub fn adds_money(name: &str) -> String {
+    format!("{name} adds money")
+}
+
+pub fn money_received(currency: &str) -> String {
+    format!("Money received ({currency})")
+}
+
+pub fn not_a_multiple(smallest: &str) -> String {
+    format!("Must be a multiple of {smallest}, the smallest chip.")
+}
+
+pub fn hand_over(amount: &str) -> String {
+    format!("Hand over chips worth {amount}")
+}
+
+pub fn add_amount(amount: &str) -> String {
+    format!("Add {amount}")
+}
+
+// Counting
+pub const COUNT_THE_CHIPS: &str = "Count the chips";
+pub const COUNTED: &str = "Counted";
+pub const NOT_COUNTED: &str = "Not counted";
+pub const SAVE_COUNT: &str = "Save count";
+pub const WHOLE_NUMBERS: &str = "Whole numbers only";
+pub const NOT_FINISHED: &str = "Not finished";
+pub const CAN_CLOSE: &str = "You can close the game.";
+pub const CLOSE_GAME: &str = "Close game";
+
+pub fn is_in_the_bank(amount: &str) -> String {
+    format!("{amount} is in the bank")
+}
+
+pub fn chips_of(name: &str) -> String {
+    format!("{name}'s chips")
+}
+
+pub fn chips_colored(color: &str) -> String {
+    format!("{color} chips")
+}
+
+pub fn player_has(name: &str) -> String {
+    format!("{name} has")
+}
+
+pub fn still_to_count(players: usize, counted: &str) -> String {
+    let players = match players {
+        1 => "1 player".into(),
+        _ => format!("{players} players"),
+    };
+    format!("{players} still to count. {counted} counted so far.")
+}
+
+/// `difference` is the money in the bank minus the value of the chips.
+pub fn difference(difference: Cents, currency: &str) -> String {
+    let amount = format_money(difference.saturating_abs(), currency);
+    if difference > 0 {
+        format!("{amount} missing")
+    } else {
+        format!("{amount} too much")
+    }
+}
+
+pub fn all_match(amount: &str) -> String {
+    format!("All {amount} match")
+}
+
+pub fn counted(amount: &str) -> String {
+    format!("{amount} counted.")
+}
+
+/// Why a game can't be closed yet, next to the figures that show it.
+pub fn cannot_close(error: &RuleError, currency: &str) -> String {
+    match error {
+        RuleError::NoBuyIns => "Nobody has bought in yet.".into(),
+        RuleError::NotEveryoneCounted => "Count everyone before closing.".into(),
+        RuleError::ChipsDoNotMatch { .. } => "Recount before closing.".into(),
+        _ => rule_message(error, currency),
+    }
+}
+
+// Payouts
+pub const NOBODY_TO_PAY: &str = "Nobody to pay";
+pub const EARNINGS_TONIGHT: &str = "Earnings tonight";
+pub const REOPEN_GAME: &str = "Reopen game";
+pub const REOPEN_TITLE: &str = "Reopen this game?";
+pub const REOPEN_HELP: &str = "It leaves the results until you close it again. The app remembers \
+                               the money you marked as sent. If a payout is different after that, \
+                               it says how much more to send, or how much to ask back.";
+pub const SETTLE: &str = "Mark as settled";
+
+pub fn pays_out(bank: &str) -> String {
+    format!("{bank} pays out")
+}
+
+pub fn keeps(bank: &str) -> String {
+    format!("{bank} keeps")
+}
+
+/// Marking a payment as sent, or as not `sent`, failed. The message stays, so it
+/// says what happened and not how things are.
+pub fn payment_not_saved(name: &str, sent: bool) -> String {
+    let marked = if sent { "marked" } else { "unmarked" };
+    format!("{name}'s payment couldn't be {marked} as sent")
+}
+
+pub fn sent(sent: &str, to_send: &str) -> String {
+    format!("{sent} of {to_send} sent")
+}
+
+/// Like `sent`, when some of what was sent is not what the payouts are now. In short
+/// lines, so that a tick that changes an amount doesn't move the rows below.
+pub fn sent_with_corrections(
+    sent: &str,
+    to_send: &str,
+    still_to_send: &str,
+    to_get_back: &str,
+) -> String {
+    format!(
+        "{sent} marked as sent.\nThe payouts are {to_send} in all.\nStill to send: \
+         {still_to_send}.\nTo get back: {to_get_back}."
+    )
+}
+
+/// What to do about money that was `sent` to someone whose payout is another now.
+pub fn correction(correction: Correction, sent: Cents, currency: &str) -> String {
+    let money = |cents| format_money(cents, currency);
+    let sent = money(sent);
+    match correction {
+        Correction::SendMore(more) => {
+            format!("{sent} was marked as sent. Send {} more.", money(more))
+        }
+        Correction::GetBack(less) => {
+            format!("{sent} was marked as sent. Ask for {} back.", money(less))
+        }
+        Correction::ReturnToBank(_) => format!(
+            "{sent} was marked as sent. This player is the bank now, so it goes back to the \
+             bank's money."
+        ),
+    }
+}
+
+pub fn settle_title(name: &str) -> String {
+    format!("Is {name}'s payment settled?")
+}
+
+/// `payout` is what will count as sent.
+pub fn settle_help(correction: Correction, sent: Cents, payout: Cents, currency: &str) -> String {
+    let money = |cents| format_money(cents, currency);
+    let first = match correction {
+        Correction::SendMore(more) => format!("Send {} more first.", money(more)),
+        Correction::GetBack(less) => format!("Get {} back first.", money(less)),
+        Correction::ReturnToBank(all) => {
+            format!("Put {} back in the bank's money first.", money(all))
+        }
+    };
+    let then = if payout > 0 {
+        format!("Then {} counts as sent", money(payout))
+    } else {
+        "Then this player leaves the list".into()
+    };
+    format!(
+        "{first} {then}, and the app forgets that {} was marked as sent before. This can't be \
+         undone.",
+        money(sent)
+    )
+}
+
+/// Money marked as sent to a player of a game that was reopened.
+pub fn already_sent(amount: &str) -> String {
+    format!("{amount} was marked as sent to this player before the game was reopened.")
+}
+
+// Tourneys
+pub const NO_TOURNEYS: &str = "No tourneys yet";
+pub const NO_TOURNEYS_HELP: &str = "A cash tourney adds up the results of several cash games, such as all those of a summer. An \
+     elimination tourney is one event, played until one player is left.";
+pub const CASH_TOURNEYS: &str = "Cash tourneys";
+pub const CASH_GAMES: &str = "Cash games";
+pub const ELIMINATION_TOURNEYS: &str = "Elimination tourneys";
+pub const NEW_TOURNEY: &str = "New tourney";
+pub const NEW_CASH_TOURNEY: &str = "New cash tourney";
+pub const CREATE_TOURNEY: &str = "Create tourney";
+pub const NOBODY_AHEAD: &str = "Nobody is ahead";
+pub const CASH_TOURNEY: &str = "Cash tourney";
+pub const OPTIONAL_CASH_TOURNEY: &str = "Cash tourney (optional)";
+pub const EMPTY_TOURNEY: &str = "No games here yet";
+pub const EMPTY_TOURNEY_HELP: &str = "Add a new cash game, or one you already played.";
+pub const OPEN_GAMES_HELP: &str = "Open games count once they are closed.";
+pub const ADD_A_GAME: &str = "Add a game";
+pub const EXISTING_GAME: &str = "Existing game";
+pub const CHOOSE_GAME: &str = "Choose a game";
+pub const NO_OTHER_GAMES: &str = "There are no other cash games.";
+pub const MOVE_GAME: &str = "Move game";
+pub const EDIT_TOURNEY: &str = "Edit tourney";
+pub const DELETE_TOURNEY: &str = "Delete tourney";
+pub const DELETE_TOURNEY_HELP: &str = "Its leaderboard goes away. Its games are kept.";
+
+pub fn cash_tourney_with(games: usize) -> String {
+    format!("Cash tourney, {}", self::games(games))
+}
+
+pub fn in_cash_tourney(name: &str) -> String {
+    format!("Cash tourney: {name}")
+}
+
+/// When a game was, and the tourney it is in.
+pub fn day_in(day: &str, tourney: &str) -> String {
+    format!("{day}, in {tourney}")
+}
+
+pub fn move_game(name: &str) -> String {
+    format!("Move {name}?")
+}
+
+pub fn move_game_help(from: &str, to: &str) -> String {
+    format!("It is in {from} now. It will count in {to} instead.")
+}
+
+pub fn delete_tourney(name: &str) -> String {
+    format!("Delete {name}?")
+}
+
+// Elimination tourneys in lists
+pub const ELIMINATION_TOURNEY: &str = "Elimination tourney";
+pub const NOT_STARTED: &str = "not started";
+
+pub fn elimination_that_is(progress: &str) -> String {
+    format!("Elimination, {progress}")
+}
+
+pub fn elimination_on(day: &str) -> String {
+    format!("{day}, elimination")
+}
+
+pub fn day_and_progress(day: &str, progress: &str) -> String {
+    format!("{day}, {progress}")
+}
+
+pub fn won(name: &str) -> String {
+    format!("{name} won")
+}
+
+pub fn won_but_open(name: &str) -> String {
+    format!("{name} won, not closed yet")
+}
+
+// Setting up and editing an elimination tourney
+pub const NEW_ELIMINATION: &str = "New elimination tourney";
+pub const BUY_IN: &str = "Buy-in";
+pub const BUY_IN_HELP: &str = "Everyone pays it once, to the bank. There are no rebuys.";
+pub const BUY_IN_CLEARS_TICKS: &str = "Saving a new buy-in clears the paid ticks.";
+pub const STARTING_CHIPS: &str = "Starting chips";
+pub const BLIND_LEVELS: &str = "Blind levels";
+pub const LEVELS_UNREADABLE: &str = "Some levels need fixing";
+pub const MINUTES_FOR_ALL: &str = "Minutes for every level";
+pub const DIFFERENT: &str = "Different";
+pub const SMALL_BLIND: &str = "Small blind";
+pub const BIG_BLIND: &str = "Big blind";
+pub const BIG_BLIND_TOO_LOW: &str = "Below the small blind";
+pub const MINUTES: &str = "Minutes";
+pub const ADD_LEVEL: &str = "Add a level";
+pub const PRIZE_SPLIT: &str = "Prize split";
+pub const DELETE_ELIMINATION_HELP: &str =
+    "Its players, places, prizes and payments are erased. This can't be undone.";
+
+/// Such as `8 levels, 15 minutes each`.
+pub fn levels_summary(levels: &[Level]) -> String {
+    let minutes = levels.iter().map(|level| level.minutes);
+    let shortest = minutes.clone().min().unwrap_or_default();
+    let longest = minutes.max().unwrap_or_default();
+    let count = match levels.len() {
+        1 => "1 level".into(),
+        count => format!("{count} levels"),
+    };
+    match (shortest, longest) {
+        (1, 1) => format!("{count}, 1 minute each"),
+        _ if shortest == longest => format!("{count}, {longest} minutes each"),
+        _ => format!("{count}, {shortest} to {longest} minutes each"),
+    }
+}
+
+pub fn small_blind_of(level: usize) -> String {
+    format!("Level {level} small blind")
+}
+
+pub fn big_blind_of(level: usize) -> String {
+    format!("Level {level} big blind")
+}
+
+pub fn minutes_of(level: usize) -> String {
+    format!("Level {level} minutes")
+}
+
+pub fn remove_level(level: usize) -> String {
+    format!("Remove level {level}")
+}
+
+pub fn whole_number(max: u32) -> String {
+    format!("Whole number from 1 to {}", number(max))
+}
+
+/// Such as `1st`, for a place.
+pub fn place(place: usize) -> String {
+    let ending = match (place % 10, place % 100) {
+        (1, rest) if rest != 11 => "st",
+        (2, rest) if rest != 12 => "nd",
+        (3, rest) if rest != 13 => "rd",
+        _ => "th",
+    };
+    format!("{place}{ending}")
+}
+
+/// The part of the pot for a place.
+pub fn share_of(place: usize) -> String {
+    format!("{} place, %", self::place(place))
+}
+
+pub fn add_place(place: usize) -> String {
+    format!("Add {} place", self::place(place))
+}
+
+pub fn remove_place(place: usize) -> String {
+    format!("Remove {} place", self::place(place))
+}
+
+pub fn split_total(total: u64) -> String {
+    match total {
+        100 => "Total 100%".into(),
+        _ => format!("Total {total}%, but it must be 100%."),
+    }
+}
+
+fn shares(split: &[u8]) -> String {
+    let split: Vec<String> = split.iter().map(u8::to_string).collect();
+    split.join(" / ")
+}
+
+/// Offers another split.
+pub fn use_split(split: &[u8]) -> String {
+    format!("Use {}", shares(split))
+}
+
+fn places_and_people(places: usize, players: usize) -> String {
+    let places = match places {
+        1 => "1 place".into(),
+        _ => format!("{places} places"),
+    };
+    match players {
+        1 => format!("{places}, but only 1 person plays"),
+        _ => format!("{places}, but only {players} people play"),
+    }
+}
+
+pub fn too_many_places(places: usize, players: usize) -> String {
+    format!("This pays {}.", places_and_people(places, players))
+}
+
+// Before an elimination tourney starts
+pub const POT: &str = "Pot";
+pub const WHO_PAID: &str = "Who has paid the bank";
+pub const START_TOURNEY: &str = "Start tourney";
+
+pub fn each_paid(buy_in: &str, paid: usize, players: usize) -> String {
+    format!("{buy_in} each, {paid} of {players} paid")
+}
+
+pub fn start_with_chips(chips: u32) -> String {
+    format!("Everyone starts with {} chips", number(chips))
+}
+
+/// Why a tourney with `places` paid places and `players` players can't start.
+pub fn cannot_start(error: &RuleError, places: usize, players: usize, currency: &str) -> String {
+    match error {
+        RuleError::BadSplit => format!(
+            "The split pays {}. Edit the tourney to add players or remove places.",
+            places_and_people(places, players)
+        ),
+        _ => rule_message(error, currency),
+    }
+}
+
+/// Marking a buy-in as `paid`, or as not paid, failed.
+pub fn buy_in_not_saved(name: &str, paid: bool) -> String {
+    let marked = if paid { "marked" } else { "unmarked" };
+    format!("{name}'s buy-in couldn't be {marked} as paid")
+}
+
+// Elimination tourney in progress
+pub const LAST_LEVEL: &str = "Last level";
+pub const LEVEL_BACK: &str = "Level back";
+pub const LEVEL_FORWARD: &str = "Level forward";
+pub const PAUSED: &str = "Paused";
+pub const PAUSE_TIMER: &str = "Pause timer";
+pub const RESUME_TIMER: &str = "Resume timer";
+pub const KNOCK_OUT: &str = "Knock out";
+pub const UNDO: &str = "Undo";
+
+pub fn bank_and_pot(bank: &str, pot: &str) -> String {
+    format!("{}. Pot {pot}", is_the_bank(bank))
+}
+
+pub fn level(level: usize) -> String {
+    format!("Level {level}")
+}
+
+/// What screen readers say when a level starts.
+pub fn level_starts(number: usize, level: &Level) -> String {
+    format!("Level {number}, blinds {}", blinds(level))
+}
+
+pub fn still_in(still_in: usize, players: usize) -> String {
+    format!("{still_in} of {players} still in")
+}
+
+fn blinds(level: &Level) -> String {
+    format!("{} / {}", number(level.small), number(level.big))
+}
+
+pub fn blinds_now(level: &Level) -> String {
+    format!("Blinds {}", blinds(level))
+}
+
+pub fn blinds_next(level: &Level) -> String {
+    format!("Next {}", blinds(level))
+}
+
+pub fn knock_out(name: &str) -> String {
+    format!("Knock out {name}")
+}
+
+/// The time left as minutes and seconds, such as `08:42`. It counts the second
+/// that has begun, so `00:00` means that the time is up.
+pub fn time_left(remaining_ms: i64) -> String {
+    let seconds = remaining_ms.max(0).saturating_add(999) / 1_000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The most room `time_left` can take in a level of `minutes`.
+pub fn widest_time(minutes: u32) -> &'static str {
+    if minutes < 100 { "00:00" } else { "000:00" }
+}
+
+// Elimination results
+pub const CHANGE_SPLIT: &str = "Change split";
+pub const UNDO_LAST: &str = "Undo last knockout";
+pub const CLOSE_TOURNEY: &str = "Close tourney";
+pub const REOPEN_TOURNEY: &str = "Reopen tourney";
+pub const REOPEN_TOURNEY_TITLE: &str = "Reopen this tourney?";
+pub const REOPEN_TOURNEY_HELP: &str = "It leaves the results until you close it again. The app \
+                                       remembers the prizes you marked as sent. If a prize is \
+                                       different after that, it says how much more to send, or how \
+                                       much to ask back.";
+
+pub fn wins(name: &str) -> String {
+    format!("{name} wins")
+}
+
+pub fn pot_and_split(pot: &str, split: &[u8]) -> String {
+    format!("{pot} pot, split {}", shares(split))
+}
+
+pub fn earnings_after(buy_in: &str) -> String {
+    format!("Earnings after the {buy_in} buy-in")
+}
+
+/// What several people earned alike.
+pub fn each(amount: &str) -> String {
+    format!("{amount} each")
+}
+
+/// Marking a prize as `sent`, or as not sent, failed.
+pub fn prize_not_saved(name: &str, sent: bool) -> String {
+    let marked = if sent { "marked" } else { "unmarked" };
+    format!("{name}'s prize couldn't be {marked} as sent")
+}
+
+// Players
+pub const ALL_TIME: &str = "All-time results";
+pub const NO_PLAYERS: &str = "No players yet";
+pub const NO_PLAYERS_HELP: &str =
+    "Add everyone who plays with you. You will pick from this list for each game.";
+pub const NO_RESULTS: &str = "No results yet";
+pub const FIRST: &str = "1st";
+pub const HIDDEN: &str = "Hidden";
+pub const SHOW_HIDDEN: &str = "Show hidden players";
+pub const CONCEAL_HIDDEN: &str = "Don't show hidden players";
+pub const ADD_PLAYER: &str = "Add player";
+pub const ADD_A_PLAYER: &str = "Add a player";
+pub const SAVE_NAME: &str = "Save name";
+pub const HIDE_PLAYER: &str = "Hide player";
+pub const HIDE_HELP: &str =
+    "Hidden players can't be picked for new games. Their results stay here.";
+pub const UNHIDE_PLAYER: &str = "Unhide player";
+pub const UNHIDE_HELP: &str = "Puts them back on the list to pick from.";
+pub const DELETE_PLAYER: &str = "Delete player";
+pub const DELETE_PLAYER_HELP: &str = "They have not played yet, so no results are lost.";
+
+pub fn leads_with(name: &str) -> String {
+    format!("{name} leads with")
+}
+
+pub fn games(count: usize) -> String {
+    match count {
+        1 => "1 game".into(),
+        _ => format!("{count} games"),
+    }
+}
+
+pub fn player_added(name: &str) -> String {
+    format!("{name} added. Add another, or close.")
+}
+
+pub fn edit_player(name: &str) -> String {
+    format!("Edit {name}")
+}
+
+pub fn delete_player(name: &str) -> String {
+    format!("Delete {name}?")
+}
+
+// One player
+pub const NO_NIGHTS_HELP: &str = "The games they play show up here once they are closed.";
+pub const TOTAL_EARNINGS: &str = "Total earnings";
+pub const GAMES_PLAYED: &str = "Games played";
+pub const TOTAL_IN: &str = "Total in";
+pub const TOTAL_OUT: &str = "Total out";
+pub const BEST_NIGHT: &str = "Best night";
+pub const WORST_NIGHT: &str = "Worst night";
+
+// Settings
+pub const THEME: &str = "Theme";
+pub const THEME_SYSTEM: &str = "As phone";
+pub const THEME_LIGHT: &str = "Light";
+pub const THEME_DARK: &str = "Dark";
+pub const CURRENCY: &str = "Currency symbol";
+pub const USUAL_CHIPS: &str = "Usual chips";
+pub const USUAL_CHIPS_HELP: &str = "What each color is worth. New games start with these.";
+pub const USUAL_BUY_IN: &str = "Usual buy-in";
+pub const SAVE_SETTINGS: &str = "Save settings";
+pub const SETTINGS_SAVED: &str = "Settings saved.";
+pub const UNSAVED: &str = "Not saved yet.";
+
+// Export, import and restore
+pub const YOUR_DATA: &str = "Your data";
+pub const YOUR_DATA_HELP: &str =
+    "It is only on this phone. Export it now and then, and keep the file somewhere else.";
+pub const EXPORT_DATA: &str = "Export data";
+pub const EXPORT_UNSAVED: &str = "Export without your changes?";
+pub const EXPORT_UNSAVED_HELP: &str =
+    "Your changes in Settings aren't saved yet, so they won't be in the file.";
+pub const EXPORT_ANYWAY: &str = "Export anyway";
+pub const EXPORTED: &str = "Data exported";
+pub const EXPORTED_HELP: &str = "Changes you make later won't be in that file.";
+pub const SHARE_FILE: &str = "Share file";
+pub const IMPORT_DATA: &str = "Import data";
+pub const IMPORT_REPLACES: &str =
+    "Everything on this phone will be replaced with what is in the file.";
+pub const IMPORT_INTO_EMPTY: &str = "There are no players or games on this phone yet, so none are \
+                                     lost. The settings come from the file too.";
+/// Goes with `IMPORT_INTO_EMPTY`.
+pub const IMPORT_KEEPS_BACKUP: &str = "The previous data that Settings can restore stays as it is.";
+pub const IMPORT_ERASES_BACKUP: &str = "Only one set of previous data is kept. The one kept now \
+                                        will be gone for good. To save it first, cancel, restore \
+                                        it in Settings, export it, and restore again to come back.";
+pub const IMPORT_MAY_ERASE_BACKUP: &str = "Only one set of previous data is kept. If this phone has \
+                                           one now, it will be gone for good. To check, cancel and \
+                                           tap Restore previous data in Settings.";
+pub const IMPORT_DROPS_EDITS: &str = "Your unsaved changes in Settings will be lost.";
+pub const IN_THE_FILE: &str = "In the file";
+pub const ON_THIS_PHONE: &str = "On this phone";
+pub const LATEST_GAME: &str = "Latest game";
+pub const IMPORT_THIS_FILE: &str = "Import this file";
+pub const REPLACE_TITLE: &str = "Replace everything?";
+pub const REPLACE_HELP: &str = "What is on this phone now, settings too, is replaced with what is \
+                                in the file. The app keeps it as the previous data, and Settings \
+                                can restore it.";
+pub const REPLACE_DATA: &str = "Replace data";
+pub const IMPORTED: &str = "Import finished";
+pub const IMPORTED_HELP: &str = "This phone now has everything from the file.";
+pub const RESTORE_DATA: &str = "Restore previous data";
+pub const RESTORE_TITLE: &str = "Restore previous data?";
+pub const RESTORE_CONFIRM: &str = "Restore";
+pub const PREVIOUS_DATA: &str = "Previous data";
+pub const RESTORE_SWAPS: &str = "The two sets of data change places. What is on this phone now is \
+                                 kept, and you can bring it back the same way.";
+pub const RESTORE_INTO_EMPTY: &str = "There are no players or games on this phone right now, so \
+                                      there is nothing to keep. The settings are replaced too.";
+pub const RESTORE_SETS_ASIDE: &str = "The data that can't be opened is copied to another file on \
+                                      this phone first. The app can't bring it back by itself, so \
+                                      don't uninstall the app if you want it rescued.";
+pub const RESTORED: &str = "Previous data restored";
+pub const RESTORED_HELP: &str = "The data that was here is kept. To bring it back, restore again.";
+pub const RESTORED_OVER_NOTHING: &str = "This phone has that data again.";
+pub const CAN_RESTORE: &str = "This phone also has the data from before the last import or restore. \
+                               You can go back to it.";
+
+// Chips
+pub const ADD_COLOR: &str = "Add a color";
+pub const CHANGE_CHIP: &str = "Change chip";
+pub const REMOVE_CHIP: &str = "Remove chip";
+pub const COLOR: &str = "Color";
+pub const WHITE: &str = "White";
+pub const RED: &str = "Red";
+pub const BLUE: &str = "Blue";
+pub const BLACK: &str = "Black";
+pub const GREEN: &str = "Green";
+pub const YELLOW: &str = "Yellow";
+pub const ORANGE: &str = "Orange";
+pub const PURPLE: &str = "Purple";
+pub const PINK: &str = "Pink";
+pub const BROWN: &str = "Brown";
+
+pub fn chip_value(name: &str) -> String {
+    format!("{name} value")
+}
+
+// Errors
+pub const STOPPED: &str =
+    "This wasn't done, because the change before it couldn't be saved. Try again.";
+pub const DISMISS: &str = "Dismiss message";
+pub const CANNOT_OPEN: &str = "Your data can't be opened";
+
+/// What went wrong and how to fix it.
+pub fn error_message(error: &CommandError, currency: &str) -> String {
+    match error {
+        CommandError::Rule(rule) => rule_message(rule, currency),
+        CommandError::Storage(code) => storage_message(code).into(),
+        CommandError::File(code) => file_message(code).into(),
+        CommandError::Import(error) => import_message(error).into(),
+    }
+}
+
+pub fn save_error(error: &SaveError, currency: &str) -> String {
+    match error {
+        SaveError::Command(error) => error_message(error, currency),
+        SaveError::Stopped => STOPPED.into(),
+    }
+}
+
+fn storage_message(code: &str) -> &'static str {
+    match code {
+        "newer_database" => {
+            "It was saved by a newer version of Poker Tracker. Install the newest version to open \
+             it. Don't uninstall this one first: that would erase the data."
+        }
+        "damaged" => {
+            "The file with your data is damaged. The app has left it as it is. Don't uninstall the \
+             app or clear its data: that would erase what can still be rescued. Ask for help where \
+             you got the app."
+        }
+        "damaged_backup" => {
+            "The previous data can't be read, so it can't be restored. The data on this phone now \
+             was not changed."
+        }
+        "disk_full" => "The phone is full, so this wasn't saved. Free some space and try again.",
+        "no_backup" => "There is no previous data to restore.",
+        "outdated_preview" => {
+            "The data changed after these totals were shown, so nothing was restored. Close this \
+             and try again."
+        }
+        "not_set_aside" => {
+            "The phone couldn't keep a copy of the data that can't be opened, so nothing was \
+             restored. Check that there is free space and try again."
+        }
+        "nothing_to_import" => {
+            "There is no file waiting to be imported. Go back and pick it again."
+        }
+        _ => {
+            "The phone couldn't read or save your data. Check that it has free space, then close \
+             the app and open it again."
+        }
+    }
+}
+
+fn file_message(code: &str) -> &'static str {
+    match code {
+        "too_large" => "That file is larger than 20 MB, so it isn't from this app. Pick another.",
+        "not_text" => "That file isn't from this app. Pick another.",
+        "not_opened" => {
+            "The phone couldn't open that file, so nothing was exported. Try again, or pick \
+             another place."
+        }
+        "not_saved" => {
+            "The file was not saved correctly, so it was removed. Check that there is free space, \
+             then export again or pick another place."
+        }
+        "not_removed" => {
+            "The file was not saved correctly and may be incomplete. Don't rely on it. Delete it, \
+             then export again somewhere else."
+        }
+        "not_checked" => {
+            "The file was saved, but the phone couldn't check it. To be sure, tap Import data, \
+             pick it and compare the totals, then tap Cancel. Or export again somewhere else."
+        }
+        "not_shared" => {
+            "The file can't be shared. It may have been moved or deleted. Export your data again."
+        }
+        _ => "The phone couldn't use that file. Try again, or pick another place.",
+    }
+}
+
+fn import_message(error: &ImportError) -> &'static str {
+    match error {
+        ImportError::NotOurFile => {
+            "That file isn't from this app, or part of it is missing. Nothing was changed. Pick \
+             another, or export it again."
+        }
+        ImportError::NewerVersion { .. } => {
+            "That file is from a newer version of Poker Tracker. Nothing was changed. Install the \
+             newest version on this phone, then import it again."
+        }
+        ImportError::Damaged(_) => {
+            "The data in that file doesn't add up, so it can't be used. Nothing was changed. Pick \
+             another, or export it again."
+        }
+    }
+}
+
+pub fn rule_message(error: &RuleError, currency: &str) -> String {
+    let money = |cents| format_money(cents, currency);
+    match error {
+        RuleError::NotFound => "This is no longer here. Go back and try again.".into(),
+        RuleError::DuplicateId => "This was already saved. Go back to see it.".into(),
+        RuleError::BadName => format!("Type a name of 1 to {MAX_NAME_CHARS} characters."),
+        RuleError::NameTaken => {
+            "Another player, maybe a hidden one, already has that name. Type a different one."
+                .into()
+        }
+        RuleError::PlayerHasHistory => {
+            "This player is part of a game, so they can't be deleted. Hide them instead.".into()
+        }
+        RuleError::BadCurrency => {
+            format!("Type a currency symbol of 1 to {MAX_CURRENCY_CHARS} characters, such as $.")
+        }
+        RuleError::BadAmount => format!(
+            "Check the amounts. Each must be a number like 10,000, from {} to {}.",
+            money(1),
+            money(MAX_BUY_IN)
+        ),
+        RuleError::TooMuchMoney => format!(
+            "That is more money than one game can hold. The most is {}.",
+            money(MAX_POT)
+        ),
+        RuleError::BadDate => "Pick a date with a year from 1 to 9999.".into(),
+        RuleError::NotAChipMultiple => {
+            "The buy-in can't be paid out in chips. Make it a multiple of the smallest chip value."
+                .into()
+        }
+        RuleError::BadChipSet => format!(
+            "Check the chips. You need 1 to {MAX_CHIP_KINDS} colors, each with a name of 1 to \
+             {MAX_NAME_CHARS} characters and a value from {} to {}.",
+            money(1),
+            money(MAX_CHIP_VALUE)
+        ),
+        RuleError::ChipValuesNotMultiples => {
+            "Every chip value must be a multiple of the smallest one. Change the values that are \
+             not."
+                .into()
+        }
+        RuleError::AlreadySeated => "This player is already in the game.".into(),
+        RuleError::GameClosed => "This game is closed. Reopen it to change it.".into(),
+        RuleError::GameOpen => "This game is still open. Close it first.".into(),
+        RuleError::NoBuyIns => "Nobody has bought in yet. Add money for a player first.".into(),
+        RuleError::NotEveryoneCounted => {
+            "Some players are not counted yet. Count everyone's chips first, even those with none."
+                .into()
+        }
+        RuleError::ChipsDoNotMatch { difference } => format!(
+            "{}. Recount the chips before closing.",
+            self::difference(*difference, currency)
+        ),
+        RuleError::AlreadyCounted => {
+            "This player's chips are already counted. Clear the count first.".into()
+        }
+        RuleError::ChipSetLocked => {
+            "Chip values can't change once someone has bought in. Delete the buy-ins first.".into()
+        }
+        RuleError::HasBuyIns => {
+            "This player has bought in. Delete their buy-ins before removing them.".into()
+        }
+        RuleError::HasSentMoney => {
+            "To remove this player, close the game first and mark their payment as settled. Then \
+             reopen it."
+                .into()
+        }
+        RuleError::BadCount => "Type whole numbers of chips, up to 100,000 of each color.".into(),
+        RuleError::NotAPayout => "There is nothing to pay this player.".into(),
+        RuleError::BadLevels => format!(
+            "Check the blinds and starting chips. You need 1 to {MAX_LEVELS} levels of 1 to \
+             {MAX_LEVEL_MINUTES} minutes, with no zeros and no big blind below its small blind."
+        ),
+        RuleError::BadSplit => {
+            "Check the prizes. Each must be above 0%, they must add up to 100%, and there can't be \
+             more of them than players."
+                .into()
+        }
+        RuleError::NotEnoughPlayers => "Add at least two players first.".into(),
+        RuleError::BuyInsNotPaid => "Tick everyone's buy-in as paid before starting.".into(),
+        RuleError::NotInSetup => "This tourney has already started, so this can't change.".into(),
+        RuleError::NotRunning => "This tourney is not running. Start or reopen it first.".into(),
+        RuleError::NotClosed => "Close the tourney first.".into(),
+        RuleError::AlreadyOut => "This player is already out.".into(),
+        RuleError::OnePlayerLeft => {
+            "Only one player is left. Close the tourney, or undo the last knockout.".into()
+        }
+        RuleError::NothingToUndo => "Nobody has been knocked out yet.".into(),
+        RuleError::StillPlaying => {
+            "More than one player is still in. Knock out the others first.".into()
+        }
+        RuleError::BadPaidTick | RuleError::BadTime | RuleError::BadTimer => {
+            "This doesn't match the rest of the data. Go back and try again.".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_give_amounts_in_the_chosen_currency() {
+        let message = |difference| rule_message(&RuleError::ChipsDoNotMatch { difference }, "€");
+        assert!(message(100_000).starts_with("€1,000 missing"));
+        assert!(message(-100_000).starts_with("€1,000 too much"));
+        assert!(rule_message(&RuleError::BadAmount, "€").contains("€0.01 to €10,000,000,000"));
+    }
+
+    #[test]
+    fn a_changed_payout_says_what_was_sent_and_what_to_do() {
+        let row = |change| correction(change, 800_000, "$");
+        assert_eq!(
+            row(Correction::SendMore(100_000)),
+            "$8,000 was marked as sent. Send $1,000 more."
+        );
+        assert_eq!(
+            row(Correction::GetBack(100_000)),
+            "$8,000 was marked as sent. Ask for $1,000 back."
+        );
+        let settle = settle_help(Correction::GetBack(800_000), 800_000, 0, "$");
+        assert!(settle.starts_with("Get $8,000 back first. Then this player leaves the list"));
+        let settle = settle_help(Correction::SendMore(100_000), 800_000, 900_000, "$");
+        assert!(settle.contains("Then $9,000 counts as sent"));
+    }
+
+    #[test]
+    fn a_day_has_its_year_when_it_is_another_one() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        assert_eq!(day(date, 2026), "25 Dec");
+        assert_eq!(day(date, 2027), "25 Dec 2026");
+    }
+
+    #[test]
+    fn the_time_left_is_up_only_at_zero() {
+        for (ms, shown) in [
+            (15 * 60_000, "15:00"),
+            (15 * 60_000 - 1, "15:00"),
+            (522_000, "08:42"),
+            (1, "00:01"),
+            (0, "00:00"),
+            (-5, "00:00"),
+            (600 * 60_000, "600:00"),
+        ] {
+            assert_eq!(time_left(ms), shown);
+        }
+    }
+
+    #[test]
+    fn places_have_their_endings() {
+        let places = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(place);
+        assert_eq!(
+            places,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd",
+                "101st", "111th"
+            ]
+        );
+    }
+
+    #[test]
+    fn levels_are_summed_up() {
+        let level = |minutes| Level {
+            small: 25,
+            big: 1_000,
+            minutes,
+        };
+        let summary = |minutes: &[u32]| {
+            levels_summary(&minutes.iter().copied().map(level).collect::<Vec<_>>())
+        };
+        assert_eq!(summary(&[15, 15]), "2 levels, 15 minutes each");
+        assert_eq!(summary(&[20, 15, 30]), "3 levels, 15 to 30 minutes each");
+        assert_eq!(summary(&[1]), "1 level, 1 minute each");
+        assert_eq!(blinds_now(&level(1)), "Blinds 25 / 1,000");
+    }
+
+    #[test]
+    fn what_a_player_put_in() {
+        assert_eq!(put_in(0, "$0", None), NO_MONEY_IN);
+        assert_eq!(put_in(1, "$10", None), "$10 in");
+        assert_eq!(put_in(2, "$20", None), "$20 in, 1 rebuy");
+        assert_eq!(put_in(3, "$30", None), "$30 in, 2 rebuys");
+        assert_eq!(put_in(3, "$30", Some("$0")), "$30 in, counted $0");
+    }
+
+    #[test]
+    fn files_that_cannot_be_used_have_their_own_messages() {
+        let files = [
+            "too_large",
+            "not_text",
+            "not_opened",
+            "not_saved",
+            "not_removed",
+            "not_checked",
+            "not_shared",
+            "failed",
+        ]
+        .map(|code| CommandError::File(code.into()));
+        let imports = [
+            ImportError::NotOurFile,
+            ImportError::NewerVersion { found: 2 },
+            ImportError::Damaged(RuleError::NameTaken),
+        ]
+        .map(CommandError::Import);
+        let messages: Vec<_> = files
+            .iter()
+            .chain(&imports)
+            .map(|error| error_message(error, "$"))
+            .collect();
+        for (at, message) in messages.iter().enumerate() {
+            assert!(!messages[at + 1..].contains(message), "{message}");
+        }
+    }
+
+    #[test]
+    fn storage_codes_have_their_own_messages() {
+        let codes = [
+            "newer_database",
+            "damaged",
+            "damaged_backup",
+            "disk_full",
+            "no_backup",
+            "outdated_preview",
+            "not_set_aside",
+            "nothing_to_import",
+            "storage",
+        ];
+        for (i, code) in codes.iter().enumerate() {
+            for other in &codes[i + 1..] {
+                assert_ne!(storage_message(code), storage_message(other));
+            }
+        }
+        assert_eq!(storage_message("unexpected"), storage_message("storage"));
+    }
+}

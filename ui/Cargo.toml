@@ -1,0 +1,35 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+chrono = { version = "0.4", default-features = false }
+futures-channel = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+leptos_router = "0.8"
+poker-core = { path = "../crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+uuid = { version = "1", features = ["v4", "js"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "GainNode",
+    "History",
+    "HtmlDialogElement",
+    "HtmlSelectElement",
+    "NodeList",
+    "OscillatorNode",
+    "OscillatorType",
+    "Performance",
+    "ResizeObserver",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+] }

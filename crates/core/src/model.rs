@@ -1,0 +1,183 @@
+use std::ops::RangeInclusive;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+/// Money in whole cents.
+pub type Cents = i64;
+pub type Id = uuid::Uuid;
+
+/// Longest player or chip name, in characters. The shortest is 1.
+pub const MAX_NAME_CHARS: usize = 30;
+/// Longest currency symbol, in characters. The shortest is 1.
+pub const MAX_CURRENCY_CHARS: usize = 5;
+/// Most chip colors in a chip set. The fewest is 1.
+pub const MAX_CHIP_KINDS: usize = 20;
+/// Highest value of one chip. The lowest is 1 cent.
+pub const MAX_CHIP_VALUE: Cents = 10_000_000_000;
+/// Most chips of one color in a count.
+pub const MAX_CHIP_COUNT: u32 = 100_000;
+/// Largest buy-in. The smallest is 1 cent.
+pub const MAX_BUY_IN: Cents = 1_000_000_000_000;
+/// Most money in one cash game or elimination tourney. No payout can be larger,
+/// so every stored amount stays below 2^53, the limit of the page's numbers.
+pub const MAX_POT: Cents = 1_000_000_000_000_000;
+/// The latest time stored, the last millisecond of the year 9999 in UTC. The
+/// earliest is 0. The page can show no more of them, nor of the dates.
+pub const MAX_TIME_MS: i64 = 253_402_300_799_999;
+/// The years a date can be in. They are the ones written with four digits.
+pub const YEARS: RangeInclusive<i32> = 1..=9999;
+/// Starting chips of a new elimination tourney.
+pub const DEFAULT_STARTING_CHIPS: u32 = 5_000;
+/// Most starting chips. The fewest is 1.
+pub const MAX_STARTING_CHIPS: u32 = 1_000_000_000;
+/// Most blind levels. The fewest is 1.
+pub const MAX_LEVELS: usize = 50;
+/// Longest blind level, in minutes. The shortest is 1.
+pub const MAX_LEVEL_MINUTES: u32 = 600;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppData {
+    pub players: Vec<Player>,
+    pub cash_games: Vec<CashGame>,
+    pub cash_tourneys: Vec<CashTourney>,
+    pub eliminations: Vec<Elimination>,
+    pub settings: Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    pub id: Id,
+    pub name: String,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChipKind {
+    pub name: String,
+    /// `#rrggbb`
+    pub color: String,
+    pub value: Cents,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub currency: String,
+    pub theme: Theme,
+    pub chip_set: Vec<ChipKind>,
+    pub usual_buy_in: Cents,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let chip = |name: &str, color: &str, value| ChipKind {
+            name: name.to_string(),
+            color: color.to_string(),
+            value,
+        };
+        Self {
+            currency: "$".to_string(),
+            theme: Theme::System,
+            chip_set: vec![
+                chip("White", "#d9d9d9", 10_000),
+                chip("Red", "#ff2d4d", 50_000),
+                chip("Blue", "#1560ff", 100_000),
+                chip("Black", "#222222", 500_000),
+            ],
+            usual_buy_in: 1_000_000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CashGame {
+    pub id: Id,
+    pub date: NaiveDate,
+    pub name: Option<String>,
+    pub bank: Id,
+    pub tourney: Option<Id>,
+    pub chip_set: Vec<ChipKind>,
+    pub usual_buy_in: Cents,
+    pub seats: Vec<Seat>,
+    pub closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Seat {
+    pub player: Id,
+    pub buy_ins: Vec<BuyIn>,
+    /// Chips of each color, in the order of the game's `chip_set`. `None` means
+    /// not counted yet.
+    pub count: Option<Vec<u32>>,
+    /// What was marked as sent to the player in all, above zero. It is ticked if
+    /// that is the payout. If the payout changed since, it stays as it was until
+    /// it is settled.
+    pub paid: Option<Cents>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BuyIn {
+    pub id: Id,
+    pub amount: Cents,
+    pub at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CashTourney {
+    pub id: Id,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Elimination {
+    pub id: Id,
+    pub date: NaiveDate,
+    pub name: String,
+    pub bank: Id,
+    pub entrants: Vec<Entrant>,
+    pub buy_in: Cents,
+    pub starting_chips: u32,
+    pub levels: Vec<Level>,
+    /// Percentage of the pot for each paid place, first place first.
+    pub split: Vec<u8>,
+    pub stage: Stage,
+    pub timer: Timer,
+    /// First out first.
+    pub knocked_out: Vec<Id>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entrant {
+    pub player: Id,
+    pub buy_in_paid: bool,
+    /// What was marked as sent, like `Seat::paid`.
+    pub prize_paid: Option<Cents>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Level {
+    pub small: u32,
+    pub big: u32,
+    pub minutes: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Stage {
+    Setup,
+    Running,
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Timer {
+    pub level: usize,
+    pub elapsed_ms: i64,
+    pub running_since: Option<i64>,
+}

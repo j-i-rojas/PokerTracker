@@ -1,0 +1,1045 @@
+/* The look comes from docs/superpowers/specs/mockups/poker-screens.html. */
+
+@font-face {
+  font-family: Archivo;
+  src: url("/fonts/Archivo.woff2") format("woff2");
+  font-weight: 400 900;
+  font-stretch: 100% 125%;
+}
+
+/* Colors ------------------------------------------------------------------ */
+
+:root {
+  color-scheme: light;
+  --line: #000;
+  --card: #fff;
+  --fg: #000;
+  --dim: #e3e3e3;
+  --focus: #0019b0;
+  --cash: #19b36b;
+  --elimination: #ff6b3d;
+  --board: #7cc4ff;
+  --cash-shadow: #000;
+  --elimination-shadow: #000;
+  --board-shadow: #000;
+
+  /* The same in both themes, always under black text. */
+  --yellow: #ffd60a;
+  --pink: #ff9ed2;
+  --green: #b8f5c9;
+  --red: #ffd0d0;
+}
+
+/* The dark colors appear twice: for phones set to dark, and for people who
+   chose dark in Settings. Keep both the same. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --line: #f5f5f5;
+    --card: #151515;
+    --fg: #fff;
+    --dim: #333;
+    --focus: #7cc4ff;
+    --cash: #04351f;
+    --elimination: #4d1507;
+    --board: #0a2a52;
+    --cash-shadow: #19b36b;
+    --elimination-shadow: #ff6b3d;
+    --board-shadow: #7cc4ff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --line: #f5f5f5;
+  --card: #151515;
+  --fg: #fff;
+  --dim: #333;
+  --focus: #7cc4ff;
+  --cash: #04351f;
+  --elimination: #4d1507;
+  --board: #0a2a52;
+  --cash-shadow: #19b36b;
+  --elimination-shadow: #ff6b3d;
+  --board-shadow: #7cc4ff;
+}
+
+.cash {
+  --ground: var(--cash);
+  --shadow: var(--cash-shadow);
+}
+.elimination {
+  --ground: var(--elimination);
+  --shadow: var(--elimination-shadow);
+}
+.board {
+  --ground: var(--board);
+  --shadow: var(--board-shadow);
+}
+
+/* Page -------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--cash);
+  color: var(--fg);
+  font-family: Archivo, system-ui, sans-serif;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1,
+.sheet h2 {
+  font-size: 27px;
+  line-height: 1.05;
+  font-weight: 900;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+}
+h1.long,
+.sheet h2.long {
+  font-size: 20px;
+}
+h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+b {
+  font-weight: 800;
+}
+small {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* In `index.html`, for when the app doesn't start. Old browsers must understand
+   this part, so it uses no recent CSS. The delay is for slow phones, where a
+   normal start takes seconds. */
+#not-started {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  padding: 16px;
+  border: 3px solid #000;
+  border-color: var(--line);
+  background: #fff;
+  background: var(--card);
+  color: #000;
+  color: var(--fg);
+  visibility: hidden;
+  animation: not-started 1ms 15s forwards;
+}
+#not-started.shown {
+  visibility: visible;
+}
+#not-started p {
+  margin-top: 12px;
+}
+@keyframes not-started {
+  to {
+    visibility: visible;
+  }
+}
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app > .screen {
+  flex: 1;
+  min-height: 0;
+}
+
+.screen {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+}
+.screen > main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px;
+  /* Keeps a focused field out from under the actions. */
+  scroll-padding: 20px 0 110px;
+}
+.screen > main > * {
+  flex: none;
+}
+.sub {
+  font-weight: 600;
+  margin-top: 5px;
+}
+
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.top > button {
+  flex: none;
+}
+.figure .big {
+  margin-top: 4px;
+}
+a.card .big {
+  margin-top: 12px;
+}
+.figure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.help {
+  font-size: 14px;
+  font-weight: 500;
+}
+hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 3px solid var(--line);
+}
+
+.fields {
+  display: grid;
+  gap: 14px;
+}
+.progress {
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+/* The page's main buttons, always in view at its bottom. */
+.actions {
+  display: grid;
+  gap: 12px;
+}
+.actions > .status {
+  font-weight: 600;
+}
+.actions > .status:empty {
+  display: none;
+}
+.actions > .buttons {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 4px 4px 0;
+}
+.screen > main > .actions {
+  position: sticky;
+  bottom: -20px;
+  margin: auto -16px -20px;
+  padding: 10px 16px 12px;
+  background: var(--ground);
+}
+
+nav {
+  flex: none;
+  display: grid;
+  /* Equal, unless large text makes a name need more. */
+  grid-template-columns: repeat(4, minmax(min-content, 1fr));
+  overflow-wrap: normal;
+  background: var(--card);
+  border-top: 3px solid var(--line);
+}
+nav a {
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+nav a[aria-current="page"] {
+  background: var(--line);
+  color: var(--card);
+}
+nav a:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -6px;
+}
+
+/* Little height, as with the keyboard open: the actions scroll with the rest
+   instead of covering it. This must not depend on which field has the focus. A
+   tap on a button takes the focus away first, and the button would move from
+   under the finger. */
+@media (max-height: 600px) {
+  .screen > main > .actions {
+    position: static;
+  }
+}
+/* A phone on its side with the keyboard open. */
+@media (max-height: 240px) {
+  nav {
+    display: none;
+  }
+}
+
+/* Cards and rows ---------------------------------------------------------- */
+
+.card {
+  background: var(--card);
+  border: 3px solid var(--line);
+  box-shadow: 5px 5px 0 var(--shadow);
+}
+.card.pad {
+  padding: 12px;
+}
+.yellow,
+.pink,
+.green {
+  color: #000;
+}
+.yellow {
+  background: var(--yellow);
+}
+.pink {
+  background: var(--pink);
+}
+.green {
+  background: var(--green);
+}
+.big {
+  font-size: 30px;
+  font-weight: 900;
+  font-stretch: 120%;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.big.long {
+  font-size: 19px;
+  font-stretch: 100%;
+}
+
+a.card,
+a.row {
+  color: var(--fg);
+  text-decoration: none;
+}
+a.card {
+  display: block;
+}
+a.card.yellow {
+  color: #000;
+}
+a.card .sub {
+  display: block;
+}
+a.card > .leader {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 54px;
+  padding: 6px 12px;
+  border-bottom: 3px solid var(--line);
+  /* Holds what is laid over it. */
+  position: relative;
+  isolation: isolate;
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.row.dimmed {
+  background: var(--dim);
+}
+.row.dimmed b {
+  text-decoration: line-through;
+}
+/* When there is no room for both, the end goes below, still at the right. */
+.row > .start {
+  flex: 1 1 128px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.row.placed > .start {
+  flex-basis: 168px;
+}
+.row > .end {
+  margin-left: auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.place {
+  flex: none;
+  min-width: 24px;
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.amount {
+  padding: 4px 7px;
+  font-weight: 800;
+  background: var(--dim);
+}
+.amount.up {
+  color: #000;
+  background: var(--green);
+}
+.amount.down {
+  color: #000;
+  background: var(--red);
+}
+
+.tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 2px solid currentcolor;
+  font-weight: 700;
+}
+
+.note {
+  border: 3px solid var(--line);
+  padding: 12px;
+  font-weight: 700;
+}
+
+/* Ticks that were not saved, above the screen or at the top of a sheet. The
+   rest gets less room, so nothing is covered. */
+.app-notice {
+  flex: none;
+}
+.app-notice.covered > .notice > * {
+  visibility: hidden;
+}
+/* Too little to see, but enough to have the actions put in place again. */
+.app-notice.nudge + .screen > main > .actions {
+  bottom: -20.02px;
+}
+.notice {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  --height: 40vh;
+  max-height: var(--height);
+  padding: 8px 16px 10px;
+  border-bottom: 3px solid var(--line);
+  font-size: 14px;
+  font-weight: 500;
+}
+/* With the keyboard open: leaves room for a sheet's field and its button. */
+@media (max-height: 600px) {
+  .notice {
+    --height: max(72px, 19vh);
+  }
+}
+.notice > .lines {
+  flex: 1;
+  min-width: 0;
+  /* Even with many, the rest of the page can be used. */
+  max-height: calc(var(--height) - 21px);
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+.notice > button {
+  flex: none;
+  font-size: 24px;
+  line-height: 1;
+}
+
+/* What is in the file and on the phone, side by side. */
+.compare {
+  width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+.compare th,
+.compare td {
+  padding: 10px 0 10px 12px;
+  border-bottom: 3px solid var(--line);
+  font-weight: 600;
+  text-align: left;
+}
+.compare tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.compare thead th {
+  font-size: 13px;
+  font-weight: 700;
+}
+.compare tr > :last-child {
+  padding-right: 12px;
+}
+.compare thead th + th,
+.compare td {
+  width: 28%;
+  text-align: right;
+}
+.compare td {
+  font-weight: 800;
+}
+
+/* Buttons ----------------------------------------------------------------- */
+
+button {
+  min-height: 48px;
+  padding: 4px 10px;
+  border: 3px solid var(--line);
+  border-radius: 0;
+  background: var(--yellow);
+  box-shadow: 4px 4px 0 var(--shadow);
+  color: #000;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+}
+button.plain {
+  background: var(--card);
+  color: var(--fg);
+}
+button.danger {
+  background: var(--pink);
+}
+button.small {
+  min-width: 48px;
+  box-shadow: 2px 2px 0 var(--shadow);
+}
+button:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+button.small:active {
+  transform: translate(2px, 2px);
+}
+button:disabled {
+  background: #d6d6d6;
+  color: #444;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Fields ------------------------------------------------------------------ */
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.field > label {
+  font-weight: 600;
+}
+input,
+select {
+  width: 100%;
+  min-height: 48px;
+  /* Room for the focus ring, and for the hint below an amount. */
+  scroll-margin: 8px 0 32px;
+  padding: 0 10px;
+  border: 3px solid var(--line);
+  border-radius: 0;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 800;
+}
+.money > input {
+  text-align: right;
+}
+input::selection {
+  background: var(--yellow);
+  color: #000;
+}
+.count > input {
+  text-align: right;
+}
+.hint {
+  font-size: 13px;
+  font-weight: 600;
+}
+.hint:empty {
+  display: none;
+}
+.hint.bad {
+  justify-self: start;
+  padding: 2px 6px;
+  color: #000;
+  background: var(--pink);
+}
+.money > .hint {
+  text-align: right;
+}
+.money > .hint.bad {
+  justify-self: end;
+}
+.row .money {
+  width: 132px;
+  gap: 2px;
+}
+.row .count {
+  width: 112px;
+  gap: 2px;
+}
+.sheet .money > input {
+  min-height: 70px;
+  font-size: 34px;
+  font-weight: 900;
+}
+.sheet .money > input.long {
+  font-size: 22px;
+}
+.sheet .money > .hint {
+  font-size: 16px;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Shortcuts for the amount above them. */
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-right: 2px;
+}
+/* Long amounts take another line rather than being split. */
+.quick > button {
+  flex: 1 1 84px;
+  min-width: max-content;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.hand-over {
+  min-height: 1.2em;
+  font-weight: 600;
+}
+
+/* A row to tick. */
+.tick {
+  cursor: pointer;
+}
+.tick input {
+  flex: none;
+  appearance: none;
+  width: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.tick input:checked {
+  background: var(--yellow);
+  color: #000;
+}
+.tick input:checked::before {
+  content: "✓";
+  font-weight: 900;
+  line-height: 1;
+}
+
+/* One choice of a few, side by side. The radio covers its label, unseen but for
+   the focus ring. */
+.choices {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.choices > label {
+  position: relative;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  font-weight: 800;
+  text-align: center;
+}
+.choices > label + label {
+  border-left: 3px solid var(--line);
+}
+.choices > label.chosen {
+  background: var(--yellow);
+  color: #000;
+}
+.choices input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.choices input:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -6px;
+}
+.choices.colors {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.choices.colors > label {
+  min-height: 54px;
+  border: 3px solid transparent;
+}
+.choices.colors > label.chosen {
+  border-color: var(--line);
+}
+.choices.colors input:focus-visible {
+  outline-color: var(--focus);
+  outline-offset: 4px;
+}
+
+/* Chips ------------------------------------------------------------------- */
+
+.chip {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--line);
+  border-radius: 50%;
+  background: repeating-conic-gradient(#fff 0 20deg, var(--chip) 20deg 60deg);
+}
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: var(--chip);
+}
+.chip.labeled {
+  width: 66px;
+  height: 66px;
+}
+.chip.labeled::after {
+  content: none;
+}
+.chip > span {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 3px solid #000;
+  border-radius: 50%;
+  background: #fff;
+  color: #000;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+/* A few chips, each over the one before. */
+.stack {
+  flex: none;
+  display: flex;
+}
+.stack > .chip + .chip {
+  margin-left: -22px;
+}
+
+/* Part of a row that opens something. */
+.open {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+}
+a.open {
+  text-decoration: none;
+}
+/* The link takes the whole row, but for the row's buttons. */
+a.open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.row > .end > button {
+  position: relative;
+  z-index: 1;
+}
+button.open {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+}
+button.open small {
+  text-decoration: underline;
+}
+
+/* Elimination tourneys ---------------------------------------------------- */
+
+/* An open one, among cards of any section. */
+.card.hot {
+  background: var(--elimination);
+}
+
+/* Two texts, one at each end. */
+.ends {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+/* Two buttons of the same width, or one below the other if a word of theirs
+   doesn't fit. */
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-right: 4px;
+  overflow-wrap: normal;
+}
+.pair > button {
+  flex: 1 1 0;
+  min-width: min-content;
+}
+
+/* Its size is set by `blind_timer.rs`. */
+.clock {
+  position: relative;
+  overflow: hidden;
+  margin: 6px 0;
+  font-weight: 900;
+  font-stretch: 115%;
+  line-height: 0.95;
+  white-space: nowrap;
+}
+/* Not on the clock: the sample would get the spacing for the clock's size. */
+.clock > span {
+  letter-spacing: -0.04em;
+}
+.clock > .sample {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+}
+.blinds {
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+/* All the texts that can be in one place, over each other, so that the largest
+   sets its size. Only one is seen. */
+.reserved {
+  display: inline-grid;
+}
+.reserved > span {
+  grid-area: 1 / 1;
+}
+.unused {
+  visibility: hidden;
+}
+.unused::before {
+  content: attr(data-text);
+}
+/* In its corner also when it needs a line of its own. */
+.timer > .ends > :last-child {
+  margin-left: auto;
+  text-align: right;
+}
+/* The time stays in sight over a long list, at the very top: what is above it
+   would show between the two. */
+.table > .timer {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+}
+/* A phone on its side: the players go beside the clock, with the main button in
+   view under them. */
+@media (max-height: 600px) and (orientation: landscape) {
+  .table {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 18px;
+  }
+  .screen > main > .table + .actions {
+    position: sticky;
+    margin-left: calc(50% + 9px);
+    padding-left: 0;
+  }
+}
+
+.prizes > .row.yellow {
+  min-height: 78px;
+}
+.prizes > .row.yellow b {
+  font-size: 22px;
+}
+
+/* Blind levels, each with its three fields. */
+.level {
+  padding: 8px 12px 12px;
+  border-bottom: 3px solid var(--line);
+}
+.level:last-child {
+  border-bottom: 0;
+}
+.level > .numbers {
+  margin-top: 4px;
+  display: grid;
+  grid-template-columns: 3fr 3fr 2fr;
+  gap: 8px;
+}
+.level .field {
+  align-content: start;
+  gap: 4px;
+}
+.level .field > label {
+  font-size: 13px;
+}
+.number > input {
+  text-align: right;
+}
+.level input {
+  padding: 0 5px;
+}
+.row .number {
+  width: 84px;
+  gap: 2px;
+}
+.total {
+  width: fit-content;
+  font-weight: 700;
+}
+.total.bad {
+  padding: 2px 6px;
+  color: #000;
+  background: var(--pink);
+}
+.split-notes {
+  display: grid;
+  gap: 6px;
+}
+
+/* Sheets ------------------------------------------------------------------ */
+
+.sheet {
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 3px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+}
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.sheet > .notice {
+  order: -1;
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+.sheet > form {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px 18px 18px 16px;
+}
+.sheet header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sheet h2 {
+  align-self: center;
+}
+.sheet h2:focus {
+  outline: none;
+}
+.sheet header button {
+  flex: none;
+  font-size: 24px;
+  line-height: 1;
+}
+
+/* Motion ------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: no-preference) {
+  button {
+    transition:
+      transform 60ms,
+      box-shadow 60ms;
+  }
+  .sheet {
+    animation: rise 140ms ease-out;
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(32px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active,
+  button.small:active {
+    transform: none;
+  }
+}

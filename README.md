@@ -1,0 +1,241 @@
+# Poker Tracker
+
+An offline Android app that records cash poker nights and elimination tourneys.
+Rust, Tauri 2 and Leptos. Design and plan are in `docs/superpowers/`.
+
+To install the app on a phone, see [For players](#for-players). The rest is for
+whoever builds it.
+
+## For players
+
+You need the file `poker-tracker.apk`, Android 7 or newer, and version 96 or newer
+of Android System WebView, the part of Android that shows the app. Only Android 16
+has been tested, on an emulator with WebView 133. The app works without internet,
+and your data stays on your phone.
+
+**Who needs it.** Only the host: one person records the game for everyone. Two
+people's histories can't be combined, because importing a file replaces what the
+phone has. So agree on one record keeper, and if that changes, move the data as
+described below.
+
+**Install.** Open the file on the phone. Android warns about apps from outside
+the Play Store: follow its link to Settings, allow the app you opened the file
+with (such as Files or your browser) to install unknown apps, and go back.
+Play Protect may also say that it doesn't know the developer. Only go on if you
+got the file from someone you trust. Afterwards you can turn that permission off
+again.
+
+**Update.** Open the new file the same way and choose Update. Your data stays.
+**Don't uninstall the app first: that erases your data.** If Android says that the
+app was not installed, the file is older than your version or is not from the same
+source. Leave the app as it is, and ask whoever gave you the file.
+
+**If it says "Poker Tracker couldn't start",** or the screen stays empty for more
+than 15 seconds, don't uninstall it: your data is still there. In the Play Store,
+update Android System WebView and Chrome. Then close the app and open it again. If
+that doesn't help, ask whoever gave you the file.
+
+**Keep a copy of your data.** It is only on your phone. Now and then, open
+Settings, tap Export data, and then Share file to send it somewhere else.
+
+**Move to another phone.**
+
+1. On the old phone, open Settings, tap Export data, and save the file.
+2. Tap Share file and send it to the new phone.
+3. Install the app on the new phone.
+4. There, open Settings, tap Import data, pick the file, check what is in it, and
+   tap Import this file. It replaces whatever that phone had in the app.
+5. Check your games on the new phone before you remove anything from the old one.
+   From then on, record on one phone only.
+
+**Imported the wrong file?** The app keeps what the phone had before as the previous
+data. In Settings, tap Restore previous data: the two change places, and you can
+change them back the same way. Only one set is kept, so the next import replaces it,
+and the app warns you first. An app without players and games has nothing to keep.
+The previous data is on the phone too: it is no substitute for an exported file.
+
+## Setup (Linux)
+
+Rust comes from [rustup](https://rustup.rs); `rust-toolchain.toml` picks the
+version and targets.
+
+```sh
+cargo install --locked trunk@0.22.3 tauri-cli@2.13.1
+```
+
+You also need JDK 21 and the Android SDK, with Google's
+[command-line tools](https://developer.android.com/studio#command-line-tools-only)
+in `$ANDROID_HOME/cmdline-tools/latest`:
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+    "platform-tools" "emulator" "ndk;29.0.14206865" \
+    "system-images;android-36;google_apis_playstore;x86_64"
+```
+
+This downloads about 3 GB and accepts the SDK license without asking. Newer
+command-line tools call `sdkmanager` deprecated, but it works. Gradle downloads
+the SDK platform and build tools it needs on the first build.
+
+### Environment
+
+The build needs these variables:
+
+```sh
+export ANDROID_HOME="$HOME/Android/Sdk"
+export NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+export JAVA_HOME="/usr/lib/jvm/<your JDK 21>"
+```
+
+`. scripts/env.sh` sets whichever of them are unset, finding the JDK from the
+`java` on your `PATH`. The commands below assume you ran it.
+
+### Emulator
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n poker_beta \
+    -k "system-images;android-36;google_apis_playstore;x86_64" -d pixel_6
+```
+
+## Run on the emulator
+
+```sh
+"$ANDROID_HOME/emulator/emulator" -avd poker_beta &
+# No display: add -no-window -no-audio -gpu swiftshader_indirect
+
+"$ANDROID_HOME/platform-tools/adb" wait-for-device
+cargo tauri android build --debug --apk --target x86_64
+"$ANDROID_HOME/platform-tools/adb" install -r \
+    src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+"$ANDROID_HOME/platform-tools/adb" shell am start -n io.pokertracker.mobile/.MainActivity
+```
+
+`wait-for-device` returns before Android has finished booting; if the install
+fails, wait until `adb shell getprop sys.boot_completed` prints `1`.
+
+Screenshot: `adb exec-out screencap -p > screen.png`.
+
+## Checks
+
+Run before every commit:
+
+```sh
+scripts/check.sh
+```
+
+It checks formatting, runs Clippy with warnings as errors (the UI for
+WebAssembly, the app for Android) and tests every crate but the app. The app
+crate is never built for the desktop, so it needs no webkit2gtk. A new crate
+goes in both `members` and `default-members` in `Cargo.toml`.
+
+### End-to-end tests
+
+These drive the debug build on the `poker_beta` emulator, through the page
+inside the app. They need Node 20 or newer and no browser.
+
+```sh
+(cd e2e && npm ci)   # once
+```
+
+Start the emulator, build and install the app as above, then run the scripts:
+
+```sh
+node e2e/full-night.mjs    # a whole night, then the app is uninstalled and the data imported
+node e2e/start.mjs    # also what shows when the app can't start
+node e2e/players.mjs
+node e2e/cash.mjs
+node e2e/tourneys.mjs
+node e2e/elimination.mjs    # takes minutes: it leaves a clock running for 70 seconds
+node e2e/transfer.mjs    # uses Android's file pickers and its Downloads folder
+node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
+```
+
+Each ends with `passed`, or fails at the step that went wrong or as soon as the
+page throws an error. They **erase the app's data** first, so they refuse any
+device but that emulator.
+
+"Connecting to the app's page again" is harmless: now and then the first try gets
+no answer.
+
+If a build can't find an icon or another resource that is there, delete
+`src-tauri/gen/android/app/build` and build again.
+
+## Release
+
+Friends get release builds only, never debug builds. The two are signed with
+different keys, so one can't replace the other: Android makes you uninstall first,
+and that erases the data. For the same reason, don't put a debug build on a phone
+with real history.
+
+1. Raise `version` in `src-tauri/tauri.conf.json`, such as from 0.1.0 to 0.1.1.
+   Android compares a number made from it (0.1.1 is 1001, and 1.2.3 is 1002003),
+   and refuses to install one lower than the phone has. So never go back, and keep
+   the last two parts under 1000.
+2. Run `scripts/check.sh` and the end-to-end tests.
+3. Commit the new version, with everything else that goes in the release.
+4. Run `scripts/release.sh`. It needs Python 3, and refuses to start with uncommitted
+   changes. It builds the APK for all phones, checks it, and prints its path, version,
+   SHA-256 and commit. If a check fails, it leaves no APK. It checks that:
+
+   - it has the version of `tauri.conf.json`;
+   - it is signed with the certificate that has this SHA-256 digest, because phones
+     that have the app refuse any other:
+
+     ```
+     b85d914ffff500a487419794e40f594c63746195bca008337ab8a9dcd4973e64
+     ```
+
+   - it can't use the internet, can't be debugged and isn't backed up by Android;
+   - it runs on phones that need libraries aligned to 16 KB;
+   - neither it nor the page inside it has your login name or folders in it.
+
+5. Try the update on one phone that has the previous release. **If that phone has real
+   history, first export the data there,** and keep the file somewhere else: Android
+   refuses to go back to the older version. Install the new one over it, look at your
+   games, and only then send it to anyone, as `poker-tracker.apk`.
+
+Never change `identifier` in `tauri.conf.json`: phones would see another app, without
+the data.
+
+### The signing key
+
+Release builds are signed with a key that is not in this repository:
+
+- `~/.config/poker-tracker/release.jks`: the key.
+- `~/.config/poker-tracker/keystore.properties`: how to open it. The build needs all
+  three lines: `storeFile` (the name of the key's file), `storePassword` and
+  `keyAlias`. The password alone is not enough.
+
+**Back up both files now.** Copy the whole folder to at least two places that are not
+this computer, such as a USB stick at home and a password manager that stores files.
+Keep them private: whoever has both can make updates that phones accept as yours.
+
+**Back up this repository too,** in another place than the key. Without a copy
+elsewhere, the app's source is lost with this computer, and the key alone can't make
+an update. A clone on a USB stick is enough: `git clone . <folder on the stick>`.
+
+To build on another computer:
+
+1. Bring the repository, and follow [Setup](#setup-linux).
+2. Make the folder and put both files in it, readable only by you:
+
+   ```sh
+   mkdir -p -m 700 ~/.config/poker-tracker
+   cp <your backup>/release.jks <your backup>/keystore.properties ~/.config/poker-tracker/
+   chmod 600 ~/.config/poker-tracker/*
+   ```
+
+3. Run `scripts/release.sh`, which checks that it is the same key. Doing this once
+   also proves that your backups work.
+
+If the key or its password is lost, nobody can recover it, and the installed apps can
+never be updated again. A new key means that everyone has to export their data,
+uninstall the app, install the new one and import. Whoever uninstalls without exporting
+loses everything. So if a build says that the key is missing, look for the backup, and
+don't make a new key. Debug builds and `scripts/check.sh` don't need it.
+
+### Icon
+
+`src-tauri/icons/icon.svg` is the drawing. Android 8 and newer use the same shapes from
+`ic_launcher_foreground.xml` and `ic_launcher_monochrome.xml` in the Android project's
+`res/drawable`. The bitmaps in `res/mipmap-*` are for Android 7.

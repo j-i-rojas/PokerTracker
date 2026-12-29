@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- `cargo tauri android dev` loads the UI from a dev server. Release builds
+         must not have this permission: the app is offline. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

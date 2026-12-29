@@ -1,0 +1,9 @@
+A release build needs the app's signing key, which is not on this computer:
+    ~/.config/poker-tracker/release.jks
+    ~/.config/poker-tracker/keystore.properties
+
+Copy both files there from your backup, then build again.
+
+Do NOT make a new key if the app is already installed on anyone's phone.
+Android refuses updates signed with another key, and removing the app to
+install it again erases its data. See "The signing key" in README.md.

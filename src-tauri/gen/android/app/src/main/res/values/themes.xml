@@ -1,0 +1,4 @@
+<resources>
+    <!-- Follows the phone's light or dark mode. -->
+    <style name="Theme.poker_tracker" parent="Theme.Material3.DayNight.NoActionBar" />
+</resources>

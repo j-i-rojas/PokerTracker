@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Poker Tracker</title>
+    <link data-trunk rel="css" href="styles.css" />
+    <link data-trunk rel="copy-dir" href="assets/fonts" />
+    <script data-trunk src="start.js"></script>
+    <link data-trunk rel="rust" />
+  </head>
+  <body>
+    <!-- Shown when the app doesn't start, as with a WebView older than 96, which
+         can't run its WebAssembly. The app removes it. This text can't be in
+         `text.rs`, because then the app that would show it isn't running. -->
+    <div id="not-started" role="alert">
+      <h1>Poker Tracker couldn't start</h1>
+      <p>
+        Your data is still on this phone. <b>Don't uninstall the app: that erases
+        your data.</b>
+      </p>
+      <p>
+        In the Play Store, update <b>Android System WebView</b> and <b>Chrome</b>.
+        Then close this app and open it again.
+      </p>
+    </div>
+  </body>
+</html>

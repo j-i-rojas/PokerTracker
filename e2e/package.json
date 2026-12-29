@@ -1,0 +1,16 @@
+{
+  "name": "poker-tracker-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cash": "node cash.mjs",
+    "elimination": "node elimination.mjs",
+    "players": "node players.mjs",
+    "sheets": "node sheets.mjs",
+    "tourneys": "node tourneys.mjs",
+    "transfer": "node transfer.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}
