@@ -13,6 +13,22 @@ fail() {
     echo "NOT A RELEASE: $*" >&2
     exit 1
 }
+
+# Before anything is removed or built. The result must be what a commit has.
+commit=$(git rev-parse HEAD) || fail "this is not a Git repository"
+check_committed() {
+    local changes
+    changes=$(git status --porcelain) || fail "Git can't tell whether there are changes"
+    [[ -z $changes ]] || fail "$1"$'\n'"$changes"
+    [[ $(git rev-parse HEAD) == "$commit" ]] || fail "another commit was made during the build. Run it again"
+}
+check_committed "commit or remove these changes first:"
+expected=$(grep -xE ' *[0-9a-f]{64}' README.md | tr -d ' ' || true)
+[[ $(wc -w <<<"$expected") == 1 ]] ||
+    fail "README.md must have the SHA-256 digest of the certificate exactly once, alone on a line
+of 64 small hexadecimal digits. Without it nothing tells whether phones will accept the
+update. Restore the line from Git: git log -p README.md"
+
 scratch=$(mktemp -d)
 passed=
 finish() {
@@ -32,8 +48,6 @@ echo "Checking the APK."
 python3 scripts/check-private.py "$apk" ui/dist || fail "see above"
 
 signed=$("$tools/apksigner" verify --min-sdk-version 24 --print-certs "$apk") || fail "its signature is not valid"
-expected=$(grep -xE ' *[0-9a-f]{64}' README.md | tr -d ' ')
-[[ $(wc -w <<<"$expected") == 1 ]] || fail "README.md must have the digest of the certificate once"
 [[ $(grep -c 'certificate SHA-256 digest' <<<"$signed") == 1 && $signed == *"SHA-256 digest: $expected"* ]] ||
     fail "it is signed with another key than the one in README.md. Phones would refuse it"
 
@@ -65,8 +79,10 @@ for library in "$scratch"/lib/{arm64-v8a,x86_64}/*.so; do
     [[ $aligned == 0x4000 ]] || fail "$library is aligned to $aligned"
 done
 
+check_committed "these files changed during the build. Run it again:"
 passed=yes
 echo "Version, signature, manifest and alignment are right."
 echo "$PWD/$apk"
 echo "${wanted#package: }"
+echo "Commit $commit"
 echo "$(stat -c %s "$apk") bytes, SHA-256 $(sha256sum "$apk" | cut -d' ' -f1)"
