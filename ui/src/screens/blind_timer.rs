@@ -196,6 +196,9 @@ fn Clock(time: Memo<String>, widest: Memo<&'static str>) -> impl IntoView {
             fit_text(&place, &sample);
         }
     };
+    // The page's height counts too, and can change alone.
+    let resized = window_event_listener(ev::resize, move |_| fit());
+    on_cleanup(move || resized.remove());
     // A change of size, of the place or of the text, such as when the phone is
     // turned. In the next frame: a change of size from in here is an error.
     let on_resize = Closure::<dyn Fn()>::new(move || request_animation_frame(fit)).into_js_value();
@@ -232,28 +235,57 @@ fn Clock(time: Memo<String>, widest: Memo<&'static str>) -> impl IntoView {
 /// How much of the page's height the clock may take.
 const HEIGHT_SHARE: f64 = 0.3;
 
+/// The size of text that is measured first, whatever the clock's is.
+const FIRST_SIZE: f64 = 100.0;
+
+/// Finds the size for `place` with `sample`. It comes from the room and the text
+/// alone, never from the size the clock has now or where it is. So it settles at
+/// once, however the browser rounds.
 fn fit_text(place: &HtmlElement, sample: &HtmlElement) {
-    let style = place.style();
-    let size = |text: String| text.trim_end_matches("px").parse::<f64>().ok();
-    let now = style.get_property_value("font-size").ok().and_then(size);
-    let now = now.unwrap_or_else(|| {
-        // Any size will do to measure with.
-        let _ = style.set_property("font-size", "50px");
-        50.0
-    });
-    let (width, height) = (sample.offset_width(), sample.offset_height());
-    if width == 0 || height == 0 {
-        return;
-    }
     let page_height = window().inner_height().ok().and_then(|h| h.as_f64());
-    let most = page_height.unwrap_or(f64::INFINITY) * HEIGHT_SHARE;
-    let by_width = f64::from(place.client_width()) / f64::from(width);
-    let room = by_width.min(most / f64::from(height));
-    let fits = (now * room).floor();
-    if (fits - now).abs() >= 1.0 {
-        // Only fails for something that is no size.
-        let _ = style.set_property("font-size", &format!("{fits}px"));
+    let most_height = page_height.unwrap_or(f64::INFINITY) * HEIGHT_SHARE;
+    let Some((most_width, _)) = laid_out_size(place) else {
+        return;
+    };
+    // How much of the room text of this size takes: all of it is 1.
+    let share_of_room = |size: f64| {
+        set_font_size(sample, size);
+        let (width, height) = laid_out_size(sample)?;
+        Some((width / most_width).max(height / most_height))
+    };
+    let Some(first) = share_of_room(FIRST_SIZE).filter(|share| *share > 0.0) else {
+        return;
+    };
+    // Text doesn't grow exactly as its size does, so this can be a bit too much.
+    let mut size = (FIRST_SIZE / first).floor();
+    while size > 1.0 && share_of_room(size).is_some_and(|share| share > 1.0) {
+        size -= 1.0;
+    }
+    if set_font_size(place, size) {
         // It moves what is below it, such as when the phone is turned.
         view_changed();
     }
+}
+
+/// The width and height the browser gave it, before rounding. Other ways to ask
+/// round it, or depend on where it is on the page.
+fn laid_out_size(element: &HtmlElement) -> Option<(f64, f64)> {
+    let style = window().get_computed_style(element).ok()??;
+    let read = |name| {
+        let value = style.get_property_value(name).ok()?;
+        value.strip_suffix("px")?.parse::<f64>().ok()
+    };
+    Some((read("width")?, read("height")?))
+}
+
+/// Whether that changed it.
+fn set_font_size(element: &HtmlElement, size: f64) -> bool {
+    let size = format!("{size}px");
+    let style = element.style();
+    if style.get_property_value("font-size").ok().as_ref() == Some(&size) {
+        return false;
+    }
+    // Only fails for something that is no size.
+    let _ = style.set_property("font-size", &size);
+    true
 }

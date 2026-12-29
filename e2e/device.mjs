@@ -45,6 +45,13 @@ export async function openApp({ fresh }) {
     console.error("The page threw an error:", error);
     process.exit(1);
   });
+  // Those from before that are only in the phone's log.
+  const log = await inTime("read the app's log", shell(device, `logcat -d --pid=${pid}`));
+  const early = log.split("\n").filter((line) => /\bUncaught\b/.test(line));
+  if (early.length) {
+    console.error("The page threw an error while it started:", early.join("\n"));
+    process.exit(1);
+  }
   // By default Playwright makes every page think the phone is in light mode.
   await inTime(
     "set up the app's page",

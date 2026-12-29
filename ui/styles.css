@@ -792,9 +792,12 @@ button.open small {
   margin: 6px 0;
   font-weight: 900;
   font-stretch: 115%;
-  letter-spacing: -0.04em;
   line-height: 0.95;
   white-space: nowrap;
+}
+/* Not on the clock: the sample would get the spacing for the clock's size. */
+.clock > span {
+  letter-spacing: -0.04em;
 }
 .clock > .sample {
   position: absolute;

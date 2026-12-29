@@ -1,6 +1,7 @@
 // Elimination tourneys: setup, the blind timer, knockouts and prizes. Give the
 // names of cases to run only those.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -148,31 +149,56 @@ const withBlinds = (smalls) => smalls.map((small) => ({ small, big: 2 * small, m
 const DEFAULT_LEVELS = withBlinds([25, 50, 100, 150, 200, 300, 500, 1_000]);
 
 /**
- * Starts the app again on a phone `width` wide (in the page's pixels) with this
- * text size, does `test`, and puts the phone back as it was.
+ * Starts the app again on a phone `width` wide (in the page's pixels), or on its
+ * side, with this text size. Does `test`, and puts the phone back as it was,
+ * also if that fails or ends the script.
  */
-async function onPhone({ width, text = 1 }, test) {
+async function onPhone({ width, onItsSide = false, text = 1 }, test) {
   const shell = async (command) => (await device.shell(command)).toString().trim();
+  const setting = async (name, usual) => {
+    const value = await shell(`settings get system ${name}`);
+    return `settings put system ${name} ${value === "null" ? usual : value}`;
+  };
   const [, pixels] = /Physical size: (\d+)x/.exec(await shell("wm size"));
   const override = /Override density: (\d+)/.exec(await shell("wm density"))?.[1];
-  const size = await shell("settings get system font_scale");
-  const reopen = async (density, text) => {
+  const before = [
+    `wm density ${override ?? "reset"}`,
+    await setting("font_scale", 1),
+    await setting("user_rotation", 0),
+    await setting("accelerometer_rotation", 1),
+  ];
+  const wanted = [`settings put system font_scale ${text}`];
+  if (width) wanted.push(`wm density ${Math.round((pixels * 160) / width)}`);
+  if (onItsSide) {
+    wanted.push("settings put system accelerometer_rotation 0");
+    wanted.push("settings put system user_rotation 1");
+  }
+  const reopen = async (commands) => {
     // First, or the app would start its screen again for each change.
     await forceStop(device);
-    await shell(`wm density ${density}`);
-    await shell(`settings put system font_scale ${text}`);
+    for (const command of commands) await shell(command);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await disconnect(device);
     ({ device, page } = await openApp({ fresh: false }));
     await heading("Games");
   };
-  await reopen(Math.round((pixels * 160) / width), text);
+  // An error on the page ends the script at once, so without `finally`.
+  const { ANDROID_HOME } = process.env;
+  const adb = ANDROID_HOME ? `${ANDROID_HOME}/platform-tools/adb` : "adb";
+  const serial = device.serial();
+  const putBack = () => execFileSync(adb, ["-s", serial, "shell", before.join("; ")]);
+  process.once("exit", putBack);
   try {
-    const shown = await page.evaluate(() => screen.width);
-    assert.ok(Math.abs(shown - width) <= 1, `${shown} wide instead of ${width}, text ${text}`);
+    await reopen(wanted);
+    if (width) {
+      const shown = await page.evaluate(() => screen.width);
+      assert.ok(Math.abs(shown - width) <= 1, `${shown} wide instead of ${width}, text ${text}`);
+    }
+    if (onItsSide) assert.ok(await page.evaluate(() => innerWidth > innerHeight), "on its side");
     await test();
   } finally {
-    await reopen(override ?? "reset", size === "null" ? 1 : size);
+    await reopen(before);
+    process.off("exit", putBack);
   }
 }
 
@@ -197,6 +223,50 @@ async function out() {
   const { players, eliminations } = await load();
   const { knocked_out } = eliminations.find((event) => event.stage === "Running");
   return knocked_out.map((id) => players.find((player) => player.id === id).name);
+}
+
+/**
+ * Runs in the page: gives it each height from 300 to 420, as far as the clock can
+ * tell, with the clock both too small and too large before. Tells at which ones
+ * its size keeps `changing`, and the `misfits`: where it doesn't fill the room
+ * there is, takes more, or depends on the size before. Leaves `setHeight`.
+ */
+async function sweepHeights() {
+  const clock = document.querySelector(".clock");
+  const time = clock.querySelector("span");
+  const frames = async (count) => {
+    for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+  };
+  window.setHeight = (height, from) => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    clock.style.fontSize = `${from}px`;
+    window.dispatchEvent(new Event("resize"));
+  };
+  const changing = [];
+  const misfits = [];
+  for (let height = 300; height <= 420; height++) {
+    const sizes = [];
+    for (const from of [20, 200]) {
+      window.setHeight(height, from);
+      await frames(6);
+      const seen = new Set();
+      for (let i = 0; i < 6; i++) {
+        seen.add(clock.style.fontSize);
+        await frames(1);
+      }
+      if (seen.size > 1 && !changing.includes(height)) changing.push(height);
+      sizes.push(clock.style.fontSize);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(time);
+    const wide = range.getBoundingClientRect().width / clock.clientWidth;
+    const high = clock.getBoundingClientRect().height / (height * 0.3);
+    const fills = Math.max(wide, high);
+    if (sizes[0] !== sizes[1] || fills > 1.005 || fills < 0.97) {
+      misfits.push({ height, sizes, wide, high });
+    }
+  }
+  return { changing, misfits };
 }
 
 /** Resolves in the page's first frame that shows this. */
@@ -547,9 +617,38 @@ const cases = {
     await doubleTap(page, usual);
     await usual.waitFor({ state: "detached" });
     assert.deepEqual(await shares(), ["50", "30", "20"]);
+    // Back to as many as were saved, with a split that isn't the saved one.
+    for (const name of ["Beto", "Caro", "Dani"]) await box(name).uncheck();
+    await button("Use 100").waitFor();
+    await box("Beto").check();
+    await box("Caro").check();
+    assert.equal(await button("Use 100").count(), 0, "the usual one again");
+    await button("Remove 3rd place").click();
+    await usual.waitFor();
+    await button("Remove 2nd place").click();
+    await field("1st place, %").fill("100");
+    await usual.waitFor({ state: "detached" });
+    await box("Dani").check();
+    await usual.click();
     await button("Save changes").click();
     await see("$10,000 each, 0 of 4 paid");
     assert.deepEqual((await event()).split, [50, 30, 20]);
+
+    // The reviewer's way there.
+    await button("Edit").click();
+    await heading("Edit tourney");
+    for (const name of ["Caro", "Dani"]) await box(name).uncheck();
+    await button("Use 100").click();
+    await button("Save changes").click();
+    await see("$10,000 each, 0 of 2 paid");
+    await button("Edit").click();
+    await heading("Edit tourney");
+    for (const name of ["Caro", "Dani"]) await box(name).check();
+    await usual.click();
+    for (const name of ["Caro", "Dani"]) await box(name).uncheck();
+    await see("This pays 3 places, but only 2 people play.");
+    await button("Use 100").click();
+    assert.deepEqual(await shares(), ["100"]);
   },
 
   async doubleTapOnKnockOut() {
@@ -655,6 +754,70 @@ const cases = {
       });
       await send({ DeleteElimination: { event } });
     }
+  },
+
+  // On its side the page's height limits the clock. Whether its size settles once
+  // depended on the exact height and text size, so this goes over many.
+  async clockSettles() {
+    const event = await makeEvent();
+    const found = {};
+    for (const text of [0.85, 1.15, 1.3, 1.5]) {
+      await onPhone({ onItsSide: true, text }, async () => {
+        await openEvent();
+        await see("Level 1");
+        const real = await page.evaluate(() => innerHeight);
+        const problems = await page.evaluate(sweepHeights);
+        // At a height that went wrong, if there is one, or at the phone's own.
+        const height = problems.changing[0] ?? real;
+        await page.evaluate((height) => setHeight(height, 20), height);
+        await settle();
+        const works = async (press, shown) => {
+          await page.mouse.click(...(await spot(press)));
+          const seen = page.getByText(shown, { exact: true }).first();
+          return seen.waitFor({ timeout: 2_000 }).then(() => true, () => false);
+        };
+        const pauses = await works(button("Pause timer"), "Paused");
+        // The players' buttons take longer.
+        await page.waitForTimeout(600);
+        const knocksOut = await works(button("Knock out Ana"), "5 of 6 still in");
+        found[text] = { ...problems, pauses, knocksOut };
+      });
+      await send({ SetLevel: { event, level: 0 } });
+      if ((await out()).length) await send({ UndoKnockOut: { event } });
+      const { timer } = (await load()).eliminations[0];
+      if (timer.running_since === null) await send({ ResumeTimer: { event } });
+    }
+    const fine = { changing: [], misfits: [], pauses: true, knocksOut: true };
+    const expected = Object.fromEntries(Object.keys(found).map((text) => [text, fine]));
+    assert.deepEqual(found, expected);
+  },
+
+  // Only the height changes, as when the keyboard opens or the app shares the
+  // screen. The clock follows, and presses wait until that has been seen.
+  async clockFollowsTheHeight() {
+    await makeEvent();
+    await onPhone({ onItsSide: true }, async () => {
+      await openEvent();
+      await see("Level 1");
+      await settle();
+      const size = () =>
+        page.evaluate(() => document.querySelector(".clock").getBoundingClientRect().height);
+      const before = await size();
+      const ana = await spot(button("Knock out Ana"));
+      await page.evaluate(() => {
+        const height = Math.round(innerHeight * 0.7);
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+        window.dispatchEvent(new Event("resize"));
+      });
+      await page.mouse.click(...ana);
+      await settle();
+      const share = (await size()) / before;
+      assert.ok(share > 0.65 && share < 0.75, `the clock has ${share} of its height`);
+      assert.deepEqual(await out(), [], "too soon to have looked");
+      await page.waitForTimeout(200);
+      await page.mouse.click(...ana);
+      await see("5 of 6 still in");
+    });
   },
 
   // What else can move the list: a tick of another event that fails late, and

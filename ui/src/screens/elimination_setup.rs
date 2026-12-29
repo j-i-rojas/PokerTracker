@@ -96,7 +96,7 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
     // In a new event the split depends on how many play, until someone edits it.
     // A saved one only changes by hand.
     let own_split = RwSignal::new((!is_new).then(|| type_split(&setup.split)));
-    let saved_players = (!is_new).then_some(setup.players.len());
+    let saved = (!is_new).then(|| (setup.players.len(), type_split(&setup.split)));
     let entrants = setup.players.clone();
     let playing = RwSignal::new(setup.players);
 
@@ -107,12 +107,15 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
         let own = own_split.get();
         own.unwrap_or_else(|| type_split(&default_split(player_count.get())))
     });
-    // For a saved event with more or fewer players now, the usual split for them.
+    // For a saved event, the usual split for those who play now. Not over the one
+    // that was saved for as many.
     let usual_split = Memo::new(move |_| {
+        let (saved_players, saved_split) = saved.as_ref()?;
         let players = player_count.get();
-        let changed = saved_players.is_some_and(|saved| saved != players) && players > 0;
+        let split = split.read();
+        let as_saved = players == *saved_players && *split == *saved_split;
         let usual = default_split(players);
-        (changed && *split.read() != type_split(&usual)).then_some(usual)
+        (players > 0 && !as_saved && *split != type_split(&usual)).then_some(usual)
     });
     let use_usual_split = move || {
         usual_split.get().map(|usual| {
