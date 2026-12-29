@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    # Also stops when something fails before a `|`, unlike the one GitHub picks.
+    shell: bash
+
 concurrency:
   group: build-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -20,16 +25,25 @@ jobs:
     name: Branch path
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # to find the others with the same commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/ci/branch-path.sh "$HEAD" "$BASE" "$HEAD_REPO" "$BASE_REPO"
+      - run: |
+          pulls=$(scripts/ci/same-commit.sh)
+          while IFS=$'\t' read -r head base head_repo; do
+              scripts/ci/branch-path.sh "$head" "$base" "$head_repo" "$REPO"
+          done <<<"$pulls"
         env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           HEAD: ${{ github.event.pull_request.head.ref }}
           BASE: ${{ github.event.pull_request.base.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          GH_TOKEN: ${{ github.token }}
 
   checks:
     name: Checks
@@ -65,17 +79,24 @@ jobs:
     name: Version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # to find the others with the same commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Compare with the last stable release
         env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
           BASE: ${{ github.event.pull_request.base.ref }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ $BASE != main ]]; then
+          bases=$(scripts/ci/same-commit.sh | cut -f 2)
+          if ! grep -qx main <<<"$bases"; then
               echo "Only changes to main need a higher version."
               exit
           fi
