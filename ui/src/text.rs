@@ -360,7 +360,7 @@ pub fn settle_title(name: &str) -> String {
 }
 
 /// `payout` is what will count as sent.
-pub fn settle_help(correction: Correction, sent: Cents, payout: Cents, currency: &str) -> String {
+pub fn settle_help(correction: Correction, payout: Cents, currency: &str) -> String {
     let money = |cents| format_money(cents, currency);
     let first = match correction {
         Correction::SendMore(more) => format!("Send {} more first.", money(more)),
@@ -374,11 +374,7 @@ pub fn settle_help(correction: Correction, sent: Cents, payout: Cents, currency:
     } else {
         "Then this player leaves the list".into()
     };
-    format!(
-        "{first} {then}, and the app forgets that {} was marked as sent before. This can't be \
-         undone.",
-        money(sent)
-    )
+    format!("{first} {then}.")
 }
 
 /// Money marked as sent to a player of a game that was reopened.
@@ -988,6 +984,19 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::AlreadyCounted => {
             "This player's chips are already counted. Clear the count first.".into()
         }
+        RuleError::NotInPlay => {
+            "This player has no chips in the game. Add money for them first.".into()
+        }
+        RuleError::IsTheBank => {
+            "The bank can't leave like the other players, because they hold the money.".into()
+        }
+        RuleError::MoreThanOnTable { over } => format!(
+            "That is {} more than the chips on the table. Count again, or check the buy-ins.",
+            money(*over)
+        ),
+        RuleError::LeftSince => {
+            "This player left or bought in again after that. Undo that first.".into()
+        }
         RuleError::ChipSetLocked => {
             "Chip values can't change once someone has bought in. Delete the buy-ins first.".into()
         }
@@ -1052,9 +1061,9 @@ mod tests {
             row(Correction::GetBack(100_000)),
             "$8,000 was marked as sent. Ask for $1,000 back."
         );
-        let settle = settle_help(Correction::GetBack(800_000), 800_000, 0, "$");
+        let settle = settle_help(Correction::GetBack(800_000), 0, "$");
         assert!(settle.starts_with("Get $8,000 back first. Then this player leaves the list"));
-        let settle = settle_help(Correction::SendMore(100_000), 800_000, 900_000, "$");
+        let settle = settle_help(Correction::SendMore(100_000), 900_000, "$");
         assert!(settle.contains("Then $9,000 counts as sent"));
     }
 

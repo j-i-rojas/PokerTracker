@@ -15,7 +15,7 @@ use serde::{
 use serde_json::Value;
 
 use crate::{
-    AppData, CashGame, Elimination, Id, MAX_POT, MAX_TIME_MS, RuleError, Settings, Stage,
+    AppData, CashGame, Cents, Elimination, Id, MAX_POT, MAX_TIME_MS, RuleError, Settings, Stage,
     action::{check_date, take_settings},
     cash::{check_closable, check_count, game_name, in_bank},
     elimination::{
@@ -392,7 +392,8 @@ fn check_cash_game(
         // Anyone's, and any amount one game can pay, whether it is open or closed:
         // since the money was sent, the game may have been reopened, and then its
         // chips, buy-ins, counts and bank can all have changed.
-        if seat.paid.is_some_and(|sent| !(1..=MAX_POT).contains(&sent)) {
+        check_sent(&seat.sent)?;
+        if !seat.sent.iter().all(|sent| (0..=MAX_POT).contains(sent)) {
             return Err(RuleError::BadPaidTick);
         }
     }
@@ -401,6 +402,19 @@ fn check_cash_game(
     }
     if game.closed {
         check_closable(game)?;
+    }
+    Ok(())
+}
+
+/// Each amount marked as sent differs from the one before, and from nothing at
+/// first.
+fn check_sent(sent: &[Cents]) -> Result<(), RuleError> {
+    let mut before = 0;
+    for &sent in sent {
+        if sent == before {
+            return Err(RuleError::BadPaidTick);
+        }
+        before = sent;
     }
     Ok(())
 }
@@ -422,10 +436,10 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
         &event.split,
     )?;
 
-    let mut marked = event
-        .entrants
-        .iter()
-        .filter_map(|entrant| Some((entrant.player, entrant.prize_paid?)));
+    let mut marked = event.entrants.iter().flat_map(|entrant| {
+        let sent = entrant.prize_sent.iter();
+        sent.map(|&sent| (entrant.player, sent))
+    });
     if event.stage == Stage::Setup {
         if !event.knocked_out.is_empty() {
             return Err(RuleError::NotRunning);
@@ -464,10 +478,13 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
     // The bank, the players and the pot are fixed since the start, but the event may
     // have been reopened, and then the places and the split can have changed.
     let pot = pot(event);
-    let could_be =
-        |(player, sent)| player != event.bank && is_possible_prize(pot, event.entrants.len(), sent);
+    let players = event.entrants.len();
+    let could_be = |(player, sent)| {
+        player != event.bank && (sent == 0 || is_possible_prize(pot, players, sent))
+    };
     if !marked.all(could_be) {
         return Err(RuleError::BadPaidTick);
     }
-    Ok(())
+    let mut entrants = event.entrants.iter();
+    entrants.try_for_each(|entrant| check_sent(&entrant.prize_sent))
 }

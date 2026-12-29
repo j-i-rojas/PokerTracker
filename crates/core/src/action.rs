@@ -2,7 +2,7 @@ use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppData, BuyIn, CashGame, Cents, ChipKind, EliminationSetup, Id, MAX_CURRENCY_CHARS,
+    AppData, BuyIn, CashGame, CashOut, Cents, ChipKind, EliminationSetup, Id, MAX_CURRENCY_CHARS,
     MAX_TIME_MS, RuleError, Settings, YEARS,
     money::{check_buy_in, take_chip_set},
 };
@@ -86,6 +86,20 @@ pub enum Action {
         player: Id,
         counts: Option<Vec<u32>>,
     },
+    /// The player leaves an open game with these chips of each color. It replaces
+    /// their count. Not for the bank.
+    CashOut {
+        game: Id,
+        player: Id,
+        cash_out: Id,
+        counts: Vec<u32>,
+    },
+    /// Only for a player's latest one, and while they haven't bought in again.
+    /// What was marked as sent stays.
+    UndoCashOut {
+        game: Id,
+        cash_out: Id,
+    },
     CloseCashGame {
         game: Id,
     },
@@ -93,8 +107,10 @@ pub enum Action {
         game: Id,
     },
     /// Ticking a payout says that the player has got exactly that by now, whatever
-    /// was marked as sent before. Unticking it says that nothing was sent. It does
-    /// nothing to a payout that isn't ticked.
+    /// was marked as sent before. Unticking it brings back what was marked before
+    /// that. It does nothing to a payout that isn't ticked. While the game is open
+    /// it is for `left_payouts`, and then for `cash_payouts`.
+    /// In a reopened game, money sent for a final count waits for the closing.
     SetPayoutPaid {
         game: Id,
         player: Id,
@@ -243,6 +259,22 @@ impl AppData {
                 player,
                 counts,
             } => next.set_count(game, player, counts)?,
+            Action::CashOut {
+                game,
+                player,
+                cash_out,
+                counts,
+            } => {
+                let cash_out = CashOut {
+                    id: cash_out,
+                    counts,
+                    at_ms: now_ms,
+                    // Set once the seat is known.
+                    buy_ins: 0,
+                };
+                next.cash_out(game, player, cash_out)?;
+            }
+            Action::UndoCashOut { game, cash_out } => next.undo_cash_out(game, cash_out)?,
             Action::CloseCashGame { game } => next.close_cash_game(game)?,
             Action::ReopenCashGame { game } => next.reopen_cash_game(game)?,
             Action::SetPayoutPaid { game, player, paid } => {

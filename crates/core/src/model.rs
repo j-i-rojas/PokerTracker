@@ -116,10 +116,42 @@ pub struct Seat {
     /// Chips of each color, in the order of the game's `chip_set`. `None` means
     /// not counted yet.
     pub count: Option<Vec<u32>>,
-    /// What was marked as sent to the player in all, above zero. It is ticked if
-    /// that is the payout. If the payout changed since, it stays as it was until
-    /// it is settled.
-    pub paid: Option<Cents>,
+    /// Each time the player left the game with their chips, in order.
+    pub cash_outs: Vec<CashOut>,
+    /// What was marked as sent to the player: the total each time, the latest last.
+    /// None means nothing yet, and a zero that all of it came back. A payout is
+    /// ticked if the latest is that amount.
+    pub sent: Vec<Cents>,
+}
+
+impl Seat {
+    /// The player has a buy-in newer than their last cash-out, so there may be
+    /// chips to count.
+    pub fn in_play(&self) -> bool {
+        self.buy_ins.len() > self.cashed_buy_ins()
+    }
+
+    /// How many buy-ins, the first ones, came before the last cash-out.
+    pub(crate) fn cashed_buy_ins(&self) -> usize {
+        self.cash_outs.last().map_or(0, |last| last.buy_ins)
+    }
+
+    /// The player left with their chips and hasn't bought in again.
+    pub(crate) fn has_left(&self) -> bool {
+        !self.cash_outs.is_empty() && !self.in_play()
+    }
+}
+
+/// A player leaving an open game with their chips.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CashOut {
+    pub id: Id,
+    /// Chips of each color, like `Seat::count`.
+    pub counts: Vec<u32>,
+    pub at_ms: i64,
+    /// How many buy-ins the seat had then. The order of buy-ins and cash-outs
+    /// comes from this, since the clock can go back.
+    pub buy_ins: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,8 +189,8 @@ pub struct Elimination {
 pub struct Entrant {
     pub player: Id,
     pub buy_in_paid: bool,
-    /// What was marked as sent, like `Seat::paid`.
-    pub prize_paid: Option<Cents>,
+    /// What was marked as sent, like `Seat::sent`.
+    pub prize_sent: Vec<Cents>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

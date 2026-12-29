@@ -289,6 +289,7 @@ mod tests {
             total_in: 100,
             payout: None,
             net: None,
+            left: false,
         };
         let next = |counted, uncounted: &[Id]| {
             let summary = CashSummary {

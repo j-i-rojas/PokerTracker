@@ -377,7 +377,7 @@ fn creates_an_event_in_setup() {
     let entrant = |player| Entrant {
         player: id(player),
         buy_in_paid: false,
-        prize_paid: None,
+        prize_sent: vec![],
     };
     assert_eq!(
         *t.event(),
@@ -929,6 +929,13 @@ fn closing_again_remembers_the_prizes_sent() {
     t.apply(prize_paid(CARO, true)).unwrap();
     let list = elimination_payouts(t.event());
     assert_eq!((list.sent, list.still_to_send), (4_800_000, 0));
+    // Unticking brings back what was sent before, however often it is said.
+    for _ in 0..2 {
+        t.apply(prize_paid(CARO, false)).unwrap();
+        let list = elimination_payouts(t.event());
+        assert_eq!((list.sent, list.still_to_send), (4_200_000, 600_000));
+    }
+    t.apply(prize_paid(CARO, true)).unwrap();
 
     // Fewer paid places: Caro gets nothing now, and stays until it is settled.
     t.apply(reopen()).unwrap();

@@ -32,6 +32,16 @@ pub enum RuleError {
         difference: Cents,
     },
     AlreadyCounted,
+    /// The player has no chips: they never bought in, or they left.
+    NotInPlay,
+    /// The bank can't leave like any other player.
+    IsTheBank,
+    /// Chips worth `over` more than those on the table would have left.
+    MoreThanOnTable {
+        over: Cents,
+    },
+    /// The player left, or bought in again, after what would change.
+    LeftSince,
     ChipSetLocked,
     HasBuyIns,
     /// Money is marked as sent to the player and not settled yet.

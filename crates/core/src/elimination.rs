@@ -288,8 +288,8 @@ pub fn elimination_payouts(e: &Elimination) -> PayoutList {
     let rows = standings
         .iter()
         .filter_map(|row| {
-            let marked = entrant(row.player).and_then(|entrant| entrant.prize_paid);
-            Payout::new(row.player, row.player == e.bank, row.prize, marked)
+            let sent = entrant(row.player).map_or(&[][..], |entrant| &entrant.prize_sent);
+            Payout::new(row.player, row.player == e.bank, row.prize, sent)
         })
         .collect();
     let bank_keeps = entrant(e.bank).map(|_| {
@@ -460,7 +460,7 @@ impl AppData {
             entrants.push(Entrant {
                 player,
                 buy_in_paid: false,
-                prize_paid: None,
+                prize_sent: Vec::new(),
             });
         }
         check_stakes(
@@ -622,8 +622,9 @@ impl AppData {
         paid: bool,
     ) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Closed)?;
-        let marked = elimination_payouts(event).marked(player, paid)?;
-        entrant_mut(event, player)?.prize_paid = marked;
+        let payouts = elimination_payouts(event);
+        let row = payouts.row(player)?;
+        row.mark(paid, &mut entrant_mut(event, player)?.prize_sent);
         Ok(())
     }
 

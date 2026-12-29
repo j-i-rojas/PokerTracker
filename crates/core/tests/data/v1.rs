@@ -49,7 +49,8 @@ fn seat(
         player: id(player),
         buy_ins: buy_ins.iter().map(buy_in).collect(),
         count: count.map(Vec::from),
-        paid,
+        cash_outs: vec![],
+        sent: Vec::from_iter(paid),
     }
 }
 
@@ -57,7 +58,7 @@ fn entrant(player: u128, buy_in_paid: bool, prize_paid: Option<Cents>) -> Entran
     Entrant {
         player: id(player),
         buy_in_paid,
-        prize_paid,
+        prize_sent: Vec::from_iter(prize_paid),
     }
 }
 

@@ -109,7 +109,7 @@ pub fn Payouts(game: Memo<CashGame>) -> impl IntoView {
 /// keeps. For any kind of game.
 ///
 /// A payout that changed after money was sent says what to do about it. Ticking
-/// it forgets the amount that was sent, so that is asked first.
+/// it says that this was done, so that is asked first.
 #[component]
 pub fn PayoutView(
     #[prop(into)] payouts: Signal<PayoutList>,
@@ -207,7 +207,7 @@ pub fn PayoutView(
                 on_close=move |()| settling.set(None)
             >
                 {move || {
-                    text::settle_help(correction, row.sent, row.amount, &state.currency())
+                    text::settle_help(correction, row.amount, &state.currency())
                 }}
             </Confirm>
         })

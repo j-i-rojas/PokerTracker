@@ -1,0 +1,190 @@
+//! The Friday game, for the tests of who leaves it early.
+
+// Each test file uses its own part of this.
+#![allow(dead_code)]
+
+use chrono::NaiveDate;
+use poker_core::*;
+
+/// $10,000, the usual buy-in.
+pub const BUY_IN: Cents = 1_000_000;
+pub const GAME: Id = Id::from_u128(100);
+
+/// Data with one cash game.
+#[derive(Clone)]
+pub struct Table {
+    pub data: AppData,
+    /// The last ID given to a buy-in or cash-out.
+    last_id: u128,
+}
+
+/// Ana (bank), Beto, Caro and Dani with a $10,000 buy-in each, and a $10,000
+/// rebuy for Beto. Eva is not in the game.
+pub fn friday() -> Table {
+    let mut t = Table {
+        data: AppData::default(),
+        last_id: 1_000,
+    };
+    for (n, name) in ["Ana", "Beto", "Caro", "Dani", "Eva"].iter().enumerate() {
+        let id = Id::from_u128(n as u128 + 1);
+        let name = name.to_string();
+        t.apply(Action::AddPlayer { id, name }).unwrap();
+    }
+    t.apply(Action::CreateCashGame {
+        id: GAME,
+        date: NaiveDate::from_ymd_opt(2026, 12, 25).unwrap(),
+        name: String::new(),
+        bank: t.id("Ana"),
+        tourney: None,
+        chip_set: Settings::default().chip_set,
+        usual_buy_in: BUY_IN,
+        players: ["Ana", "Beto", "Caro", "Dani"].map(|p| t.id(p)).to_vec(),
+    })
+    .unwrap();
+    for player in ["Ana", "Beto", "Caro", "Dani", "Beto"] {
+        t.buy_in(player, BUY_IN).unwrap();
+    }
+    t
+}
+
+impl Table {
+    pub fn game(&self) -> &CashGame {
+        &self.data.cash_games[0]
+    }
+
+    pub fn id(&self, name: &str) -> Id {
+        let player = self.data.players.iter().find(|p| p.name == name);
+        player.unwrap().id
+    }
+
+    pub fn seat(&self, name: &str) -> &Seat {
+        let id = self.id(name);
+        let mut seats = self.game().seats.iter();
+        seats.find(|seat| seat.player == id).unwrap()
+    }
+
+    pub fn new_id(&mut self) -> Id {
+        self.last_id += 1;
+        Id::from_u128(self.last_id)
+    }
+
+    /// Applies `action`. One that is refused must leave the data as it was.
+    pub fn apply(&mut self, action: Action) -> Result<(), RuleError> {
+        let before = self.data.clone();
+        let result = self.data.apply(action.clone(), 1_234);
+        if result.is_err() {
+            assert_eq!(self.data, before, "{action:?}");
+        }
+        result
+    }
+
+    pub fn buy_in(&mut self, name: &str, amount: Cents) -> Result<Id, RuleError> {
+        let buy_in = self.new_id();
+        let player = self.id(name);
+        self.apply(Action::AddBuyIn {
+            game: GAME,
+            player,
+            buy_in,
+            amount,
+        })?;
+        Ok(buy_in)
+    }
+
+    pub fn delete_buy_in(&mut self, buy_in: Id) -> Result<(), RuleError> {
+        self.apply(Action::DeleteBuyIn { game: GAME, buy_in })
+    }
+
+    pub fn cash_out(&mut self, name: &str, counts: [u32; 4]) -> Result<Id, RuleError> {
+        let cash_out = self.new_id();
+        self.cash_out_as(cash_out, name, counts)?;
+        Ok(cash_out)
+    }
+
+    pub fn cash_out_as(
+        &mut self,
+        cash_out: Id,
+        name: &str,
+        counts: [u32; 4],
+    ) -> Result<(), RuleError> {
+        let player = self.id(name);
+        self.apply(Action::CashOut {
+            game: GAME,
+            player,
+            cash_out,
+            counts: counts.to_vec(),
+        })
+    }
+
+    pub fn undo_cash_out(&mut self, cash_out: Id) -> Result<(), RuleError> {
+        self.apply(Action::UndoCashOut {
+            game: GAME,
+            cash_out,
+        })
+    }
+
+    pub fn set_count(&mut self, name: &str, counts: Option<[u32; 4]>) -> Result<(), RuleError> {
+        let player = self.id(name);
+        self.apply(Action::SetCount {
+            game: GAME,
+            player,
+            counts: counts.map(Vec::from),
+        })
+    }
+
+    pub fn count(&mut self, name: &str, counts: [u32; 4]) {
+        self.set_count(name, Some(counts)).unwrap();
+    }
+
+    pub fn set_bank(&mut self, name: &str) {
+        let bank = self.id(name);
+        self.apply(Action::SetCashBank { game: GAME, bank })
+            .unwrap();
+    }
+
+    pub fn close(&mut self) -> Result<(), RuleError> {
+        self.apply(Action::CloseCashGame { game: GAME })
+    }
+
+    pub fn reopen(&mut self) {
+        self.apply(Action::ReopenCashGame { game: GAME }).unwrap();
+    }
+
+    pub fn pay(&mut self, name: &str, paid: bool) -> Result<(), RuleError> {
+        let player = self.id(name);
+        self.apply(Action::SetPayoutPaid {
+            game: GAME,
+            player,
+            paid,
+        })
+    }
+
+    /// The player's row while the game is open, if they have one.
+    pub fn find_left(&self, name: &str) -> Option<Payout> {
+        let id = self.id(name);
+        let rows = left_payouts(self.game()).rows;
+        rows.into_iter().find(|row| row.player == id)
+    }
+
+    pub fn left(&self, name: &str) -> Payout {
+        self.find_left(name).unwrap()
+    }
+
+    /// The player's row once the game is closed.
+    pub fn payout(&self, name: &str) -> Payout {
+        assert!(self.game().closed);
+        let id = self.id(name);
+        let rows = cash_payouts(self.game()).rows;
+        rows.into_iter().find(|row| row.player == id).unwrap()
+    }
+
+    pub fn row(&self, name: &str) -> CashRow {
+        let id = self.id(name);
+        let rows = cash_summary(self.game()).rows;
+        rows.into_iter().find(|row| row.player == id).unwrap()
+    }
+
+    pub fn nets(&self) -> Vec<Cents> {
+        let rows = cash_summary(self.game()).rows;
+        rows.iter().map(|row| row.net.unwrap()).collect()
+    }
+}

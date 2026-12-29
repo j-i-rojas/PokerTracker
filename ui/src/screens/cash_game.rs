@@ -252,7 +252,7 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let id = current.id;
     let counted = seat.count.is_some();
     let has_buy_ins = !seat.buy_ins.is_empty();
-    let sent = seat.paid;
+    let sent = seat.sent.last().copied().filter(|&sent| sent > 0);
     let row = move |buy_in: BuyIn| {
         let amount = move || state.money(buy_in.amount);
         let time = clock::time_of_day(buy_in.at_ms);
