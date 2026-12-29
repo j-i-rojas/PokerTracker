@@ -48,6 +48,9 @@ android {
         if (pre) applicationIdSuffix = ".pre"
         manifestPlaceholders["appName"] =
             if (pre) "@string/app_name_pre" else "@string/app_name"
+        // Under the icon, where launchers cut a long name short.
+        manifestPlaceholders["launcherName"] =
+            if (pre) "@string/launcher_name_pre" else "@string/app_name"
         manifestPlaceholders["appIcon"] =
             if (pre) "@mipmap/ic_launcher_pre" else "@mipmap/ic_launcher"
         manifestPlaceholders["appRoundIcon"] =

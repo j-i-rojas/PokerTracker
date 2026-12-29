@@ -175,7 +175,7 @@ and that erases the data. For the same reason, don't put a debug build on a phon
 with real history.
 
 There are two apps from the same code: Poker Tracker, and Poker Tracker PRE with a
-purple icon, for trying changes. Each has its own data.
+purple icon and "Poker PRE" under it, for trying changes. Each has its own data.
 
 1. Raise `version` in `src-tauri/tauri.conf.json`, such as from 0.1.0 to 0.1.1.
    Android compares a number made from it (0.1.1 is 1001, and 1.2.3 is 1002003),
@@ -195,7 +195,7 @@ purple icon, for trying changes. Each has its own data.
 
    It checks that:
 
-   - it has the ID, name and version of the app asked for;
+   - it has the ID, names, icon and version of the app asked for;
    - it is signed with the certificate that has this SHA-256 digest, because phones
      that have the app refuse any other:
 

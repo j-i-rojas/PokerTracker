@@ -26,7 +26,10 @@ fail() {
     exit 1
 }
 
-# Before anything is removed or built. The result must be what a commit has.
+# A run that fails, however early, leaves no APK of an earlier one.
+rm -f "$final" "$final.sha256"
+
+# Before anything is built. The result must be what a commit has.
 commit=$(git rev-parse HEAD) || fail "this is not a Git repository"
 check_committed() {
     local changes
@@ -59,20 +62,25 @@ if not re.fullmatch(r"\d+\.\d+\.\d+", version):
     sys.exit(f"The version in tauri.conf.json must be like 1.2.3, not {version}")
 major, minor, patch = map(int, version.split("."))
 app, label, config = "io.pokertracker.mobile", "Poker Tracker", {}
+launcher, icon = label, "ic_launcher"
 code = major * 1_000_000 + minor * 1_000 + patch
 if number:
     app, label, code = f"{app}.pre", f"{label} PRE", int(number)
+    launcher, icon = "Poker PRE", "ic_launcher_pre"
     version = f"{version}-pre.{number}"
     config = {"version": version, "bundle": {"android": {"versionCode": code}}}
-print(app, code, version, json.dumps(config, separators=(",", ":")), label, sep="\n")
+print(app, code, version, json.dumps(config, separators=(",", ":")), label, launcher, icon, sep="\n")
 PYTHON
 ) || fail "see above"
-{ read -r id; read -r code; read -r version; read -r config; read -r label; } <<<"$plan"
+{ read -r id; read -r code; read -r version; read -r config; read -r label; read -r launcher; read -r icon; } <<<"$plan"
 
-rm -f "$out"/*.apk "$final" "$final.sha256"
+rm -f "$out"/*.apk
 RELEASE_SCRIPT=1 cargo tauri android build --apk --config "$config" \
     --target aarch64 --target armv7 --target x86_64
 [[ -f $apk ]] || fail "the build made no $apk"
+# Checked and kept is this copy, which another build can't replace.
+cp "$apk" "$scratch/$name"
+apk=$scratch/$name
 
 echo "Checking the APK."
 # The page is compressed inside the libraries, so its files are searched before.
@@ -86,6 +94,13 @@ about=$("$tools/aapt2" dump badging "$apk")
 wanted="package: name='$id' versionCode='$code' versionName='$version'"
 [[ $about == "$wanted "* ]] || fail "it should be $wanted, but it is ${about%%$'\n'*}"
 [[ $about == *$'\n'"application-label:'$label'"$'\n'* ]] || fail "its name should be $label"
+grep -q "^launchable-activity: .* label='$launcher' " <<<"$about" ||
+    fail "the launcher should call it $launcher"
+# The build renames resource files, so the icon's file is looked up by its name.
+shown=$(sed -n "s/^application: .* icon='\(.*\)'$/\1/p" <<<"$about")
+files=$("$tools/aapt2" dump resources "$apk" |
+    awk -v name="mipmap/$icon" '$1 == "resource" { ours = $3 == name } ours && $2 == "(file)" { print $3 }')
+[[ $shown ]] && grep -qxF "$shown" <<<"$files" || fail "its icon should be $icon"
 
 permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' || true)
 [[ $permissions == "uses-permission: name='$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||

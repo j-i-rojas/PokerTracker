@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"Poker Tracker"</string>
     <string name="app_name_pre">"Poker Tracker PRE"</string>
+    <string name="launcher_name_pre">"Poker PRE"</string>
 </resources>
