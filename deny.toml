@@ -1,8 +1,10 @@
-# What `cargo deny check` accepts in the Rust dependencies. The Security action runs it.
+# What `cargo deny check` accepts in the Rust dependencies. The Security action runs it
+# with scripts/ci/dependencies.sh.
 
 [graph]
 # What we build for, and the computers that test it. Tauri's parts for Windows and
-# macOS are never used.
+# macOS are never used. It runs once for each: together, a crate that only the Android
+# app has would bring in what it needs on Linux, which nothing of ours ever builds.
 targets = [
     "aarch64-linux-android",
     "armv7-linux-androideabi",

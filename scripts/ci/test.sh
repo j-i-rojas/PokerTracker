@@ -124,6 +124,39 @@ TAGS=v999.0.0 on 1 "raise the version" pre-release main me/app check-version.sh
 pulls=$(pull 8 abc cash-out main me/app)
 TAGS=v999.0.0 on 1 "$another" cash-out dev me/app check-version.sh
 
+# The audit of the dependencies, with a `cargo` that lists the targets it is run for and
+# fails for those in BAD.
+cat >"$fake/cargo" <<'CARGO'
+#!/usr/bin/env bash
+[[ "$*" == "deny --locked --target $4 check advisories licenses bans sources" ]] || exit 9
+echo "$4" >>"$ASKED"
+[[ " ${BAD:-} " != *" $4 "* ]]
+CARGO
+chmod +x "$fake/cargo"
+mkdir -p "$fake/repo/scripts/ci"
+cp dependencies.sh "$fake/repo/scripts/ci/"
+# audit <exit code> <targets it must run for> <what deny.toml says>
+audit() {
+    local wanted=$1 targets=$2 got=0 output asked
+    printf '%s\n' "$3" >"$fake/repo/deny.toml"
+    : >"$fake/asked"
+    output=$(PATH="$fake:$PATH" ASKED=$fake/asked "$fake/repo/scripts/ci/dependencies.sh" 2>&1) || got=$?
+    asked=$(xargs <"$fake/asked")
+    if [[ $got != "$wanted" || $asked != "$targets" ]]; then
+        echo "FAILED: dependencies.sh with $3 should exit $wanted after \"$targets\"," \
+            "but it exits $got after \"$asked\": $output" >&2
+        failed=yes
+    fi
+}
+three='graph.targets = ["one", "two", "three"]'
+audit 0 "one two three" "$three"
+BAD=one audit 1 "one two three" "$three"
+BAD="two three" audit 1 "one two three" "$three"
+for list in '' 'graph.targets = []' 'graph.targets = "one"' 'graph.targets = [""]' \
+    'graph.targets = [{ triple = "one" }]' 'graph.targets = ["one"'; do
+    audit 1 "" "$list"
+done
+
 # The versions that GitHub's machines install are the ones people install by hand.
 for tool in trunk tauri-cli; do
     version=$(grep -oE "$tool@[0-9.]+" ../../README.md | cut -d@ -f2)

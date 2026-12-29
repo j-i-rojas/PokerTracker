@@ -209,7 +209,7 @@ The checks run on GitHub for each pull request, without the signing key:
 | `Checks` | `scripts/check.sh` |
 | `Debug app` | Builds the debug app for emulators and phones. The run keeps it for 7 days, as `poker-tracker-debug` |
 | `Version` | For `main`, the version must be higher than the last stable release |
-| `Dependencies` | cargo-deny looks for known vulnerabilities, abandoned crates, licenses that don't fit ours and unknown sources; `npm audit` does it for the test dependencies |
+| `Dependencies` | cargo-deny, run by `scripts/ci/dependencies.sh`, looks for known vulnerabilities, abandoned crates, licenses that don't fit ours and unknown sources; `npm audit` does it for the test dependencies |
 | `Secrets` | gitleaks looks for keys and passwords in every commit, and a search by name for key files |
 | `Workflows` | zizmor looks for unsafe settings in the actions. Medium and above fail |
 | `CodeQL` | Looks for risky code in Rust, JavaScript and the actions. Serious alerts block the merge. On pull requests it reports only on changed lines, so see also its weekly run |

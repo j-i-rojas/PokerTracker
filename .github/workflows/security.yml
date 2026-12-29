@@ -38,7 +38,7 @@ jobs:
           f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
           cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
       - name: Audit the Rust dependencies
-        run: cargo deny --locked check advisories licenses bans sources
+        run: scripts/ci/dependencies.sh
       - name: Audit the test dependencies
         if: ${{ !cancelled() }}
         run: npm audit
