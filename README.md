@@ -191,7 +191,7 @@ The checks run on GitHub for each pull request, without the signing key:
 | `Dependencies` | cargo-deny looks for known vulnerabilities, abandoned crates, licenses that don't fit ours and unknown sources; `npm audit` does it for the test dependencies |
 | `Secrets` | gitleaks looks for keys and passwords in every commit, and a search by name for key files |
 | `Workflows` | zizmor looks for unsafe settings in the actions. Medium and above fail |
-| `CodeQL` | Looks for risky code in Rust, JavaScript and the actions. Serious alerts block the merge |
+| `CodeQL` | Looks for risky code in Rust, JavaScript and the actions. Serious alerts block the merge. On pull requests it reports only on changed lines, so see also its weekly run |
 
 The last four are in `security.yml` and also run every week on `main`. The others are
 in `build.yml`.

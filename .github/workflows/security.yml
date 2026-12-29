@@ -98,8 +98,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # CodeQL reads Rust with a Cargo of its own, older than ours, that refuses the
+      # whole project over this setting. It matters only for releases.
+      - run: sed -i '/^trim-paths = /d' Cargo.toml
       # None of these languages needs a build.
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: rust, javascript-typescript, actions
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        id: analyze
+      # If CodeQL can't make sense of the Rust code, it finds nothing and still passes.
+      - name: Check that the Rust code was understood
+        run: |
+          jq -e '
+              [.runs[].properties.metricResults[]?] as $metrics
+              | def files($id): [$metrics[] | select(.ruleId == $id) | .value] | add // 0;
+              files("rust/summary/number-of-successfully-extracted-files") as $good
+              | files("rust/summary/number-of-files-extracted-with-errors") as $bad
+              | "\($good) files understood, \($bad) with errors", $good > $bad
+          ' "$SARIF/rust.sarif"
+        env:
+          SARIF: ${{ steps.analyze.outputs.sarif-output }}
