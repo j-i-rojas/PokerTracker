@@ -3,9 +3,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-import { changeSaves, closeApp, disconnect, doubleTap, forceStop, openApp, phone } from "./device.mjs";
+import {
+  PACKAGE,
+  changeSaves,
+  closeApp,
+  disconnect,
+  doubleTap,
+  forceStop,
+  openApp,
+  phone,
+} from "./device.mjs";
 
-const APP = "io.pokertracker.mobile";
 const DOWNLOADS = "/sdcard/Download";
 /** Long enough to go from a tick to a button in Settings. */
 const SLOW = 6_000;
@@ -660,14 +668,14 @@ const cases = {
 
   /** Data the app can't read, with and without something to go back to. */
   async cannotBeOpened() {
-    const files = async () => (await android.shell(`run-as ${APP} find . -name '*.db*'`)).split("\n");
+    const files = async () => (await android.shell(`run-as ${PACKAGE} find . -name '*.db*'`)).split("\n");
     const before = await fill();
     const damage = async () => {
       await send({ AddPlayer: { id: randomUUID(), name: "Broken" } });
       await forceStop(device);
       const path = (await files()).find((file) => file.endsWith("/poker.db"));
       // As long as it was, so that only the text inside is wrong.
-      await android.shell(`run-as ${APP} sed -i 's/"Broken"/"Broke"x/' ${path}`);
+      await android.shell(`run-as ${PACKAGE} sed -i 's/"Broken"/"Broke"x/' ${path}`);
       await disconnect(device);
       ({ device, page } = await openApp({ fresh: false }));
       await heading("Your data can't be opened");
@@ -712,7 +720,7 @@ const cases = {
     await importOver(smaller(before));
     await forceStop(device);
     await android.shell(
-      `run-as ${APP} sh -c 'printf "\\002" | dd of=${path} bs=1 seek=63 conv=notrunc'`,
+      `run-as ${PACKAGE} sh -c 'printf "\\002" | dd of=${path} bs=1 seek=63 conv=notrunc'`,
     );
     await disconnect(device);
     ({ device, page } = await openApp({ fresh: false }));
