@@ -1,10 +1,11 @@
-// Export, import and undo, through Android's own file pickers. Give the names of
+// Export, import and restore, through Android's own file pickers. Give the names of
 // cases to run only those. It removes its files from the phone's Downloads.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 import { changeSaves, closeApp, disconnect, doubleTap, forceStop, openApp, phone } from "./device.mjs";
 
+const APP = "io.pokertracker.mobile";
 const DOWNLOADS = "/sdcard/Download";
 /** Long enough to go from a tick to a button in Settings. */
 const SLOW = 6_000;
@@ -31,15 +32,20 @@ const invoke = (command, args) =>
 const load = () => invoke("load");
 const send = (action) => invoke("apply", { action });
 /** The error a command ends with. */
-const refusal = (command) =>
+const refusal = (command, args) =>
   page.evaluate(
-    (command) =>
-      (window.realInvoke ?? window.__TAURI__.core.invoke)(command).then(
+    ([command, args]) =>
+      (window.realInvoke ?? window.__TAURI__.core.invoke)(command, args).then(
         () => "nothing was refused",
         (error) => error,
       ),
-    command,
+    [command, args],
   );
+/** Swaps the data and the backup without the screens, and returns the data. */
+const restoreAtOnce = async () => {
+  const { turn } = await invoke("preview_restore");
+  return (await invoke("restore_backup", { turn })).data;
+};
 const sent = () => page.evaluate(() => window.saves);
 
 async function restart({ fresh = false } = {}) {
@@ -173,6 +179,22 @@ async function answerLate(command, { delay = 0, result, error }) {
   );
 }
 
+/** Has the next pick not know whether there is a backup. */
+async function unsureOfBackup() {
+  await page.evaluate(() => {
+    const real = window.__TAURI__.core.invoke;
+    let first = true;
+    const invoke = async (command, args) => {
+      const result = await real(command, args);
+      if (command !== "pick_import" || !first) return result;
+      first = false;
+      return { ...result, has_backup: null };
+    };
+    const value = { core: { invoke } };
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value });
+  });
+}
+
 /** Imports `data` over what the phone has. */
 async function importOver(data) {
   await put("t13-small.json", fileOf(data));
@@ -223,7 +245,7 @@ const cases = {
     const before = await fill();
     await openSettings();
     await none(button("Share file"), "nothing to share yet");
-    await none(button("Undo last import"), "nothing to undo yet");
+    await none(button("Restore previous data"), "nothing to restore yet");
     const { shell, save, find, back } = android;
     await button("Export data").click();
     const name = await save();
@@ -267,10 +289,16 @@ const cases = {
     assert.equal(await page.getByLabel("Currency symbol").inputValue(), "€");
     assert.ok(await page.getByRole("radio", { name: "Dark" }).isChecked());
     assert.equal(await theme(), "dark");
+    // An empty phone has nothing to go back to, now or months later.
+    await none(button("Restore previous data"), "it would erase everything");
+    assert.equal(await invoke("has_backup"), false);
     await goTo("Games");
     await see("Friday");
     await restart();
     assert.deepEqual(await load(), before);
+    await goTo("Settings");
+    await button("Export data").waitFor();
+    await none(button("Restore previous data"), "after a restart");
   },
 
   /** Where it is already tomorrow, or still yesterday, compared with UTC. */
@@ -331,7 +359,12 @@ const cases = {
     // By itself, so that the picker has room for each file.
     await cleanUp();
     await android.shell(`truncate -s ${20 * 1024 * 1024 + 1} ${DOWNLOADS}/t13-large.json`);
+    // More than the page can read: the app would never open again.
+    const numbers = structuredClone(before);
+    numbers.cash_games[0].seats[0].buy_ins[0].at_ms = 2 ** 53;
+    await put("t13-numbers.json", fileOf(numbers));
     await refuse("t13-large.json", "larger than 20 MB");
+    await refuse("t13-numbers.json", "doesn't add up");
     assert.deepEqual(await load(), before);
     assert.equal(await invoke("has_backup"), false);
   },
@@ -364,7 +397,7 @@ const cases = {
       assert.deepEqual(await refusal("confirm_import"), { Storage: "nothing_to_import" });
       assert.deepEqual(await load(), before);
     }
-    await none(button("Undo last import"), "nothing was imported");
+    await none(button("Restore previous data"), "nothing was imported");
 
     // Picking again and cancelling drops the file as well.
     await pick("t13-small.json");
@@ -393,7 +426,7 @@ const cases = {
     assert.deepEqual(await load(), before);
   },
 
-  async undo() {
+  async restorePrevious() {
     const before = await fill();
     const data = smaller(before);
     await put("t13-small.json", fileOf(data));
@@ -421,24 +454,50 @@ const cases = {
     await restart();
     await goTo("Settings");
     const changed = await load();
-    await button("Undo last import").click();
-    await sheet().getByText("since the import").waitFor();
+    await page.getByLabel("Currency symbol").fill("¥");
+    await button("Restore previous data").click();
+    await sheet().getByText("is kept, and you can bring it back").waitFor();
+    await sheet().getByText("Your unsaved changes in Settings will be lost").waitFor();
+    assert.deepEqual(await totals(), {
+      Players: ["4", "2"],
+      "Cash games": ["2", "0"],
+      "Cash tourneys": ["1", "0"],
+      "Elimination tourneys": ["1", "0"],
+      "Latest game": ["27 Dec 2025", "None"],
+    });
     await inSheet("Cancel").click();
     await noSheet();
     assert.deepEqual(await load(), changed);
-    await button("Undo last import").click();
-    await doubleTap(page, inSheet("Undo import"));
-    await see("Import undone");
-    assert.deepEqual(await load(), before);
-    assert.equal(await page.getByLabel("Currency symbol").inputValue(), "€");
+
+    // There, back and there again. A double tap counts once, slow or not.
+    for (const [delay, now, other] of [[0, before, changed], [400, changed, before], [0, before, changed]]) {
+      await changeSaves(page, { delay, commands: ["restore_backup"] });
+      await button("Restore previous data").click();
+      await doubleTap(page, inSheet("Restore"), { gap: delay ? 120 : 60 });
+      await noSheet();
+      await see("Previous data restored");
+      await page.waitForTimeout(600);
+      assert.deepEqual(await sent(), ["restore_backup"]);
+      assert.deepEqual(await load(), now);
+      assert.equal(
+        await page.getByLabel("Currency symbol").inputValue(),
+        now.settings.currency,
+      );
+      const { previous } = await invoke("preview_restore");
+      assert.equal(previous.players, other.players.length);
+    }
     assert.equal(await theme(), "dark");
-    await none(button("Undo last import"), "already undone");
-    assert.deepEqual(await refusal("undo_import"), { Storage: "no_backup" });
+    // Confirming the same question again does nothing.
+    const { turn } = await invoke("preview_restore");
+    assert.deepEqual(await refusal("restore_backup", { turn: turn - 1 }), { Storage: "outdated_preview" });
+    assert.deepEqual(await load(), before);
     await restart();
     assert.deepEqual(await load(), before);
     await goTo("Settings");
-    await button("Export data").waitFor();
-    await none(button("Undo last import"), "after a restart");
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await see("Previous data restored");
+    assert.deepEqual(await load(), changed, "after a restart");
   },
 
   /** Out of room: nothing changes, and the same file can be tried again. */
@@ -509,60 +568,157 @@ const cases = {
 
   /** There is only one backup, so a second import ends the first one's. */
   async importTwice() {
-    for (const emptied of [true, false]) {
-      await restart({ fresh: true });
-      const before = await fill();
-      const between = emptied ? { ...smaller(before), players: [] } : smaller(before);
-      await put("t13-full.json", fileOf(before));
-      await openSettings();
-      await importOver(between);
-      const leave = async () => {
-        await inSheet("Cancel").click();
-        await noSheet();
+    const before = await fill();
+    const between = smaller(before);
+    await put("t13-full.json", fileOf(before));
+    await openSettings();
+    await importOver(between);
+    const leave = async () => {
+      await inSheet("Cancel").click();
+      await noSheet();
+      await button("Cancel").click();
+      await heading("Settings");
+      assert.deepEqual(await load(), between);
+      assert.equal(await invoke("has_backup"), true);
+    };
+    await pick("t13-full.json");
+    await see("The one kept now will be gone for good");
+    await button("Import this file").click();
+    await sheet().getByText("gone for good").waitFor();
+    assert.deepEqual(await load(), between);
+    await leave();
+
+    // If the phone can't tell whether there is a backup, there may be one.
+    await unsureOfBackup();
+    await pick("t13-full.json");
+    await see("If this phone has one now, it will be gone for good");
+    await button("Import this file").click();
+    await sheet().getByText("gone for good").waitFor();
+    await leave();
+
+    // What the warning says to do keeps it.
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await see("Previous data restored");
+    assert.deepEqual(await load(), before);
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await noSheet();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await load(), between);
+
+    // And what it says will happen does.
+    const last = { ...smaller(before), settings: before.settings };
+    await importOver(last);
+    assert.deepEqual(await load(), last);
+    assert.deepEqual(await restoreAtOnce(), between);
+  },
+
+  /** A file without players and games, then the right one: the history that was
+      here first can still be brought back. */
+  async emptyFileByMistake() {
+    const before = await fill();
+    const empty = { ...smaller(before), players: [] };
+    const other = smaller(before);
+    await openSettings();
+    await importOver(empty);
+    assert.deepEqual(await load(), empty);
+    for (const unsure of [true, false]) {
+      if (unsure) await unsureOfBackup();
+      await put("t13-small.json", fileOf(other));
+      await pick("t13-small.json");
+      await see("so none are lost");
+      await none(page.getByText("gone for good"), "no backup is replaced");
+      assert.equal(await page.getByText("can restore stays as it is").count(), unsure ? 0 : 1);
+      if (unsure) {
         await button("Cancel").click();
         await heading("Settings");
-        assert.deepEqual(await load(), between);
-        assert.equal(await invoke("has_backup"), true);
-      };
-      await pick("t13-full.json");
-      await see("from before the last import");
-      await none(page.getByText("none are lost"), "the older history is");
-      await button("Import this file").click();
-      await sheet().getByText("gone for good").waitFor();
-      assert.deepEqual(await load(), between);
-      await leave();
-
-      // If the phone can't tell whether there is a backup, there may be one.
-      await page.evaluate(() => {
-        const real = window.__TAURI__.core.invoke;
-        const invoke = async (command, args) => {
-          const result = await real(command, args);
-          return command === "pick_import" ? { ...result, has_backup: null } : result;
-        };
-        const value = { core: { invoke } };
-        Object.defineProperty(window, "__TAURI__", { configurable: true, value });
-      });
-      await pick("t13-full.json");
-      await see("may also keep data from before");
-      await none(page.getByText("none are lost"), "the older history may be");
-      await button("Import this file").click();
-      await sheet().getByText("gone for good").waitFor();
-      await leave();
-
-      // What the warning says to do keeps it.
-      await button("Undo last import").click();
-      await inSheet("Undo import").click();
-      await see("Import undone");
-      assert.deepEqual(await load(), before);
-
-      // And what it says will happen does.
-      await openSettings();
-      await importOver(between);
-      await importOver(smaller(before));
-      assert.deepEqual(await load(), smaller(before));
-      await invoke("undo_import");
-      assert.deepEqual(await load(), between);
+      }
     }
+    await button("Import this file").click();
+    await see("Import finished");
+    assert.deepEqual(await load(), other);
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await see("Previous data restored");
+    assert.deepEqual(await load(), before);
+
+    // Over empty data there is nothing to keep, and so nothing to go back to.
+    await openSettings();
+    await importOver(empty);
+    await button("Restore previous data").click();
+    await sheet().getByText("there is nothing to keep").waitFor();
+    await inSheet("Restore").click();
+    await see("This phone has that data again.");
+    assert.deepEqual(await load(), before);
+    await none(button("Restore previous data"), "nothing was kept");
+    await restart();
+    await goTo("Settings");
+    await button("Export data").waitFor();
+    await none(button("Restore previous data"), "after a restart");
+  },
+
+  /** Data the app can't read, with and without something to go back to. */
+  async cannotBeOpened() {
+    const files = async () => (await android.shell(`run-as ${APP} find . -name '*.db*'`)).split("\n");
+    const before = await fill();
+    const damage = async () => {
+      await send({ AddPlayer: { id: randomUUID(), name: "Broken" } });
+      await forceStop(device);
+      const path = (await files()).find((file) => file.endsWith("/poker.db"));
+      // As long as it was, so that only the text inside is wrong.
+      await android.shell(`run-as ${APP} sed -i 's/"Broken"/"Broke"x/' ${path}`);
+      await disconnect(device);
+      ({ device, page } = await openApp({ fresh: false }));
+      await heading("Your data can't be opened");
+      return path;
+    };
+    await openSettings();
+    await importOver(smaller(before));
+    await damage();
+    await see("Don't uninstall");
+    await see("the data from before the last import or restore");
+    await button("Restore previous data").click();
+    await sheet().getByText("copied to another file on this phone first").waitFor();
+    const shown = await page.locator("table tr").first().locator("th").allInnerTexts();
+    assert.deepEqual(shown, ["", "Previous data"], "nothing is known of the rest");
+    await inSheet("Cancel").click();
+    await noSheet();
+
+    // Without a copy, nothing is touched.
+    await changeSaves(page, { error: { Storage: "not_set_aside" }, failures: 1, commands: ["restore_backup"] });
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await sheet().getByText("couldn't keep a copy").waitFor();
+    await none(page.getByRole("link", { name: "Games" }), "still closed");
+    await doubleTap(page, inSheet("Restore"));
+    await heading("Games");
+    await see("Friday");
+    assert.deepEqual(await load(), before);
+    assert.equal((await files()).filter((file) => /unreadable-\d+\.db$/.test(file)).length, 1);
+    await goTo("Settings");
+    await none(button("Restore previous data"), "it can't be read");
+    await restart();
+    assert.deepEqual(await load(), before);
+
+    // Nothing to go back to.
+    const path = await damage();
+    await none(button("Restore previous data"), "no backup");
+
+    // A database from a newer version is left alone, even with a backup.
+    await restart({ fresh: true });
+    await fill();
+    await openSettings();
+    await importOver(smaller(before));
+    await forceStop(device);
+    await android.shell(
+      `run-as ${APP} sh -c 'printf "\\002" | dd of=${path} bs=1 seek=63 conv=notrunc'`,
+    );
+    await disconnect(device);
+    ({ device, page } = await openApp({ fresh: false }));
+    await heading("Your data can't be opened");
+    await see("newer version of Poker Tracker");
+    await none(button("Restore previous data"), "a newer database");
   },
 
   /** An export that ends when the user is back in Settings, or its error,
@@ -582,9 +738,9 @@ const cases = {
       await goTo("Games");
       await heading("Games");
       await goTo("Settings");
-      const undo = button("Undo last import");
-      await undo.scrollIntoViewIfNeeded();
-      const box = await undo.boundingBox();
+      const restore = button("Restore previous data");
+      await restore.scrollIntoViewIfNeeded();
+      const box = await restore.boundingBox();
       await page.evaluate(() => {
         window.reached = [];
         document.addEventListener("click", (event) => window.reached.push(event.target.textContent));
@@ -601,24 +757,24 @@ const cases = {
       assert.ok(late < 250, `the press came ${late} ms late, which proves nothing`);
       assert.deepEqual(await page.evaluate(() => window.reached), [], `${name}: ${JSON.stringify(answer)}`);
       await page.waitForTimeout(400);
-      await undo.click();
+      await restore.click();
       await inSheet("Cancel").click();
       await noSheet();
     }
   },
 
-  /** An undo takes a moment, and Import is tapped meanwhile. */
-  async importDuringUndo() {
+  /** Restoring takes a moment, and Import is tapped meanwhile. */
+  async importDuringRestore() {
     const before = await fill();
     await openSettings();
     await importOver(smaller(before));
-    await answerLate("undo_import", { delay: SLOW });
-    await button("Undo last import").click();
-    await inSheet("Undo import").click();
+    await answerLate("restore_backup", { delay: SLOW });
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
     await inSheet("Close").click();
     await noSheet();
     await button("Import data").click();
-    await see("Import undone");
+    await see("Previous data restored");
     await page.waitForTimeout(1_000);
     assert.ok(!(await page.evaluate(() => window.calls)).includes("pick_import"), "no picker");
     await none(page.getByRole("alert"), "nothing went wrong");
@@ -692,7 +848,7 @@ const cases = {
     await inSheet("Replace data").click();
     await see("Import finished");
     // The backup has it too.
-    assert.deepEqual(await invoke("undo_import"), saved);
+    assert.deepEqual(await restoreAtOnce(), saved);
   },
 
   async failedTick() {
@@ -700,29 +856,30 @@ const cases = {
     await openSettings();
     const before = await load();
     await importOver(smaller(before));
-    await invoke("undo_import");
-    await importOver(before);
+    await restoreAtOnce();
+    await openSettings();
     await showPayouts();
 
-    // The undo waits for the tick, which fails, so it isn't done.
+    // Restoring waits for the tick, which fails, so it isn't done.
     const now = await load();
     await changeSaves(page, { delay: SLOW, error: FULL, failures: 1 });
     await page.getByRole("checkbox", { name: /Beto/ }).click();
     await hurryToSettings();
-    await button("Undo last import").click();
-    await inSheet("Undo import").click();
+    await button("Restore previous data").click();
     assert.equal((await sent()).length, 1);
     assert.deepEqual(await load(), now);
-    await sheet().getByText("the change before it").waitFor();
+    await see("the change before it");
+    await none(sheet(), "nothing to confirm");
     assert.deepEqual(await load(), now);
-    await sheet().getByText("couldn't be marked as sent").waitFor();
-    await inSheet("Undo import").click();
-    await see("Import undone");
+    await see("couldn't be marked as sent");
+    await button("Restore previous data").click();
+    await inSheet("Restore").click();
+    await see("Previous data restored");
     await none(page.getByText("couldn't be marked as sent"), "the notice is about the old data");
   },
 
-  /** A tick queued before an undo must not land on what the undo brings back. */
-  async undoAfterATick() {
+  /** A tick queued before restoring must not land on what comes back. */
+  async restoreAfterATick() {
     const showPayouts = await openPayouts();
     await openSettings();
     const before = await load();
@@ -731,11 +888,11 @@ const cases = {
     await changeSaves(page, { delay: SLOW });
     await page.getByRole("checkbox", { name: /Beto/ }).click();
     await hurryToSettings();
-    await button("Undo last import").click();
-    await inSheet("Undo import").click();
-    assert.equal(await invoke("has_backup"), true, "the undo waits");
+    await button("Restore previous data").click();
+    await none(sheet(), "it waits, so that the totals are right");
     assert.equal(paidTick(await load()), null, "still being saved");
-    await see("Import undone");
+    await inSheet("Restore").click();
+    await see("Previous data restored");
     assert.equal((await sent()).length, 1);
     assert.deepEqual(await load(), before);
     await page.waitForTimeout(SLOW);
@@ -743,6 +900,8 @@ const cases = {
     // The screens have the same data.
     await showPayouts();
     assert.equal(await page.getByRole("checkbox", { name: /Beto/ }).isChecked(), false);
+    // The tick is in what was replaced.
+    assert.equal(paidTick(await restoreAtOnce()), 1_000_000);
   },
 };
 

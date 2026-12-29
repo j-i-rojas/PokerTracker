@@ -178,6 +178,33 @@ async function cashNight() {
   await see("$0 of $53,000 sent");
   for (const name of ["Caro", "Dani", "Eva"]) await box(new RegExp(name)).click();
   await see("$53,000 of $53,000 sent");
+
+  step("a mistake found after paying");
+  await button("Reopen game").click();
+  await inSheet("Reopen game").click();
+  await button("Count chips").click();
+  // One black chip of Caro's was Dani's.
+  await link(/^Caro/).click();
+  await saveCount("Caro", { Black: 6 });
+  await link(/^Dani/).click();
+  await saveCount("Dani", { Black: 2 });
+  await button("Close game").click();
+  await see(
+    "$53,000 marked as sent. The payouts are $53,000 in all. Still to send: $5,000. To get back: $5,000.",
+  );
+  assert.ok(await box(/^Eva/).isChecked(), "hers is the same");
+  await see("$37,000 was marked as sent. Ask for $5,000 back.");
+  await see("$12,000 was marked as sent. Send $5,000 more.");
+  // It was Caro's after all, and nothing has to be sent.
+  await button("Reopen game").click();
+  await inSheet("Reopen game").click();
+  await button("Count chips").click();
+  await link(/^Caro/).click();
+  await saveCount("Caro", { Black: 7 });
+  await link(/^Dani/).click();
+  await saveCount("Dani", { Black: 1 });
+  await button("Close game").click();
+  await see("$53,000 of $53,000 sent");
 }
 
 async function elimination() {

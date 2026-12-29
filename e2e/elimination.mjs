@@ -1090,6 +1090,46 @@ const cases = {
     await see("$12,000 of $36,000 sent");
     assert.ok(await box(/^Caro/).isChecked());
 
+    // Dani got the $24,000, and then the split is put back.
+    await box(/^Dani/).click();
+    await see("$36,000 of $36,000 sent");
+    await button("Reopen tourney").click();
+    await sheet().getByText("remembers the prizes you marked as sent").waitFor();
+    await inSheet("Reopen tourney").click();
+    await button("Change split").click();
+    await sheet().getByLabel("1st place, %").fill("50");
+    await sheet().getByLabel("2nd place, %").fill("40");
+    await sheet().getByLabel("3rd place, %").fill("10");
+    await inSheet("Save").click();
+    await noSheet();
+    await button("Close tourney").click();
+    await see("$24,000 was marked as sent. Send $6,000 more.");
+    await see("$12,000 was marked as sent. Ask for $6,000 back.");
+    await see("$36,000 marked as sent. The payouts are $36,000 in all. Still to send: $6,000. To get back: $6,000.");
+    for (const name of [/^Dani/, /^Caro/]) {
+      assert.ok(!(await box(name).isChecked()));
+      await box(name).click();
+      await inSheet("Mark as settled").click();
+      await noSheet();
+    }
+    await see("$36,000 of $36,000 sent");
+
+    // Without a third prize, what Caro got has to come back.
+    await button("Reopen tourney").click();
+    await inSheet("Reopen tourney").click();
+    await button("Change split").click();
+    await sheet().getByLabel("2nd place, %").fill("50");
+    await inSheet("Remove 3rd place").click();
+    await inSheet("Save").click();
+    await noSheet();
+    await button("Close tourney").click();
+    await see("$6,000 was marked as sent. Ask for $6,000 back.");
+    await box(/^Caro/).click();
+    await inSheet("Mark as settled").click();
+    await noSheet();
+    await box(/^Caro/).waitFor({ state: "detached" });
+    await see("$30,000 of $30,000 sent");
+
     await button("Edit").click();
     await inSheet("Delete tourney").click();
     await sheet().getByRole("heading", { name: "Delete New Year?" }).waitFor();
