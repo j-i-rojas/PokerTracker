@@ -197,6 +197,7 @@ fn cash_game(bank: Id, seats: Vec<Seat>) -> CashGame {
         chip_set: Settings::default().chip_set,
         usual_buy_in: 1_000_000,
         seats,
+        handovers: vec![],
         closed: false,
     }
 }

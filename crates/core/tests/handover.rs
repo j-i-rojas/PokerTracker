@@ -1,0 +1,830 @@
+//! The bank leaving a cash game and handing the money over.
+
+mod common;
+
+use common::{BUY_IN, GAME, Table, friday};
+use poker_core::*;
+
+/// $26,000
+const CAROS: [u32; 4] = [0, 0, 1, 5];
+/// $12,000
+const TWELVE: [u32; 4] = [0, 0, 2, 2];
+
+fn unmark_is_locked(t: &mut Table, name: &str) {
+    let marks = t.seat(name).sent.len();
+    assert_eq!(t.unmark(name, marks), Err(RuleError::BeforeHandover));
+}
+
+#[test]
+fn bank_leaves_and_hands_over_the_rest() {
+    let mut t = friday();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap(); // Ana keeps $12,000
+    let mark = |name, buy_ins, cash_outs, sent| SeatMark {
+        player: t.id(name),
+        buy_ins,
+        cash_outs,
+        sent,
+    };
+    assert_eq!(
+        t.game().handovers,
+        [Handover {
+            id,
+            from: t.id("Ana"),
+            to: t.id("Beto"),
+            kept: 1_200_000,
+            amount: 3_800_000,
+            at_ms: 1_234,
+            cash_out: Some(id),
+            from_sent: 0,
+            before: vec![
+                mark("Ana", 1, 1, 1),
+                mark("Beto", 2, 0, 0),
+                mark("Caro", 1, 0, 0),
+                mark("Dani", 1, 0, 0),
+            ],
+        }]
+    );
+    assert_eq!(t.game().bank, t.id("Beto"));
+    assert_eq!(bank_holds(t.game()), 3_800_000);
+    assert_eq!(t.seat("Ana").cash_outs[0].id, id);
+    assert_eq!(t.seat("Ana").sent, [1_200_000]);
+
+    // Ana has her money, so there is nothing to send her or ask back.
+    assert!(t.left("Ana").paid);
+    let list = left_payouts(t.game());
+    assert_eq!((list.still_to_send, list.to_get_back), (0, 0));
+}
+
+#[test]
+fn the_preview_shows_what_is_held_kept_and_sent() {
+    let mut t = friday();
+    t.count("Ana", CAROS);
+    let shown = preview_handover(t.game(), Some(&TWELVE)).unwrap();
+    let expected = HandoverPreview {
+        held: 5_000_000,
+        kept: 1_200_000,
+        amount: 3_800_000,
+    };
+    assert_eq!(shown, expected);
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(t.seat("Ana").count, None, "the cash-out replaces it");
+}
+
+#[test]
+fn an_unpaid_leaver_becomes_the_new_banks_job() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap(); // not paid yet
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 3_800_000);
+    assert_eq!(left_payouts(t.game()).still_to_send, 2_600_000);
+    t.pay("Caro", true).unwrap();
+    assert_eq!(bank_holds(t.game()), 1_200_000);
+    assert_eq!(left_payouts(t.game()).still_to_send, 0);
+}
+
+#[test]
+fn a_paid_leaver_is_not_the_new_banks_job() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 1_200_000);
+    assert_eq!(left_payouts(t.game()).still_to_send, 0);
+}
+
+#[test]
+fn a_bank_that_is_not_playing_hands_over_everything() {
+    let mut t = friday();
+    t.set_bank("Eva");
+    assert_eq!(
+        t.hand_over("Beto", Some([0; 4])),
+        Err(RuleError::NotInPlay),
+        "there are no chips to count"
+    );
+    let id = t.hand_over("Beto", None).unwrap();
+    let h = &t.game().handovers[0];
+    assert_eq!((h.kept, h.amount, h.cash_out), (0, 5_000_000, None));
+    assert_eq!(t.game().seats.len(), 4);
+
+    // Nothing but this transfer knows Eva now.
+    let eva = t.id("Eva");
+    let delete = Action::DeletePlayer { id: eva };
+    assert_eq!(t.apply(delete.clone()), Err(RuleError::PlayerHasHistory));
+    t.undo_handover(id).unwrap();
+    assert_eq!(t.game().bank, eva);
+    assert_eq!(bank_holds(t.game()), 5_000_000);
+    t.set_bank("Ana");
+    t.apply(delete).unwrap();
+}
+
+#[test]
+fn a_bank_in_play_must_be_counted() {
+    let mut t = friday();
+    assert_eq!(t.hand_over("Beto", None), Err(RuleError::BadCount));
+    let preview = |counts: &[u32]| preview_handover(t.game(), Some(counts));
+    assert_eq!(preview(&[0; 3]), Err(RuleError::BadCount));
+    let over = RuleError::MoreThanOnTable { over: 100_000 };
+    assert_eq!(preview(&[0, 0, 1, 10]), Err(over));
+}
+
+#[test]
+fn the_new_bank_is_another_known_player() {
+    let mut t = friday();
+    assert_eq!(t.hand_over("Ana", Some(TWELVE)), Err(RuleError::SameBank));
+    let handover = t.new_id();
+    let action = Action::HandOverBank {
+        game: GAME,
+        handover,
+        to: Id::from_u128(77),
+        counts: Some(TWELVE.to_vec()),
+        amount: 3_800_000,
+    };
+    assert_eq!(t.apply(action), Err(RuleError::NotFound));
+    // Eva is not in the game.
+    t.hand_over("Eva", Some(TWELVE)).unwrap();
+    assert_eq!(bank_holds(t.game()), 3_800_000);
+}
+
+#[test]
+fn three_banks_in_a_row_balance_at_closing() {
+    let mut t = friday();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.hand_over("Caro", Some([0, 0, 0, 1])).unwrap(); // $5,000
+    t.hand_over("Eva", Some([0, 0, 1, 4])).unwrap(); // $21,000
+    let amounts: Vec<Cents> = t.game().handovers.iter().map(|h| h.amount).collect();
+    assert_eq!(amounts, [3_800_000, 3_300_000, 1_200_000]);
+    t.count("Dani", TWELVE);
+    t.close().unwrap();
+    assert_eq!(t.nets(), [200_000, -1_500_000, 1_100_000, 200_000]);
+    assert_eq!(leaderboard(&t.data, Scope::AllTime).len(), 4);
+
+    // Eva only sends Dani theirs. Nobody else sends or returns anything.
+    let list = cash_payouts(t.game());
+    assert_eq!((list.still_to_send, list.to_get_back), (1_200_000, 0));
+    assert_eq!(list.bank_keeps, None);
+    let unpaid: Vec<Id> = list
+        .rows
+        .iter()
+        .filter(|r| !r.paid)
+        .map(|r| r.player)
+        .collect();
+    assert_eq!(unpaid, [t.id("Dani")]);
+    t.pay("Dani", true).unwrap();
+    assert_eq!(bank_holds(t.game()), 0);
+}
+
+#[test]
+fn a_new_bank_who_had_been_paid_holds_that_money_again() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.hand_over("Caro", Some(TWELVE)).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 1_200_000);
+    assert_eq!(bank_holds(t.game()), 3_800_000);
+    // It is with the bank's money already, so there is nothing to tick.
+    assert_eq!(t.find_left("Caro"), None);
+    assert_eq!(t.pay("Caro", true), Err(RuleError::NotAPayout));
+    let list = left_payouts(t.game());
+    assert_eq!((list.bank_keeps, list.to_get_back), (Some(2_600_000), 0));
+
+    // They keep it when they hand over in turn.
+    t.hand_over("Dani", None).unwrap();
+    let h = &t.game().handovers[1];
+    assert_eq!((h.kept, h.amount, h.from_sent), (2_600_000, 1_200_000, 1));
+    assert_eq!(t.seat("Caro").sent, [2_600_000]);
+    assert!(t.left("Caro").paid);
+}
+
+#[test]
+fn a_new_bank_who_was_not_paid_keeps_theirs() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.hand_over("Caro", Some(TWELVE)).unwrap();
+    assert_eq!(bank_holds(t.game()), 3_800_000);
+    t.hand_over("Dani", None).unwrap();
+    assert_eq!(t.game().handovers[1].amount, 1_200_000);
+    assert_eq!(t.seat("Caro").sent, [2_600_000]);
+}
+
+#[test]
+fn the_old_bank_returns_and_is_paid_only_the_difference() {
+    let mut t = friday();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.buy_in("Ana", BUY_IN).unwrap(); // $60,000 in
+    assert_eq!(bank_holds(t.game()), 4_800_000);
+    t.count("Ana", [0, 0, 0, 3]); // $15,000
+    t.count("Beto", [0; 4]);
+    t.count("Caro", [0, 0, 1, 4]); // $21,000
+    t.count("Dani", TWELVE);
+    t.close().unwrap();
+    let row = t.payout("Ana");
+    assert_eq!((row.amount, row.sent), (2_700_000, 1_200_000));
+    assert_eq!(row.correction, Some(Correction::SendMore(1_500_000)));
+    let list = cash_payouts(t.game());
+    assert_eq!((list.still_to_send, list.to_get_back), (4_800_000, 0));
+    for name in ["Ana", "Caro", "Dani"] {
+        t.pay(name, true).unwrap();
+    }
+    assert_eq!(bank_holds(t.game()), 0);
+}
+
+#[test]
+fn an_old_bank_is_the_bank_again() {
+    let mut t = friday();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.hand_over("Ana", Some([0, 0, 0, 1])).unwrap(); // Beto keeps $5,000
+    assert_eq!(t.game().handovers[1].amount, 3_300_000);
+    assert_eq!(bank_holds(t.game()), 4_500_000, "with what they had kept");
+    t.count("Caro", [0, 0, 1, 4]);
+    t.count("Dani", TWELVE);
+    t.close().unwrap();
+    // Ana isn't asked for the $12,000 they kept.
+    let list = cash_payouts(t.game());
+    assert_eq!(list.bank_keeps, Some(1_200_000));
+    assert_eq!((list.still_to_send, list.to_get_back), (3_300_000, 0));
+    assert!(list.rows.iter().all(|row| row.player != t.id("Ana")));
+    t.reopen();
+
+    t.hand_over("Dani", None).unwrap();
+    let h = &t.game().handovers[2];
+    assert_eq!((h.kept, h.amount), (1_200_000, 3_300_000));
+    assert_eq!(t.seat("Ana").sent, [1_200_000]);
+}
+
+#[test]
+fn a_transfer_that_is_not_the_one_shown_is_refused() {
+    let mut t = friday();
+    let id = t.new_id();
+    let try_with = |t: &mut Table, amount| t.hand_over_as(id, "Beto", Some(TWELVE), amount);
+    t.buy_in("Dani", BUY_IN).unwrap(); // since the preview
+    assert_eq!(try_with(&mut t, 3_800_000), Err(RuleError::AmountChanged));
+    assert_eq!(try_with(&mut t, -4_800_000), Err(RuleError::AmountChanged));
+    try_with(&mut t, 4_800_000).unwrap();
+}
+
+#[test]
+fn a_bank_that_sent_too_much_is_short() {
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", [0, 0, 0, 8]).unwrap(); // $40,000
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    assert_eq!(bank_holds(t.game()), 1_000_000);
+    assert_eq!(
+        t.hand_over("Beto", Some(TWELVE)),
+        Err(RuleError::BankIsShort)
+    );
+    // Exactly nothing to transfer is fine.
+    t.hand_over("Beto", Some([0, 0, 0, 2])).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 0);
+    // Beto may still ask Caro for it.
+    let back = Some(Correction::GetBack(4_000_000));
+    assert_eq!(t.left("Caro").correction, back);
+}
+
+#[test]
+fn a_bank_who_keeps_nothing_gets_no_entry() {
+    let mut t = friday();
+    t.hand_over("Beto", Some([0; 4])).unwrap();
+    assert!(t.seat("Ana").sent.is_empty());
+    assert_eq!(t.find_left("Ana"), None);
+    assert_eq!(bank_holds(t.game()), 5_000_000);
+}
+
+#[test]
+fn what_a_bank_was_sent_before_is_replaced_by_what_they_keep() {
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    t.set_bank("Caro");
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 3_800_000);
+    assert_eq!(t.seat("Caro").sent, [2_600_000, 1_200_000]);
+    t.undo_handover(id).unwrap();
+    assert_eq!(t.seat("Caro").sent, [2_600_000]);
+}
+
+#[test]
+fn what_was_recorded_before_is_locked() {
+    let mut t = friday();
+    let locked = Err(RuleError::BeforeHandover);
+    let caros = t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    let danis = t.seat("Dani").buy_ins[0].id;
+    let caros_buy_in = t.seat("Caro").buy_ins[0].id;
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+
+    t.count("Dani", [0; 4]); // a count changes nothing about it
+    for buy_in in [danis, caros_buy_in] {
+        assert_eq!(t.delete_buy_in(buy_in), locked);
+    }
+    t.set_count("Dani", None).unwrap();
+    assert_eq!(t.undo_cash_out(caros), locked);
+    assert_eq!(t.undo_cash_out(id), locked, "only with the transfer");
+    unmark_is_locked(&mut t, "Caro");
+    unmark_is_locked(&mut t, "Ana");
+    for name in ["Ana", "Caro", "Dani"] {
+        let player = t.id(name);
+        assert_eq!(t.apply(Action::RemoveSeat { game: GAME, player }), locked);
+    }
+    let bank = t.id("Dani");
+    let set_bank = Action::SetCashBank { game: GAME, bank };
+    assert_eq!(t.apply(set_bank.clone()), locked);
+
+    // What came later isn't.
+    let rebuy = t.buy_in("Caro", BUY_IN).unwrap();
+    t.delete_buy_in(rebuy).unwrap();
+    t.buy_in("Caro", BUY_IN).unwrap();
+    let later = t.cash_out("Caro", [0, 0, 0, 1]).unwrap();
+    t.pay("Caro", true).unwrap();
+    for _ in 0..2 {
+        t.unmark("Caro", 2).unwrap();
+        assert_eq!(t.seat("Caro").sent, [2_600_000]);
+    }
+    unmark_is_locked(&mut t, "Caro");
+    t.undo_cash_out(later).unwrap();
+
+    // Undone, all of it is free again.
+    t.undo_handover(id).unwrap();
+    t.pay("Caro", false).unwrap();
+    t.delete_buy_in(danis).unwrap();
+    t.apply(set_bank).unwrap();
+}
+
+#[test]
+fn payments_from_before_stay_locked_once_closed() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.count("Beto", [0; 4]);
+    t.count("Dani", TWELVE);
+    t.close().unwrap();
+    unmark_is_locked(&mut t, "Caro");
+    unmark_is_locked(&mut t, "Ana");
+    t.pay("Dani", true).unwrap();
+    t.pay("Dani", false).unwrap();
+}
+
+/// Someone may have been sent money and have no buy-ins any more.
+#[test]
+fn money_sent_to_someone_without_buy_ins_is_locked_too() {
+    let mut t = friday();
+    let locked = Err(RuleError::BeforeHandover);
+    let cash_out = t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    let buy_in = t.seat("Caro").buy_ins[0].id;
+    t.delete_buy_in(buy_in).unwrap();
+    let mut settled = t.clone();
+
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!(t.game().handovers[0].amount, 200_000);
+    unmark_is_locked(&mut t, "Caro");
+    // The new bank gets it back.
+    t.pay("Caro", true).unwrap();
+    assert_eq!(bank_holds(t.game()), 2_800_000);
+
+    // All of it came back before the transfer. Without the seat, that is lost.
+    settled.pay("Caro", true).unwrap();
+    settled.hand_over("Beto", Some(TWELVE)).unwrap();
+    let player = settled.id("Caro");
+    let remove = Action::RemoveSeat { game: GAME, player };
+    assert_eq!(settled.apply(remove), locked);
+}
+
+#[test]
+fn a_seat_without_anything_recorded_can_go() {
+    let mut t = friday();
+    let player = t.id("Eva");
+    t.apply(Action::AddSeat { game: GAME, player }).unwrap();
+    t.set_bank("Eva");
+    let id = t.hand_over("Beto", None).unwrap();
+    t.apply(Action::RemoveSeat { game: GAME, player }).unwrap();
+    t.undo_handover(id).unwrap();
+    assert_eq!(t.game().bank, player);
+}
+
+#[test]
+fn undoing_brings_everything_back() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    let before = t.data.clone();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.undo_handover(id).unwrap();
+    assert_eq!(t.data, before);
+    assert!(t.seat("Ana").in_play());
+    assert_eq!(t.undo_handover(id), Err(RuleError::NotFound));
+}
+
+#[test]
+fn undoing_keeps_what_others_did_since() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.buy_in("Beto", BUY_IN).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.cash_out("Dani", [0, 0, 0, 1]).unwrap();
+    t.undo_handover(id).unwrap();
+    assert_eq!(t.game().bank, t.id("Ana"));
+    assert_eq!(t.seat("Beto").buy_ins.len(), 3);
+    assert_eq!(t.seat("Caro").sent, [2_600_000]);
+    assert_eq!(t.seat("Dani").cash_outs.len(), 1);
+    assert_eq!(bank_holds(t.game()), 3_400_000);
+}
+
+#[test]
+fn only_the_latest_handover_is_undone() {
+    let mut t = friday();
+    let first = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    let second = t.hand_over("Caro", Some([0; 4])).unwrap();
+    assert_eq!(t.undo_handover(first), Err(RuleError::NotTheLatest));
+    t.undo_handover(second).unwrap();
+    assert_eq!(t.game().bank, t.id("Beto"));
+    unmark_is_locked(&mut t, "Ana");
+    t.undo_handover(first).unwrap();
+    assert_eq!(t.game().bank, t.id("Ana"));
+}
+
+#[test]
+fn a_handover_stays_once_the_old_bank_did_something() {
+    let mut t = friday();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    let left = Err(RuleError::LeftSince);
+    let rebuy = t.buy_in("Ana", BUY_IN).unwrap();
+    assert_eq!(t.undo_handover(id), left);
+    let cash_out = t.cash_out("Ana", [0, 0, 0, 1]).unwrap();
+    t.pay("Ana", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    t.delete_buy_in(rebuy).unwrap();
+    assert_eq!(t.undo_handover(id), left, "a payment is still marked");
+    t.pay("Ana", false).unwrap();
+    t.undo_handover(id).unwrap();
+
+    // Also a bank that wasn't playing before.
+    let mut t = friday();
+    t.set_bank("Eva");
+    let id = t.hand_over("Beto", None).unwrap();
+    let player = t.id("Eva");
+    t.apply(Action::AddSeat { game: GAME, player }).unwrap();
+    t.buy_in("Eva", BUY_IN).unwrap();
+    assert_eq!(t.undo_handover(id), left);
+}
+
+#[test]
+fn closing_and_reopening_keeps_handovers() {
+    let mut t = friday();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    t.count("Beto", [0; 4]);
+    t.count("Caro", CAROS);
+    t.count("Dani", TWELVE);
+    let before = t.data.clone();
+    t.close().unwrap();
+    assert_eq!(t.undo_handover(id), Err(RuleError::GameClosed));
+    assert_eq!(
+        t.hand_over("Caro", Some([0; 4])),
+        Err(RuleError::GameClosed)
+    );
+    t.reopen();
+    assert_eq!(t.data, before);
+    t.undo_handover(id).unwrap();
+}
+
+#[test]
+fn a_repeated_handover_is_recorded_once() {
+    let mut t = friday();
+    let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
+    let repeat = |t: &mut Table| {
+        let before = t.data.clone();
+        t.hand_over_as(id, "Beto", Some(TWELVE), 3_800_000).unwrap();
+        assert_eq!(t.data, before);
+    };
+    repeat(&mut t);
+    t.buy_in("Ana", BUY_IN).unwrap();
+    repeat(&mut t);
+    let second = t.hand_over("Ana", Some([0; 4])).unwrap();
+    repeat(&mut t);
+
+    // The same ID for anything else is refused.
+    let duplicate = Err(RuleError::DuplicateId);
+    let mut other = |to, counts, amount| t.hand_over_as(id, to, counts, amount);
+    assert_eq!(other("Caro", Some(TWELVE), 3_800_000), duplicate);
+    assert_eq!(other("Beto", Some(CAROS), 3_800_000), duplicate);
+    assert_eq!(other("Beto", None, 3_800_000), duplicate);
+    assert_eq!(other("Beto", Some(TWELVE), 3_700_000), duplicate);
+    assert_eq!(t.cash_out_as(second, "Dani", [0; 4]), duplicate);
+
+    // Nor does a handover take the ID of a cash-out, or the other way round.
+    let mut t = friday();
+    t.set_bank("Eva");
+    let cash_out = t.cash_out("Caro", CAROS).unwrap();
+    assert_eq!(t.hand_over_as(cash_out, "Beto", None, 5_000_000), duplicate);
+    let handover = t.hand_over("Beto", None).unwrap();
+    assert_eq!(t.cash_out_as(handover, "Dani", [0; 4]), duplicate);
+}
+
+#[test]
+fn the_clock_does_not_matter() {
+    let play = |step_ms| {
+        let mut t = friday();
+        (t.now_ms, t.step_ms) = (1_000_000, step_ms);
+        t.cash_out("Caro", CAROS).unwrap();
+        t.pay("Caro", true).unwrap();
+        t.hand_over("Beto", Some(TWELVE)).unwrap();
+        t.buy_in("Ana", BUY_IN).unwrap();
+        t.buy_in("Caro", BUY_IN).unwrap();
+        t.cash_out("Caro", [0, 0, 0, 1]).unwrap();
+        t.pay("Caro", true).unwrap();
+        t.pay("Caro", false).unwrap();
+        unmark_is_locked(&mut t, "Caro");
+        let last = t.hand_over("Dani", Some([0; 4])).unwrap();
+        t.undo_handover(last).unwrap();
+        t.hand_over("Caro", Some([0; 4])).unwrap();
+        let game = &mut t.data.cash_games[0];
+        for seat in &mut game.seats {
+            seat.buy_ins.iter_mut().for_each(|b| b.at_ms = 0);
+            seat.cash_outs.iter_mut().for_each(|c| c.at_ms = 0);
+        }
+        game.handovers.iter_mut().for_each(|h| h.at_ms = 0);
+        t.data
+    };
+    assert_eq!(play(1_000), play(-1_000));
+}
+
+const NAMES: [&str; 5] = ["Ana", "Beto", "Caro", "Dani", "Eva"];
+
+/// Numbers that look random and are the same each time (xorshift).
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % end
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> Option<T> {
+        (!items.is_empty()).then(|| items[self.below(items.len())])
+    }
+}
+
+/// Whole chips worth about `most` or less, all of it one time in three.
+fn some_chips(random: &mut Random, most: Cents) -> [u32; 4] {
+    let whites = most.max(0) as usize / 10_000;
+    let whites = match random.below(3) {
+        0 => whites,
+        1 => random.below(whites + 1),
+        _ => random.below(whites / 4 + 1),
+    };
+    [whites as u32, 0, 0, 0]
+}
+
+/// The total marked as sent to `player` by now.
+fn got(game: &CashGame, player: Id) -> Cents {
+    let seat = game.seats.iter().find(|seat| seat.player == player);
+    seat.and_then(|seat| seat.sent.last().copied()).unwrap_or(0)
+}
+
+fn bought_in(game: &CashGame) -> Cents {
+    let buy_ins = game.seats.iter().flat_map(|seat| &seat.buy_ins);
+    buy_ins.map(|buy_in| buy_in.amount).sum()
+}
+
+fn random_action(random: &mut Random, t: &mut Table) -> Action {
+    let name = NAMES[random.below(5)];
+    let player = t.id(name);
+    let id = t.new_id();
+    let game = t.game();
+    let counted: Cents = game
+        .seats
+        .iter()
+        .filter_map(|seat| Some(chips_value(&game.chip_set, seat.count.as_ref()?)))
+        .sum();
+    let rest = on_table(game) - counted;
+    let seats = || game.seats.iter();
+    match random.below(if game.closed { 24 } else { 100 }) {
+        // The first ones also work in a closed game.
+        0..12 => Action::MarkPayoutPaid { game: GAME, player },
+        12..18 => {
+            let marks = seats().find(|seat| seat.player == player);
+            Action::UnmarkPayout {
+                game: GAME,
+                player,
+                marks: marks.map_or(0, |seat| seat.sent.len()),
+            }
+        }
+        18..24 => Action::ReopenCashGame { game: GAME },
+        24..36 => Action::AddBuyIn {
+            game: GAME,
+            player,
+            buy_in: id,
+            amount: (1 + random.below(20) as Cents) * 50_000,
+        },
+        36..44 => {
+            let ids: Vec<Id> = seats()
+                .flat_map(|seat| seat.buy_ins.iter().map(|buy_in| buy_in.id))
+                .collect();
+            Action::DeleteBuyIn {
+                game: GAME,
+                buy_in: random.pick(&ids).unwrap_or(id),
+            }
+        }
+        44..52 => Action::CashOut {
+            game: GAME,
+            player,
+            cash_out: id,
+            counts: some_chips(random, rest).to_vec(),
+        },
+        52..56 => {
+            let ids: Vec<Id> = seats()
+                .flat_map(|seat| seat.cash_outs.iter().map(|cash_out| cash_out.id))
+                .collect();
+            Action::UndoCashOut {
+                game: GAME,
+                cash_out: random.pick(&ids).unwrap_or(id),
+            }
+        }
+        56..64 => Action::HandOverBank {
+            game: GAME,
+            handover: id,
+            to: player,
+            counts: None,
+            amount: 0,
+        },
+        64..72 => Action::UndoHandover {
+            game: GAME,
+            handover: game.handovers.last().map_or(id, |last| last.id),
+        },
+        72..74 => Action::SetCashBank {
+            game: GAME,
+            bank: player,
+        },
+        74..76 => Action::RemoveSeat { game: GAME, player },
+        76..80 => Action::AddSeat { game: GAME, player },
+        80..84 => Action::SetCount {
+            game: GAME,
+            player,
+            counts: None,
+        },
+        // Count everyone, so that the game often closes.
+        84..92 => {
+            let uncounted = cash_summary(game).uncounted;
+            let player = uncounted.first().copied().unwrap_or(player);
+            let counts = if uncounted.len() == 1 {
+                [(rest.max(0) / 10_000) as u32, 0, 0, 0]
+            } else {
+                some_chips(random, rest)
+            };
+            Action::SetCount {
+                game: GAME,
+                player,
+                counts: Some(counts.to_vec()),
+            }
+        }
+        _ => Action::CloseCashGame { game: GAME },
+    }
+}
+
+/// Gives a handover the bank's chips and the amount that the preview shows.
+fn with_preview(random: &mut Random, t: &Table, action: Action) -> Action {
+    let Action::HandOverBank {
+        game, handover, to, ..
+    } = action
+    else {
+        return action;
+    };
+    let mut seats = t.game().seats.iter();
+    let in_play = seats.any(|seat| seat.player == t.game().bank && seat.in_play());
+    let most = on_table(t.game());
+    let counts = in_play.then(|| some_chips(random, most).to_vec());
+    let shown = preview_handover(t.game(), counts.as_deref());
+    Action::HandOverBank {
+        game,
+        handover,
+        to,
+        counts,
+        amount: shown.map_or(0, |shown| shown.amount),
+    }
+}
+
+/// What the bank has in its hands after `action`, given what it had: only the money
+/// that this action moved.
+fn moved(held: Cents, before: &CashGame, after: &CashGame, action: &Action) -> Cents {
+    match action {
+        Action::AddBuyIn { .. } | Action::DeleteBuyIn { .. } => {
+            held + bought_in(after) - bought_in(before)
+        }
+        Action::MarkPayoutPaid { player, .. } | Action::UnmarkPayout { player, .. }
+            if *player != after.bank =>
+        {
+            held + got(before, *player) - got(after, *player)
+        }
+        // Nothing moves, but another player had it.
+        Action::SetCashBank { bank, .. } => held + got(before, *bank) - got(after, before.bank),
+        // The new bank adds what they had been sent.
+        Action::HandOverBank { to, amount, .. } => amount + got(before, *to),
+        Action::UndoHandover { .. } => {
+            let undone = before.handovers.last().unwrap();
+            held - got(before, undone.to) + undone.kept
+        }
+        _ => held,
+    }
+}
+
+fn check_money(game: &CashGame, held: Cents, context: &str) {
+    assert!(on_table(game) >= 0, "{context}");
+    assert_eq!(bank_holds(game), held, "{context}");
+    let others = game.seats.iter().filter(|seat| seat.player != game.bank);
+    let others: Cents = others.map(|seat| got(game, seat.player)).sum();
+    assert_eq!(held, bought_in(game) - others, "{context}");
+
+    // Each transfer is still what the entries it counted make it.
+    let mut banks = Vec::new();
+    for handover in &game.handovers {
+        let mut left = 0;
+        for mark in &handover.before {
+            let mut seats = game.seats.iter();
+            let seat = seats.find(|seat| seat.player == mark.player).unwrap();
+            let buy_ins = seat.buy_ins[..mark.buy_ins].iter();
+            left += buy_ins.map(|buy_in| buy_in.amount).sum::<Cents>();
+            left -= seat.sent[..mark.sent].last().unwrap_or(&0);
+            assert!(mark.cash_outs <= seat.cash_outs.len(), "{context}");
+        }
+        assert_eq!(handover.amount, left, "{context}");
+        assert!(handover.amount >= 0 && handover.kept >= 0, "{context}");
+        banks.push((handover.from, handover.to));
+    }
+    assert!(banks.windows(2).all(|two| two[0].1 == two[1].0));
+    assert!(banks.last().is_none_or(|last| last.1 == game.bank));
+
+    if game.closed {
+        let rows = cash_summary(game).rows;
+        let nets = rows.iter().filter_map(|row| row.net);
+        assert_eq!(nets.sum::<Cents>(), 0, "{context}");
+        // The list leaves the bank with its own payout and nothing else.
+        let list = cash_payouts(game);
+        let others = list.rows.iter().filter(|row| row.player != game.bank);
+        let owed: Cents = others.map(|row| row.amount - row.sent).sum();
+        assert_eq!(held - owed, list.bank_keeps.unwrap_or(0), "{context}");
+        if !game.handovers.is_empty() {
+            let owed_in_all = list.still_to_send - list.to_get_back;
+            assert_eq!(owed_in_all, owed, "{context}");
+        }
+    }
+}
+
+#[test]
+fn random_nights_always_balance() {
+    let (mut handovers, mut undone, mut closed, mut locked) = (0, 0, 0, 0);
+    let mut longest = 0;
+    for seed in 1..=10 {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+        let mut t = friday();
+        let mut held = 5_000_000;
+        for step in 0..2_000 {
+            // The clock often goes back.
+            t.now_ms = random.below(1_000_000) as i64;
+            let action = random_action(&mut random, &mut t);
+            let action = with_preview(&mut random, &t, action);
+            let context = format!("seed {seed}, step {step}: {action:?}");
+            let before = t.clone();
+            if let Err(error) = t.apply(action.clone()) {
+                locked += u32::from(error == RuleError::BeforeHandover);
+                continue;
+            }
+            held = moved(held, before.game(), t.game(), &action);
+            check_money(t.game(), held, &context);
+            longest = longest.max(t.game().handovers.len());
+            match action {
+                Action::HandOverBank { handover, .. } => {
+                    handovers += 1;
+                    let mut again = t.clone();
+                    again.apply(action).unwrap();
+                    assert_eq!(again.data, t.data, "{context}");
+
+                    let mut back = t.clone();
+                    back.undo_handover(handover).unwrap();
+                    let mut expected = before.data;
+                    // Only the bank's count, which the cash-out replaced, is lost.
+                    let game = &mut expected.cash_games[0];
+                    let bank = game.bank;
+                    let mut seats = game.seats.iter_mut();
+                    if let Some(seat) = seats.find(|seat| seat.player == bank) {
+                        seat.count = None;
+                    }
+                    assert_eq!(back.data, expected, "{context}");
+                }
+                Action::UndoHandover { .. } => undone += 1,
+                Action::CloseCashGame { .. } => {
+                    closed += u32::from(!t.game().handovers.is_empty());
+                }
+                _ => {}
+            }
+        }
+    }
+    println!("{handovers} handovers, {undone} undone, {closed} closed, {locked} locked");
+    assert!(handovers >= 200 && undone >= 50 && closed >= 50 && locked >= 200);
+    assert!(longest >= 3);
+}

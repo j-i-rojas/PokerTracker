@@ -357,6 +357,7 @@ fn creates_an_open_game_with_seats_in_order() {
             chip_set: Settings::default().chip_set,
             usual_buy_in: BUY_IN,
             seats: vec![empty_seat(CARO), empty_seat(ANA)],
+            handovers: vec![],
             closed: false,
         }
     );

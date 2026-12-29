@@ -50,6 +50,7 @@ pub enum Action {
         game: Id,
         tourney: Option<Id>,
     },
+    /// Corrects who the bank is, and moves no money. Refused after a handover.
     SetCashBank {
         game: Id,
         bank: Id,
@@ -65,7 +66,8 @@ pub enum Action {
         game: Id,
         player: Id,
     },
-    /// Refused while the player has buy-ins, or money marked as sent.
+    /// Refused while the player has buy-ins, or money marked as sent, and if a
+    /// handover of the bank counted anything of theirs.
     RemoveSeat {
         game: Id,
         player: Id,
@@ -76,6 +78,8 @@ pub enum Action {
         buy_in: Id,
         amount: Cents,
     },
+    /// Refused if a handover of the bank came later, as is undoing a cash-out or a
+    /// mark of money sent.
     DeleteBuyIn {
         game: Id,
         buy_in: Id,
@@ -100,6 +104,23 @@ pub enum Action {
         game: Id,
         cash_out: Id,
     },
+    /// The bank leaves an open game, and `to` is the bank from now on. It says that
+    /// `amount` was sent to them, so it is refused if `preview_handover` gives
+    /// another one by now. `counts` are the bank's chips, present exactly when it is
+    /// in play. They make a cash-out with the ID of the handover.
+    HandOverBank {
+        game: Id,
+        handover: Id,
+        to: Id,
+        counts: Option<Vec<u32>>,
+        amount: Cents,
+    },
+    /// Only for the latest one, and while the bank that left did nothing since.
+    /// Their cash-out and what they kept go too.
+    UndoHandover {
+        game: Id,
+        handover: Id,
+    },
     CloseCashGame {
         game: Id,
     },
@@ -115,7 +136,8 @@ pub enum Action {
     },
     /// Undoes the latest mark of money sent to the player, and brings back the one
     /// before, whatever the payout is now. `marks` is how many there are, as in
-    /// `Payout::marks`, so that a repeat doesn't undo another one.
+    /// `Payout::marks`, so that a repeat doesn't undo another one. Only if the payout
+    /// was marked again in between, a late repeat removes that newer mark.
     UnmarkPayout {
         game: Id,
         player: Id,
@@ -234,6 +256,7 @@ impl AppData {
                     chip_set,
                     usual_buy_in,
                     seats: Vec::new(),
+                    handovers: Vec::new(),
                     closed: false,
                 };
                 next.create_cash_game(game, &name, players)?;
@@ -285,6 +308,14 @@ impl AppData {
                 next.cash_out(game, player, cash_out)?;
             }
             Action::UndoCashOut { game, cash_out } => next.undo_cash_out(game, cash_out)?,
+            Action::HandOverBank {
+                game,
+                handover,
+                to,
+                counts,
+                amount,
+            } => next.hand_over_bank(game, handover, to, counts, amount, now_ms)?,
+            Action::UndoHandover { game, handover } => next.undo_handover(game, handover)?,
             Action::CloseCashGame { game } => next.close_cash_game(game)?,
             Action::ReopenCashGame { game } => next.reopen_cash_game(game)?,
             Action::MarkPayoutPaid { game, player } => next.mark_payout_paid(game, player)?,

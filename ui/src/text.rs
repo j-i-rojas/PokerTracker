@@ -997,6 +997,23 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::LeftSince => {
             "This player left or bought in again after that. Undo that first.".into()
         }
+        RuleError::BeforeHandover => {
+            "The bank left after that and handed the money over. Undo that transfer first.".into()
+        }
+        RuleError::SameBank => {
+            "This player is the bank already. Choose someone else as the new bank.".into()
+        }
+        RuleError::BankIsShort => {
+            "The bank would keep more than it holds. Count again, or check what was marked as \
+             sent."
+                .into()
+        }
+        RuleError::AmountChanged => {
+            "The amount to transfer has changed in the meantime. Check it and try again.".into()
+        }
+        RuleError::NotTheLatest => {
+            "The bank changed again after that transfer. Undo the latest one first.".into()
+        }
         RuleError::ChipSetLocked => {
             "Chip values can't change once someone has bought in. Delete the buy-ins first.".into()
         }

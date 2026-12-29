@@ -106,6 +106,8 @@ pub struct CashGame {
     pub chip_set: Vec<ChipKind>,
     pub usual_buy_in: Cents,
     pub seats: Vec<Seat>,
+    /// Each time the bank left and another player became the bank, in order.
+    pub handovers: Vec<Handover>,
     pub closed: bool,
 }
 
@@ -152,6 +154,36 @@ pub struct CashOut {
     /// How many buy-ins the seat had then. The order of buy-ins and cash-outs
     /// comes from this, since the clock can go back.
     pub buy_ins: usize,
+}
+
+/// The bank leaving an open game, and sending the money to the next bank.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Handover {
+    pub id: Id,
+    pub from: Id,
+    pub to: Id,
+    /// The value of all the cash-outs of `from`, which became the latest of their
+    /// `sent`.
+    pub kept: Cents,
+    /// What was sent to `to`: all that `from` held, minus `kept`.
+    pub amount: Cents,
+    pub at_ms: i64,
+    /// The cash-out made with it, if `from` was in play. It has the same ID.
+    pub cash_out: Option<Id>,
+    /// How many entries the `sent` of `from` had before.
+    pub from_sent: usize,
+    /// What existed once this was recorded, for the seats with buy-ins or money
+    /// marked as sent. `amount` came from it, so it can't change while this stands.
+    pub before: Vec<SeatMark>,
+}
+
+/// How many entries of each kind a seat had.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeatMark {
+    pub player: Id,
+    pub buy_ins: usize,
+    pub cash_outs: usize,
+    pub sent: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

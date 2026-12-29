@@ -7,6 +7,7 @@ use crate::{
     AppData, BuyIn, CashGame, CashOut, Cents, ChipKind, Id, MAX_CHIP_COUNT, MAX_NAME_CHARS,
     MAX_POT, RuleError, Seat,
     action::check_date,
+    handover::locked,
     money::{check_buy_in, take_chip_set},
 };
 
@@ -48,12 +49,15 @@ pub struct PayoutList {
     /// Players other than the bank with something to receive, and anyone else who
     /// ever had money marked as sent, also if it all came back. In seat order for a
     /// cash game, best place first for an elimination tourney.
+    ///
+    /// The bank isn't among them after a handover: the money it had been sent counts
+    /// in what it holds, so there is nothing to put back, nor any mark to undo.
     pub rows: Vec<Payout>,
     /// The bank's own payout, if it is playing: with a buy-in in a cash game,
     /// as an entrant in an elimination tourney. In `left_payouts`, only if it
     /// has cashed out.
     pub bank_keeps: Option<Cents>,
-    /// Everything marked as sent, whatever the payouts are now.
+    /// Everything marked as sent to those in `rows`, whatever the payouts are now.
     pub sent: Cents,
     /// Total of all payouts, sent or not.
     pub to_send: Cents,
@@ -153,7 +157,7 @@ impl PayoutList {
 }
 
 /// What was marked as sent in all, given each time that something was.
-fn latest(sent: &[Cents]) -> Cents {
+pub(crate) fn latest(sent: &[Cents]) -> Cents {
     sent.last().copied().unwrap_or(0)
 }
 
@@ -207,7 +211,7 @@ pub fn cash_payouts(game: &CashGame) -> PayoutList {
         if is_bank && !seat.buy_ins.is_empty() {
             bank_keeps = Some(amount);
         }
-        rows.extend(Payout::new(seat.player, is_bank, amount, &seat.sent));
+        rows.extend(payout_row(game, seat, amount));
     }
     PayoutList::new(rows, bank_keeps)
 }
@@ -228,9 +232,18 @@ pub fn left_payouts(game: &CashGame) -> PayoutList {
         }
         let most = cashed_out.saturating_add(count_value(game, seat));
         let amount = latest(&seat.sent).clamp(cashed_out, most);
-        rows.extend(Payout::new(seat.player, is_bank, amount, &seat.sent));
+        rows.extend(payout_row(game, seat, amount));
     }
     PayoutList::new(rows, bank_keeps)
+}
+
+/// The row of a seat with a payout of `amount`, if it has one.
+fn payout_row(game: &CashGame, seat: &Seat, amount: Cents) -> Option<Payout> {
+    let is_bank = seat.player == game.bank;
+    if is_bank && !game.handovers.is_empty() {
+        return None;
+    }
+    Payout::new(seat.player, is_bank, amount, &seat.sent)
 }
 
 /// The money for the chips still on the table: buy-ins minus cash-outs. No action
@@ -242,7 +255,7 @@ pub fn on_table(game: &CashGame) -> Cents {
 
 /// Sums amounts, none negative. It stops at the largest `Cents` instead of
 /// overflowing. Real amounts are far too small to get there.
-fn total(amounts: impl Iterator<Item = Cents>) -> Cents {
+pub(crate) fn total(amounts: impl Iterator<Item = Cents>) -> Cents {
     amounts.fold(0, Cents::saturating_add)
 }
 
@@ -251,7 +264,7 @@ fn total_in(seat: &Seat) -> Cents {
 }
 
 /// The value of all the player's cash-outs.
-fn cashed_out(game: &CashGame, seat: &Seat) -> Cents {
+pub(crate) fn cashed_out(game: &CashGame, seat: &Seat) -> Cents {
     let cash_outs = seat.cash_outs.iter();
     total(cash_outs.map(|cash_out| chips_value(&game.chip_set, &cash_out.counts)))
 }
@@ -303,6 +316,15 @@ pub fn check_cash_out(game: &CashGame, player: Id, counts: &[u32]) -> Result<Cen
     if player == game.bank {
         return Err(RuleError::IsTheBank);
     }
+    check_leaving(game, player, counts)
+}
+
+/// `check_cash_out`, for the bank too.
+pub(crate) fn check_leaving(
+    game: &CashGame,
+    player: Id,
+    counts: &[u32],
+) -> Result<Cents, RuleError> {
     let mut seats = game.seats.iter();
     let seat = seats
         .find(|seat| seat.player == player)
@@ -376,7 +398,7 @@ fn add_seat(game: &mut CashGame, player: Id) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn seat_mut(game: &mut CashGame, player: Id) -> Result<&mut Seat, RuleError> {
+pub(crate) fn seat_mut(game: &mut CashGame, player: Id) -> Result<&mut Seat, RuleError> {
     game.seats
         .iter_mut()
         .find(|seat| seat.player == player)
@@ -440,7 +462,11 @@ impl AppData {
     pub(crate) fn set_cash_bank(&mut self, game: Id, bank: Id) -> Result<(), RuleError> {
         self.open_game_mut(game)?;
         self.player_mut(bank)?;
-        self.open_game_mut(game)?.bank = bank;
+        let game = self.open_game_mut(game)?;
+        if !game.handovers.is_empty() {
+            return Err(RuleError::BeforeHandover);
+        }
+        game.bank = bank;
         Ok(())
     }
 
@@ -470,7 +496,12 @@ impl AppData {
 
     pub(crate) fn remove_cash_seat(&mut self, game: Id, player: Id) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
+        let locked = locked(game, player);
         let seat = seat_mut(game, player)?;
+        // Those entries of the seat must keep their places.
+        if locked.buy_ins > 0 || locked.sent > 0 {
+            return Err(RuleError::BeforeHandover);
+        }
         if !seat.buy_ins.is_empty() {
             return Err(RuleError::HasBuyIns);
         }
@@ -514,10 +545,14 @@ impl AppData {
     pub(crate) fn delete_buy_in(&mut self, game: Id, buy_in: Id) -> Result<(), RuleError> {
         let game = self.open_game_mut(game)?;
         let position = |seat: &Seat| seat.buy_ins.iter().position(|other| other.id == buy_in);
-        let mut seats = game.seats.iter_mut();
-        let (seat, at) = seats
-            .find_map(|seat| position(seat).map(|at| (seat, at)))
+        let mut seats = game.seats.iter();
+        let (player, at) = seats
+            .find_map(|seat| position(seat).map(|at| (seat.player, at)))
             .ok_or(RuleError::NotFound)?;
+        if at < locked(game, player).buy_ins {
+            return Err(RuleError::BeforeHandover);
+        }
+        let seat = seat_mut(game, player)?;
         if at < seat.cashed_buy_ins() {
             return Err(RuleError::LeftSince);
         }
@@ -548,6 +583,10 @@ impl AppData {
                 Err(RuleError::DuplicateId)
             };
         }
+        // A cash-out made by a handover has its ID.
+        if game.handovers.iter().any(|other| other.id == cash_out.id) {
+            return Err(RuleError::DuplicateId);
+        }
         check_cash_out(game, player, &cash_out.counts)?;
         let seat = seat_mut(game, player)?;
         cash_out.buy_ins = seat.buy_ins.len();
@@ -558,15 +597,20 @@ impl AppData {
 
     /// Undoes the latest cash-out of a player who hasn't bought in since.
     pub(crate) fn undo_cash_out(&mut self, game: Id, cash_out: Id) -> Result<(), RuleError> {
-        let mut seats = self.open_game_mut(game)?.seats.iter_mut();
-        let seat = seats
-            .find(|seat| seat.cash_outs.iter().any(|other| other.id == cash_out))
+        let game = self.open_game_mut(game)?;
+        let position = |seat: &Seat| {
+            let mut cash_outs = seat.cash_outs.iter();
+            cash_outs.position(|other| other.id == cash_out)
+        };
+        let mut seats = game.seats.iter();
+        let (player, at) = seats
+            .find_map(|seat| position(seat).map(|at| (seat.player, at)))
             .ok_or(RuleError::NotFound)?;
-        let is_latest = seat
-            .cash_outs
-            .last()
-            .is_some_and(|last| last.id == cash_out);
-        if !is_latest || seat.in_play() {
+        if at < locked(game, player).cash_outs {
+            return Err(RuleError::BeforeHandover);
+        }
+        let seat = seat_mut(game, player)?;
+        if at + 1 < seat.cash_outs.len() || seat.in_play() {
             return Err(RuleError::LeftSince);
         }
         seat.cash_outs.pop();
@@ -624,7 +668,14 @@ impl AppData {
         player: Id,
         marks: usize,
     ) -> Result<(), RuleError> {
-        unmark(&mut seat_mut(self.game_mut(game)?, player)?.sent, marks)
+        let game = self.game_mut(game)?;
+        let locked = locked(game, player).sent;
+        let sent = &mut seat_mut(game, player)?.sent;
+        // Otherwise it is a repeat, which changes nothing.
+        if marks == sent.len() && (1..=locked).contains(&marks) {
+            return Err(RuleError::BeforeHandover);
+        }
+        unmark(sent, marks)
     }
 
     pub(crate) fn check_tourney(&self, tourney: Option<Id>) -> Result<(), RuleError> {
@@ -643,7 +694,7 @@ impl AppData {
             .ok_or(RuleError::NotFound)
     }
 
-    fn open_game_mut(&mut self, id: Id) -> Result<&mut CashGame, RuleError> {
+    pub(crate) fn open_game_mut(&mut self, id: Id) -> Result<&mut CashGame, RuleError> {
         let game = self.game_mut(id)?;
         if game.closed {
             return Err(RuleError::GameClosed);

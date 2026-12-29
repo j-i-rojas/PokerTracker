@@ -1357,8 +1357,9 @@ const TOURNEY_IDS: u128 = 200;
 const EVENT_IDS: u128 = 300;
 const BUY_IN_IDS: u128 = 1_000;
 const CASH_OUT_IDS: u128 = 2_000;
+const HANDOVER_IDS: u128 = 3_000;
 
-const KINDS: usize = 41;
+const KINDS: usize = 43;
 
 /// Which variant `action` is. A new one fails to compile here, so that the
 /// generator gets it too.
@@ -1406,6 +1407,8 @@ fn kind(action: &Action) -> usize {
         UndoCashOut { .. } => 38,
         UnmarkPayout { .. } => 39,
         UnmarkPrize { .. } => 40,
+        HandOverBank { .. } => 41,
+        UndoHandover { .. } => 42,
     }
 }
 
@@ -1504,6 +1507,11 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         .iter()
         .flat_map(|game| game.seats.iter())
         .flat_map(|seat| seat.cash_outs.iter().map(|cash_out| cash_out.id))
+        .collect();
+
+    let handovers: Vec<Id> = found
+        .iter()
+        .flat_map(|game| game.handovers.iter().map(|handover| handover.id))
         .collect();
 
     let stage = match kind {
@@ -1679,6 +1687,28 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
             game,
             cash_out: random.known(&cash_outs, CASH_OUT_IDS, 40),
         },
+        41 => {
+            let playing = |game: &&CashGame| {
+                let mut seats = game.seats.iter();
+                seats.any(|seat| seat.player == game.bank && seat.in_play())
+            };
+            let bank = found.map_or(player, |game| game.bank);
+            let counts = found
+                .filter(playing)
+                .and_then(|game| counts(random, game, bank));
+            let shown = found.and_then(|game| preview_handover(game, counts.as_deref()).ok());
+            HandOverBank {
+                game,
+                handover: random.id(HANDOVER_IDS, 40),
+                to: player,
+                counts,
+                amount: shown.map_or(0, |shown| shown.amount),
+            }
+        }
+        42 => UndoHandover {
+            game,
+            handover: random.known(&handovers, HANDOVER_IDS, 40),
+        },
         9 => DeleteElimination {
             event: random.id(EVENT_IDS, EVENTS),
         },
@@ -1700,6 +1730,14 @@ fn sent(data: &AppData) -> BTreeMap<(Id, Id), Vec<Cents>> {
     all.filter(|(_, sent)| !sent.is_empty()).collect()
 }
 
+/// How many of a player's marks of money sent in a cash game can't be undone, since
+/// the bank was handed over later.
+fn locked(game: &CashGame, player: Id) -> usize {
+    let mut marks = game.handovers.iter().rev().take(1).flat_map(|h| &h.before);
+    let mark = marks.find(|mark| mark.player == player);
+    mark.map_or(0, |mark| mark.sent)
+}
+
 /// Checks that the lists of the cash games and closed events account for all the money,
 /// and notes in `seen` which corrections there are.
 fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction>>) {
@@ -1716,9 +1754,15 @@ fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction
     let events = events.map(|event| (event.id, elimination_payouts(event)));
     let sent = sent(data);
     for (id, list) in games.chain(events) {
+        // After a handover the bank's own is with the money it holds.
+        let holder = data
+            .cash_games
+            .iter()
+            .find(|game| game.id == id && !game.handovers.is_empty())
+            .map(|game| game.bank);
         let marked: BTreeMap<Id, Cents> = sent
             .iter()
-            .filter(|((of, _), _)| *of == id)
+            .filter(|((of, player), _)| *of == id && Some(*player) != holder)
             .map(|((_, player), sent)| (*player, *sent.last().unwrap()))
             .collect();
         let listed = |row: &&Payout| row.sent > 0 || marked.contains_key(&row.player);
@@ -1785,8 +1829,9 @@ fn generated_actions_never_leave_invalid_data() {
             leaves(&file, String::new(), too_large, &mut found);
             assert_eq!(found, [""; 0], "the page can read every number");
         }
-        // Only the payout list itself, or deleting everything, forgets money.
-        if !matches!(wanted, 9 | 17 | 18 | 35 | 39 | 40) {
+        // Only the payout list itself, a bank that leaves, or deleting everything,
+        // changes it.
+        if !matches!(wanted, 9 | 17 | 18 | 35 | 39..=42) {
             assert_eq!(sent(&data), sent_before, "step {step}: {action:?}");
         }
         check_payouts(&data, &mut corrections);
@@ -1819,10 +1864,14 @@ fn generated_actions_never_leave_invalid_data() {
             undone.apply(undo, clock).unwrap();
             assert_eq!(sent(&undone), sent_before, "step {step}: {action:?}");
         }
-        // And so can an older one, whatever has changed since.
+        // And so can an older one, whatever has changed since, except the bank.
         let all = sent(&data);
-        let is_game = |id: Id| data.cash_games.iter().any(|game| game.id == id);
-        let seats: Vec<(Id, Id)> = all.keys().copied().filter(|of| is_game(of.0)).collect();
+        let is_free = |(id, player): (Id, Id)| {
+            let mut games = data.cash_games.iter();
+            let game = games.find(|game| game.id == id);
+            game.is_some_and(|game| all[&(id, player)].len() > locked(game, player))
+        };
+        let seats: Vec<(Id, Id)> = all.keys().copied().filter(|of| is_free(*of)).collect();
         if !seats.is_empty() {
             let of = random.pick(&seats);
             let before = &all[&of];
@@ -1838,7 +1887,7 @@ fn generated_actions_never_leave_invalid_data() {
             assert_eq!(after, before[..before.len() - 1]);
         }
         // Sent twice, by a double tap or because the answer got lost.
-        if matches!(wanted, 17 | 35 | 37..=40) {
+        if matches!(wanted, 17 | 35 | 37..=42) {
             let mut again = data.clone();
             let _ = again.apply(action.clone(), clock);
             assert_eq!(again, data, "step {step}: {action:?}");

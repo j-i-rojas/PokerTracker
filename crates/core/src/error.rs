@@ -42,6 +42,17 @@ pub enum RuleError {
     },
     /// The player left, or bought in again, after what would change.
     LeftSince,
+    /// The latest handover of the bank came from this, or the bank would change
+    /// without one.
+    BeforeHandover,
+    /// The new bank is the bank already.
+    SameBank,
+    /// The bank would keep more than it holds.
+    BankIsShort,
+    /// The amount to transfer isn't the one that was shown.
+    AmountChanged,
+    /// Only the latest handover can be undone.
+    NotTheLatest,
     ChipSetLocked,
     HasBuyIns,
     /// Money is marked as sent to the player and not settled yet.

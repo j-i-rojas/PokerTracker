@@ -123,6 +123,7 @@ pub fn data() -> AppData {
                         Some(1_200_050),
                     ),
                 ],
+                handovers: vec![],
                 closed: true,
             },
             // Open, with the bank not playing.
@@ -138,6 +139,7 @@ pub fn data() -> AppData {
                     seat(ANA, &[(105, 500_000)], None, None),
                     seat(CARO, &[], None, None),
                 ],
+                handovers: vec![],
                 closed: false,
             },
         ],

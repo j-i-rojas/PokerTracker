@@ -14,7 +14,10 @@ pub const GAME: Id = Id::from_u128(100);
 #[derive(Clone)]
 pub struct Table {
     pub data: AppData,
-    /// The last ID given to a buy-in or cash-out.
+    /// The time of the next action, and how much it changes after each.
+    pub now_ms: i64,
+    pub step_ms: i64,
+    /// The last ID given to a buy-in, cash-out or handover.
     last_id: u128,
 }
 
@@ -23,6 +26,8 @@ pub struct Table {
 pub fn friday() -> Table {
     let mut t = Table {
         data: AppData::default(),
+        now_ms: 1_234,
+        step_ms: 0,
         last_id: 1_000,
     };
     for (n, name) in ["Ana", "Beto", "Caro", "Dani", "Eva"].iter().enumerate() {
@@ -71,7 +76,8 @@ impl Table {
     /// Applies `action`. One that is refused must leave the data as it was.
     pub fn apply(&mut self, action: Action) -> Result<(), RuleError> {
         let before = self.data.clone();
-        let result = self.data.apply(action.clone(), 1_234);
+        let result = self.data.apply(action.clone(), self.now_ms);
+        self.now_ms += self.step_ms;
         if result.is_err() {
             assert_eq!(self.data, before, "{action:?}");
         }
@@ -139,6 +145,38 @@ impl Table {
         let bank = self.id(name);
         self.apply(Action::SetCashBank { game: GAME, bank })
             .unwrap();
+    }
+
+    /// Hands the bank over with the amount that the preview shows.
+    pub fn hand_over(&mut self, to: &str, counts: Option<[u32; 4]>) -> Result<Id, RuleError> {
+        let shown = preview_handover(self.game(), counts.as_ref().map(<[u32; 4]>::as_slice))?;
+        let handover = self.new_id();
+        self.hand_over_as(handover, to, counts, shown.amount)?;
+        Ok(handover)
+    }
+
+    pub fn hand_over_as(
+        &mut self,
+        handover: Id,
+        to: &str,
+        counts: Option<[u32; 4]>,
+        amount: Cents,
+    ) -> Result<(), RuleError> {
+        let to = self.id(to);
+        self.apply(Action::HandOverBank {
+            game: GAME,
+            handover,
+            to,
+            counts: counts.map(Vec::from),
+            amount,
+        })
+    }
+
+    pub fn undo_handover(&mut self, handover: Id) -> Result<(), RuleError> {
+        self.apply(Action::UndoHandover {
+            game: GAME,
+            handover,
+        })
     }
 
     pub fn close(&mut self) -> Result<(), RuleError> {
