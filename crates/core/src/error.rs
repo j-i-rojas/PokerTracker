@@ -47,8 +47,11 @@ pub enum RuleError {
     /// Money is marked as sent to the player and not settled yet.
     HasSentMoney,
     BadCount,
-    /// The player has nothing to receive.
+    /// Nothing was ever to be sent to the player, nor marked as sent.
     NotAPayout,
+    /// What was sent for a final count can be unticked only once the game is closed
+    /// again.
+    PaidForCount,
     BadLevels,
     BadSplit,
     NotEnoughPlayers,

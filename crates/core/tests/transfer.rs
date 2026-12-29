@@ -1709,9 +1709,9 @@ fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction
             .iter()
             .filter(|((of, _), _)| *of == id)
             .map(|((_, player), sent)| (*player, *sent.last().unwrap()))
-            .filter(|(_, sent)| *sent > 0)
             .collect();
-        let rows = list.rows.iter().filter(|row| row.sent > 0);
+        let listed = |row: &&Payout| row.sent > 0 || marked.contains_key(&row.player);
+        let rows = list.rows.iter().filter(listed);
         let shown: BTreeMap<Id, Cents> = rows.map(|row| (row.player, row.sent)).collect();
         assert_eq!(shown, marked, "everything sent is listed");
         assert_eq!(list.sent, marked.values().sum::<Cents>());
@@ -1783,6 +1783,31 @@ fn generated_actions_never_leave_invalid_data() {
                 let rows = cash_summary(game).rows;
                 let nets = rows.iter().filter_map(|row| row.net);
                 assert_eq!(nets.sum::<Cents>(), 0, "step {step}: {action:?}");
+            }
+        }
+        // A tick by mistake can be undone.
+        let untick = match action.clone() {
+            Action::SetPayoutPaid { game, player, paid } => paid.then_some(Action::SetPayoutPaid {
+                game,
+                player,
+                paid: false,
+            }),
+            Action::SetPrizePaid {
+                event,
+                player,
+                paid,
+            } => paid.then_some(Action::SetPrizePaid {
+                event,
+                player,
+                paid: false,
+            }),
+            _ => None,
+        };
+        if let Some(untick) = untick.filter(|_| sent(&data) != sent_before) {
+            let mut undone = data.clone();
+            match undone.apply(untick, clock) {
+                Ok(()) => assert_eq!(sent(&undone), sent_before, "step {step}: {action:?}"),
+                Err(error) => assert_eq!(error, RuleError::PaidForCount),
             }
         }
         // Sent twice, by a double tap or because the answer got lost.

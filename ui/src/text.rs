@@ -372,14 +372,14 @@ pub fn settle_help(correction: Correction, payout: Cents, currency: &str) -> Str
     let then = if payout > 0 {
         format!("Then {} counts as sent", money(payout))
     } else {
-        "Then this player leaves the list".into()
+        "Then nothing counts as sent to this player".into()
     };
     format!("{first} {then}.")
 }
 
-/// Money marked as sent to a player of a game that was reopened.
+/// Money marked as sent to a player of an open game.
 pub fn already_sent(amount: &str) -> String {
-    format!("{amount} was marked as sent to this player before the game was reopened.")
+    format!("{amount} was marked as sent to this player.")
 }
 
 // Tourneys
@@ -1004,12 +1004,14 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
             "This player has bought in. Delete their buy-ins before removing them.".into()
         }
         RuleError::HasSentMoney => {
-            "To remove this player, close the game first and mark their payment as settled. Then \
-             reopen it."
+            "Money is marked as sent to this player. Settle that payment before removing them."
                 .into()
         }
         RuleError::BadCount => "Type whole numbers of chips, up to 100,000 of each color.".into(),
         RuleError::NotAPayout => "There is nothing to pay this player.".into(),
+        RuleError::PaidForCount => {
+            "This was paid for the final count. Close the game to change it.".into()
+        }
         RuleError::BadLevels => format!(
             "Check the blinds and starting chips. You need 1 to {MAX_LEVELS} levels of 1 to \
              {MAX_LEVEL_MINUTES} minutes, with no zeros and no big blind below its small blind."
@@ -1062,7 +1064,10 @@ mod tests {
             "$8,000 was marked as sent. Ask for $1,000 back."
         );
         let settle = settle_help(Correction::GetBack(800_000), 0, "$");
-        assert!(settle.starts_with("Get $8,000 back first. Then this player leaves the list"));
+        assert_eq!(
+            settle,
+            "Get $8,000 back first. Then nothing counts as sent to this player."
+        );
         let settle = settle_help(Correction::SendMore(100_000), 900_000, "$");
         assert!(settle.contains("Then $9,000 counts as sent"));
     }

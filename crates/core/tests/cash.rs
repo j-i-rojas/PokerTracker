@@ -1019,7 +1019,7 @@ fn what_was_sent_outlives_several_corrections() {
 }
 
 #[test]
-fn money_sent_to_someone_who_gets_nothing_stays_listed_until_settled() {
+fn money_sent_to_someone_who_gets_nothing_stays_listed() {
     let mut t = all_paid();
     t.reopen();
     t.count("Beto", [0; 4]);
@@ -1035,8 +1035,10 @@ fn money_sent_to_someone_who_gets_nothing_stays_listed_until_settled() {
     assert_eq!(t.seat(BETO).sent, [500_000]);
     t.apply(set_paid(BETO, true)).unwrap();
     assert_eq!(t.seat(BETO).sent, [500_000, 0]);
-    assert_eq!(list(&t).0.len(), 3);
-    t.refused(set_paid(BETO, true), RuleError::NotAPayout);
+    // Settled, and it can be undone.
+    assert_eq!(list(&t).0[1], payout(BETO, 0, true));
+    t.apply(set_paid(BETO, false)).unwrap();
+    assert_eq!(list(&t).0, rows);
 }
 
 #[test]

@@ -937,7 +937,7 @@ fn closing_again_remembers_the_prizes_sent() {
     }
     t.apply(prize_paid(CARO, true)).unwrap();
 
-    // Fewer paid places: Caro gets nothing now, and stays until it is settled.
+    // Fewer paid places: Caro gets nothing now, and stays listed.
     t.apply(reopen()).unwrap();
     t.apply(set_split(&[60, 40])).unwrap();
     t.apply(close()).unwrap();
@@ -951,7 +951,18 @@ fn closing_again_remembers_the_prizes_sent() {
     );
     assert_eq!((list.sent, list.to_send), (4_800_000, 3_600_000));
     t.apply(prize_paid(CARO, true)).unwrap();
-    assert_eq!(elimination_payouts(t.event()).rows.len(), 1);
+    let settled = elimination_payouts(t.event());
+    assert_eq!(settled.rows[1], payout(CARO, 0, true));
+
+    // That was a mistake: nothing came back. With the old split again, Caro must
+    // not be paid twice.
+    t.apply(prize_paid(CARO, false)).unwrap();
+    assert_eq!(elimination_payouts(t.event()), list);
+    t.apply(reopen()).unwrap();
+    t.apply(set_split(&[50, 20, 30])).unwrap();
+    t.apply(close()).unwrap();
+    let list = elimination_payouts(t.event());
+    assert_eq!(list.rows[1], payout(CARO, 1_800_000, true));
 }
 
 #[test]

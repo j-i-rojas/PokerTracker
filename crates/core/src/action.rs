@@ -110,7 +110,7 @@ pub enum Action {
     /// was marked as sent before. Unticking it brings back what was marked before
     /// that. It does nothing to a payout that isn't ticked. While the game is open
     /// it is for `left_payouts`, and then for `cash_payouts`.
-    /// In a reopened game, money sent for a final count waits for the closing.
+    /// In a reopened game, what was sent for a final count can't be unticked.
     SetPayoutPaid {
         game: Id,
         player: Id,

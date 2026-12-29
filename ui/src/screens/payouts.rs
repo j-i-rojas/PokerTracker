@@ -140,7 +140,12 @@ pub fn PayoutView(
     });
     let progress = move || {
         let payouts = payouts.read();
-        if payouts.rows.is_empty() {
+        // Those who gave everything back are still listed.
+        if payouts
+            .rows
+            .iter()
+            .all(|row| row.amount == 0 && row.sent == 0)
+        {
             return text::NOBODY_TO_PAY.into();
         }
         let (sent, to_send) = (state.money(payouts.sent), state.money(payouts.to_send));

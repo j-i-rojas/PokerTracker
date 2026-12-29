@@ -260,9 +260,9 @@ fn money_that_all_came_back_is_recorded_as_nothing_sent() {
     t.pay("Caro", true).unwrap();
     t.undo_cash_out(cash_out).unwrap();
     t.pay("Caro", true).unwrap();
+    t.pay("Caro", true).unwrap();
     assert_eq!(t.seat("Caro").sent, [2_600_000, 0]);
-    assert_eq!(t.find_left("Caro"), None);
-    assert_eq!(t.pay("Caro", true), Err(RuleError::NotAPayout));
+    assert_settled(&t.left("Caro"));
 
     // They leave again, and get all of it again.
     t.cash_out("Caro", CAROS).unwrap();
@@ -271,6 +271,44 @@ fn money_that_all_came_back_is_recorded_as_nothing_sent() {
     t.pay("Caro", true).unwrap();
     t.pay("Caro", true).unwrap();
     assert_eq!(t.seat("Caro").sent, [2_600_000, 0, 2_600_000]);
+}
+
+/// Everything came back. The row stays, so that a tick by mistake can be undone.
+fn assert_settled(row: &Payout) {
+    assert_eq!((row.amount, row.sent), (0, 0));
+    assert!(row.paid && row.correction.is_none());
+}
+
+#[test]
+fn a_payment_settled_by_mistake_after_an_undo_comes_back() {
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    t.pay("Caro", true).unwrap(); // by mistake: nothing came back
+    assert_settled(&t.left("Caro"));
+    for _ in 0..2 {
+        t.pay("Caro", false).unwrap();
+        assert_eq!(t.seat("Caro").sent, [2_600_000]);
+    }
+    let back = Some(Correction::GetBack(2_600_000));
+    assert_eq!(t.left("Caro").correction, back);
+    t.cash_out("Caro", CAROS).unwrap();
+    assert!(t.left("Caro").paid, "not to be paid again");
+}
+
+#[test]
+fn a_payment_settled_by_mistake_as_the_bank_comes_back() {
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.set_bank("Caro");
+    t.pay("Caro", true).unwrap(); // by mistake: they aren't the bank
+    assert_settled(&t.left("Caro"));
+    t.pay("Caro", false).unwrap();
+    t.set_bank("Ana");
+    assert!(t.left("Caro").paid, "not to be paid again");
+    assert_eq!(left_payouts(t.game()).still_to_send, 0);
 }
 
 #[test]
@@ -389,9 +427,9 @@ fn a_reopened_game_asks_nobody_for_the_money_of_their_chips() {
 #[test]
 fn money_sent_for_a_final_count_waits_for_the_closing() {
     let mut t = reopened();
-    for paid in [true, false] {
-        assert_eq!(t.pay("Caro", paid), Err(RuleError::GameOpen));
-    }
+    assert_eq!(t.pay("Caro", false), Err(RuleError::PaidForCount));
+    t.pay("Caro", true).unwrap();
+    assert_eq!(t.seat("Caro").sent, [2_600_000], "ticked already");
 
     // The same for someone who left before and came back: the row would stay
     // ticked by the older payment, and unticking twice would forget both.
@@ -404,7 +442,7 @@ fn money_sent_for_a_final_count_waits_for_the_closing() {
     t.close().unwrap();
     t.pay("Caro", true).unwrap();
     t.reopen();
-    assert_eq!(t.pay("Caro", false), Err(RuleError::GameOpen));
+    assert_eq!(t.pay("Caro", false), Err(RuleError::PaidForCount));
     assert_eq!(t.seat("Caro").sent, [2_600_000, 3_600_000]);
 
     // Leaving after all, they have what they were sent.
@@ -412,6 +450,28 @@ fn money_sent_for_a_final_count_waits_for_the_closing() {
     assert!(t.left("Caro").paid);
     t.pay("Caro", false).unwrap();
     assert_eq!(t.left("Caro").sent, 2_600_000);
+}
+
+#[test]
+fn money_that_comes_back_after_a_recount_is_recorded_before_closing() {
+    let mut t = reopened();
+    t.count("Caro", [0, 0, 0, 5]); // $25,000
+    t.count("Dani", [10, 6, 4, 1]); // $13,000
+    let back = Some(Correction::GetBack(100_000));
+    // It isn't ticked, so this does nothing.
+    t.pay("Caro", false).unwrap();
+    assert_eq!(t.left("Caro").correction, back);
+    t.pay("Caro", true).unwrap();
+    t.pay("Caro", true).unwrap();
+    assert_eq!(t.seat("Caro").sent, [2_600_000, 2_500_000]);
+    let list = left_payouts(t.game());
+    assert_eq!((list.sent, list.to_get_back), (2_500_000, 0));
+
+    t.close().unwrap();
+    assert!(t.payout("Caro").paid);
+    let list = cash_payouts(t.game());
+    assert_eq!((list.sent, list.to_send), (2_500_000, 3_800_000));
+    assert_eq!((list.still_to_send, list.to_get_back), (1_300_000, 0));
 }
 
 #[test]
@@ -452,7 +512,7 @@ fn someone_who_left_can_become_the_bank() {
     assert_eq!(left_payouts(t.game()).bank_keeps, Some(2_600_000));
     t.pay("Caro", true).unwrap();
     assert_eq!(t.seat("Caro").sent, [2_600_000, 0]);
-    assert_eq!(left_payouts(t.game()).rows, []);
+    assert_settled(&t.left("Caro"));
 
     count_the_rest(&mut t);
     t.close().unwrap();

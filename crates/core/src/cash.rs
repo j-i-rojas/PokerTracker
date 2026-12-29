@@ -45,9 +45,9 @@ pub struct CashRow {
 /// What the bank sends, and what it keeps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PayoutList {
-    /// Players other than the bank with something to receive, and anyone else with
-    /// money marked as sent: in seat order for a cash game, best place first for
-    /// an elimination tourney.
+    /// Players other than the bank with something to receive, and anyone else who
+    /// ever had money marked as sent, also if it all came back. In seat order for a
+    /// cash game, best place first for an elimination tourney.
     pub rows: Vec<Payout>,
     /// The bank's own payout, if it is playing: with a buy-in in a cash game,
     /// as an entrant in an elimination tourney. In `left_payouts`, only if it
@@ -88,10 +88,11 @@ pub enum Correction {
 }
 
 impl Payout {
-    /// A payout of `amount`, and what was marked as sent each time. `None` if there
-    /// is nothing to say about the player.
+    /// A payout of `amount`, and what was marked as sent each time. `None` if both
+    /// are nothing. If it all came back the row stays, so that it can be unticked.
     pub(crate) fn new(player: Id, is_bank: bool, amount: Cents, sent: &[Cents]) -> Option<Self> {
         let amount = if is_bank { 0 } else { amount };
+        let listed = amount > 0 || !sent.is_empty();
         let sent = latest(sent);
         let correction = match amount - sent {
             _ if sent == 0 => None,
@@ -100,7 +101,7 @@ impl Payout {
             less if is_bank => Some(Correction::ReturnToBank(-less)),
             less => Some(Correction::GetBack(-less)),
         };
-        (amount > 0 || sent > 0).then_some(Self {
+        listed.then_some(Self {
             player,
             amount,
             sent,
@@ -366,17 +367,13 @@ fn add_seat(game: &mut CashGame, player: Id) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// Refuses to change a payment for chips that were counted, in a game that was
-/// reopened. It waits for the closing: until then `left_payouts` lists the amount
-/// that was sent, so an older one would be ticked too, and forgotten next.
-fn check_not_for_count(game: &CashGame, player: Id) -> Result<(), RuleError> {
-    let for_count = |seat: &Seat| {
+/// Whether the latest payment to `player` was for chips that were counted, in a
+/// game that was reopened. Until the closing `left_payouts` lists the amount that was
+/// sent, so without that payment an older one would be ticked, and forgotten next.
+fn is_paid_for_count(game: &CashGame, player: Id) -> bool {
+    game.seats.iter().any(|seat| {
         seat.player == player && seat.count.is_some() && latest(&seat.sent) > cashed_out(game, seat)
-    };
-    if player != game.bank && game.seats.iter().any(for_count) {
-        return Err(RuleError::GameOpen);
-    }
-    Ok(())
+    })
 }
 
 fn seat_mut(game: &mut CashGame, player: Id) -> Result<&mut Seat, RuleError> {
@@ -619,10 +616,12 @@ impl AppData {
         let payouts = if game.closed {
             cash_payouts(game)
         } else {
-            check_not_for_count(game, player)?;
             left_payouts(game)
         };
         let row = payouts.row(player)?;
+        if !game.closed && !paid && row.paid && is_paid_for_count(game, player) {
+            return Err(RuleError::PaidForCount);
+        }
         row.mark(paid, &mut seat_mut(game, player)?.sent);
         Ok(())
     }
