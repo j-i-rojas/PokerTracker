@@ -1,6 +1,6 @@
 # Releases through GitHub, a PRE app and cash-out: design
 
-Status: waiting for the owner's approval. Items marked **(call)** were chosen by Claude, not stated by the owner. It adds to the [beta design](2026-12-28-poker-tracker-beta-design.md); where they differ, this one wins.
+Status: the owner asked for the build plan on 2026-12-29. Items marked **(call)** were chosen by Claude, not stated by the owner. It adds to the [beta design](2026-12-28-poker-tracker-beta-design.md); where they differ, this one wins.
 
 ## Why
 
@@ -115,6 +115,8 @@ Everyone with chips still on the table must be counted; those who left are not a
 - What was recorded before a bank transfer (buy-ins, cash-outs and money sent) can't be changed until that transfer is undone, because the transferred amount came from it. The order comes from how things were recorded, not from the phone's clock, which can go back. **(call)**
 - "Change bank" stays for a bank picked by mistake, and says that no money moves. It isn't offered after a bank transfer.
 - Buy-ins made before a player's cash-out can't be deleted until it is undone.
+- Every payment stays in the record, so unticking the latest one brings back the earlier one. In the beta it was forgotten, which could lead to paying twice. This applies to prizes too. **(call)**
+- A buy-in can't be deleted if more would have left the table than came in. **(call)**
 
 ### Data
 Export files and the database go to version 2, and version 1 of both keeps being read. The stable app refuses version 2 files until it gets this change, with the message it already has.
