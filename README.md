@@ -1,6 +1,7 @@
 # Poker Tracker
 
-An offline Android app that records cash poker nights and elimination tourneys.
+An Android app that records cash poker nights and elimination tourneys. It works
+offline; the internet is only for asking whether there is a newer version.
 Rust, Tauri 2 and Leptos. Design and plan are in `docs/superpowers/`.
 
 To install the app on a phone, see [For players](#for-players). The rest is for
@@ -10,8 +11,13 @@ whoever builds it.
 
 You need the file `poker-tracker.apk`, Android 7 or newer, and version 96 or newer
 of Android System WebView, the part of Android that shows the app. Only Android 16
-has been tested, on an emulator with WebView 133. The app works without internet,
-and your data stays on your phone.
+has been tested, on an emulator with WebView 133. Your data stays on your phone.
+
+**What it uses the internet for.** Each time the app is loaded it asks GitHub, where it
+is published, whether there is a newer version, and Settings asks when you tap one of its
+downloads. It sends nothing about you or your games. GitHub sees the request and your
+internet address, as with any website. Everything else works without internet, and
+without an answer the app says nothing and goes on.
 
 **Who needs it.** Only the host: one person records the game for everyone. Two
 people's histories can't be combined, because importing a file replaces what the
@@ -25,10 +31,31 @@ Play Protect may also say that it doesn't know the developer. Only go on if you
 got the file from someone you trust. Afterwards you can turn that permission off
 again.
 
-**Update.** Open the new file the same way and choose Update. Your data stays.
+**Update.** When there is a newer version, the app says so on its main screens, never
+inside a game. Tap Download, and your browser gets the file; open it and choose Update.
+Your data stays. Later hides the notice until the app is loaded again. A file that
+someone gave you is opened the same way.
 **Don't uninstall the app first: that erases your data.** If Android says that the
 app was not installed, the file is older than your version or is not from the same
 source. Leave the app as it is, and ask whoever gave you the file.
+
+**Try what comes next.** In Settings, Try the pre-release downloads Poker Tracker PRE, a
+separate app with a purple icon and PRE beside its titles. New things are tested there,
+so it may break and lose what you record in it. It has its own data, and Poker Tracker
+and its history stay as they are: record real nights there. To try PRE with your games,
+export them in Poker Tracker and import the file in PRE.
+
+**Go back from PRE.** Just open Poker Tracker. You can uninstall PRE, which erases only
+what you recorded in it. To take games with you, export them in PRE and import the file
+in Poker Tracker. That replaces everything Poker Tracker has, and works only if its
+version can already read them. If you no longer have Poker Tracker, PRE's Settings has
+Download the stable app.
+
+**From 2027, Android asks for more.** Google says that during 2027 phones everywhere will
+start to block installing **and updating** apps whose developer hasn't registered them
+with Google. It hasn't given an exact date. If this app isn't registered by then, you
+have to go through a setup on the phone once, with a wait of one day. What you recorded
+stays on the phone either way; don't uninstall the app.
 
 **If it says "Poker Tracker couldn't start",** or the screen stays empty for more
 than 15 seconds, don't uninstall it: your data is still there. In the Play Store,
@@ -153,6 +180,7 @@ node e2e/players.mjs
 node e2e/cash.mjs
 node e2e/tourneys.mjs
 node e2e/elimination.mjs    # takes minutes: it leaves a clock running for 70 seconds
+node e2e/updates.mjs    # plays GitHub, and takes a minute: some answers never come
 node e2e/transfer.mjs    # uses Android's file pickers and its Downloads folder
 node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 ```
@@ -160,6 +188,14 @@ node e2e/sheets.mjs    # or some of its cases: node e2e/sheets.mjs blankAmount
 Each ends with `passed`, or fails at the step that went wrong or as soon as the
 page throws an error. They **erase the app's data** first, so they refuse any
 device but that emulator.
+
+They keep the app off the network, so nothing depends on what is really published. To let
+it back in, restart the emulator, or run `adb shell cmd connectivity
+set-package-networking-enabled true io.pokertracker.mobile`.
+
+They drive the stable app. For a debug build of PRE, name it:
+`APP_PACKAGE=io.pokertracker.mobile.pre node e2e/updates.mjs`, which then runs PRE's own
+cases too.
 
 "Connecting to the app's page again" is harmless: now and then the first try gets
 no answer.
@@ -198,8 +234,9 @@ So before you merge into `pre-release` or `main`, look at:
    repository, not from a fork.
 2. The checks: open the Build and Security runs, and see that they ran for this very
    pull request, by its number, after its last change.
-3. The changed files: read every change to `.github/workflows`, `scripts/ci`,
-   `deny.toml` and `.gitleaks.toml`.
+3. The changed files: read every change in the folders `.github` and `scripts`, and to
+   `deny.toml`, `.gitleaks.toml`, `.gitleaksignore` and `zizmor.yml`, wherever it is. The
+   last two don't exist now, and can silence a scanner if someone adds them.
 
 The checks run on GitHub for each pull request, without the signing key:
 
@@ -270,7 +307,9 @@ purple icon and "Poker PRE" under it, for trying changes. Each has its own data.
      b85d914ffff500a487419794e40f594c63746195bca008337ab8a9dcd4973e64
      ```
 
-   - it can't use the internet, can't be debugged and isn't backed up by Android;
+   - its only permissions are the internet, for asking about updates, and one that
+     Android's own library adds for messages inside the app;
+   - it can't be debugged and isn't backed up by Android;
    - it runs on phones that need libraries aligned to 16 KB;
    - neither it nor the page inside it has your login name or folders in it.
 
@@ -281,6 +320,18 @@ purple icon and "Poker PRE" under it, for trying changes. Each has its own data.
 
 Never change `identifier` in `tauri.conf.json`: phones would see another app, without
 the data.
+
+### Google's registration, in 2027
+
+Google says it will extend its developer verification to all countries during 2027, with
+no exact date. After that, phones block installing **and updating** apps whose developer
+hasn't registered them, unless the user goes through a one-time setup with a one-day
+wait. So this must be done early in 2027, by the owner, the only one who can:
+
+- A free account covers 50 devices and needs no government ID, but each phone must be
+  authorized. A full account costs $25 and needs ID.
+- Register both `io.pokertracker.mobile` and `io.pokertracker.mobile.pre`, with the
+  certificate of our key, whose SHA-256 digest is under [Release](#release).
 
 ### The signing key
 

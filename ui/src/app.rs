@@ -22,6 +22,7 @@ use crate::{
     },
     state::AppState,
     text,
+    updates::Updates,
 };
 
 #[component]
@@ -33,6 +34,14 @@ pub fn App() -> impl IntoView {
 
     let state = AppState::new(AppData::default(), false);
     provide_context(state);
+    let updates = Updates::new();
+    provide_context(updates);
+    // Beside the data, which doesn't wait for it.
+    spawn_local(async move {
+        if let Ok(app) = backend::app_info().await {
+            updates.app.set(Some(app));
+        }
+    });
     let shown = RwSignal::new(None);
     spawn_local(async move {
         shown.set(Some(match backend::load().await {
@@ -79,6 +88,14 @@ fn Ready() -> impl IntoView {
     let state = expect_context::<AppState>();
     provide_context(SettingsEdits::default());
     Effect::new(move || show_theme(state.data.read().settings.theme));
+    let updates = expect_context::<Updates>();
+    Effect::new(move || {
+        // Only once, since the app stays the same.
+        if let Some(app) = updates.app.get() {
+            // By then the data is on the screen.
+            request_animation_frame(move || spawn_local(updates.check(app)));
+        }
+    });
 
     let first_screen = || {
         let options = NavigateOptions {

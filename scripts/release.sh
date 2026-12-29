@@ -102,8 +102,9 @@ files=$("$tools/aapt2" dump resources "$apk" |
     awk -v name="mipmap/$icon" '$1 == "resource" { ours = $3 == name } ours && $2 == "(file)" { print $3 }')
 [[ $shown ]] && grep -qxF "$shown" <<<"$files" || fail "its icon should be $icon"
 
-permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' || true)
-[[ $permissions == "uses-permission: name='$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
+permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' | sort || true)
+[[ $permissions == "uses-permission: name='android.permission.INTERNET'
+uses-permission: name='$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
     fail "it has other permissions: $permissions"
 manifest=$("$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
 [[ $manifest != *:debuggable* ]] || fail "it can be debugged"

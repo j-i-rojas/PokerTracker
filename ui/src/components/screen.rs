@@ -1,12 +1,14 @@
 use leptos::{context::Provider, html, prelude::*, task::spawn_local};
 use poker_core::Action;
+use poker_update::Channel;
 
 use super::{
     form::{Form, OtherwiseError},
     nav::BottomNav,
     settle::view_changed,
+    update_notice::UpdateNotice,
 };
-use crate::state::AppState;
+use crate::{state::AppState, text, updates::Updates};
 
 /// Whether a title, with a player's name in it, is made smaller so that it leaves
 /// room for the rest and its words stay whole.
@@ -67,7 +69,11 @@ pub fn Screen(
     /// Another line under that one, if there is anything to say.
     #[prop(optional, into)]
     detail: Signal<Option<String>>,
-    /// Shows the bottom navigation, for the places it leads to.
+    /// One of the four main places: has the bottom navigation, the notice of an
+    /// update, and in the PRE app its label.
+    #[prop(optional)]
+    main_place: bool,
+    /// Shows the bottom navigation, for what is one step from a main place.
     #[prop(optional)]
     nav: bool,
     /// A small button beside the title.
@@ -83,6 +89,11 @@ pub fn Screen(
     // The page element may be the one of the last screen, still scrolled.
     let main = NodeRef::<html::Main>::new();
     main.on_load(|main| main.set_scroll_top(0));
+    let app = expect_context::<Updates>().app;
+    let pre_label = move || {
+        let is_pre = app.read().as_ref()?.channel() == Channel::Pre;
+        (main_place && is_pre).then(|| view! { <span class="pre">{text::PRE}</span> })
+    };
     let section = match section {
         Section::Cash => "cash",
         Section::Elimination => "elimination",
@@ -93,16 +104,20 @@ pub fn Screen(
             <main node_ref=main>
                 <div class="top">
                     <div>
-                        <h1 class:long=move || is_long_title(&title.read())>{title}</h1>
+                        <div class="title">
+                            <h1 class:long=move || is_long_title(&title.read())>{title}</h1>
+                            {pre_label}
+                        </div>
                         {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
                         {move || detail.get().map(|detail| view! { <p class="sub">{detail}</p> })}
                     </div>
                     {corner.run()}
                 </div>
+                {main_place.then(|| view! { <UpdateNotice /> })}
                 <Provider value=form>{children()}</Provider>
                 <OtherwiseError form />
             </main>
-            {nav.then(|| view! { <BottomNav /> })}
+            {(nav || main_place).then(|| view! { <BottomNav /> })}
         </div>
     }
 }

@@ -4682,6 +4682,7 @@ dependencies = [
  "leptos",
  "leptos_router",
  "poker-core",
+ "poker-update",
  "serde",
  "serde-wasm-bindgen",
  "uuid",

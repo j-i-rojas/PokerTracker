@@ -5,6 +5,7 @@ mod cash_edit;
 mod cash_game;
 mod cash_setup;
 mod cash_tourney;
+mod channel;
 mod count;
 mod elimination;
 mod elimination_list;

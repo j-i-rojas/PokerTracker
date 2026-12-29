@@ -9,6 +9,7 @@ mod screens;
 mod sound;
 mod state;
 mod text;
+mod updates;
 
 fn main() {
     leptos::mount::mount_to_body(app::App);
