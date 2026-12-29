@@ -22,7 +22,7 @@ through() {
     git rev-parse --verify --quiet "origin/$3^{commit}" >/dev/null || refuse "there is no origin/$3 here."
     # The newest commit of the source is a merge too, but of something else.
     ! git merge-base --is-ancestor "$at" "origin/$3" ||
-        refuse "$at is in $3 itself, so it is not a merge of $3 into $2."
+        refuse "$at is in $3 itself, so it is not a merge of $3 into $2. Nothing is published from $branch."
     while
         read -ra parents <<<"$(git show --no-patch --format=%P "$at")"
         [[ ${#parents[@]} == 2 ]] || refuse "$at in $2 is not a merge of $3. $again"

@@ -157,6 +157,16 @@ for list in '' 'graph.targets = []' 'graph.targets = "one"' 'graph.targets = [""
     audit 1 "" "$list"
 done
 
+# The app takes what Deploy publishes: a change to the names on one side alone fails here.
+for branch in main pre-release; do
+    names=$(./release-tag.sh "$branch" 14)
+    read -r tag apk <<<"$names"
+    channel=stable
+    [[ $branch == main ]] || channel=pre
+    cargo run -q -p poker-update --example accepts -- "$channel" "$tag" "$apk" ||
+        { echo "FAILED: the app doesn't take $tag with $apk, which Deploy publishes from $branch" >&2; failed=yes; }
+done
+
 # The versions that GitHub's machines install are the ones people install by hand.
 for tool in trunk tauri-cli; do
     version=$(grep -oE "$tool@[0-9.]+" ../../README.md | cut -d@ -f2)
