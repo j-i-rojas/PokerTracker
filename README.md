@@ -239,3 +239,10 @@ don't make a new key. Debug builds and `scripts/check.sh` don't need it.
 `src-tauri/icons/icon.svg` is the drawing. Android 8 and newer use the same shapes from
 `ic_launcher_foreground.xml` and `ic_launcher_monochrome.xml` in the Android project's
 `res/drawable`. The bitmaps in `res/mipmap-*` are for Android 7.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): you may use, change and share this code for
+any noncommercial purpose, if you keep the license and its notice. Commercial use is
+not allowed, so this is "source-available" rather than open source. The font and the
+libraries the app uses keep their own licenses; the font's is in `ui/assets/fonts/OFL.txt`.
