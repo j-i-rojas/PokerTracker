@@ -36,9 +36,9 @@ again.
 **Update.** When there is a newer version, the app says so on its main screens, never
 inside a game. Tap Download, and your browser gets the file; open it and choose Update.
 Your data stays. The first time, Android may not let the browser install it: follow its
-link to Settings, allow the browser to install unknown apps, and go back. Later hides
-the notice until the app is loaded again. A file that someone gave you is opened the
-same way.
+link to Settings, allow the browser to install unknown apps, and go back. Tapping Later
+hides the notice until the app is loaded again. A file that someone gave you is opened
+the same way.
 **Don't uninstall the app first: that erases your data.** If Android says that the
 app was not installed, the file is older than your version or is not from the same
 source. Leave the app as it is, and ask whoever gave you the file.
