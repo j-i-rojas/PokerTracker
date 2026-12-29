@@ -230,6 +230,7 @@ hr {
 }
 .progress {
   font-weight: 600;
+  white-space: pre-line;
 }
 
 /* The page's main buttons, always in view at its bottom. */

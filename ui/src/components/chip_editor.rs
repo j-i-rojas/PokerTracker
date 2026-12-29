@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use poker_core::{Cents, ChipKind, MAX_CHIP_KINDS, RuleError};
+use poker_core::{Cents, ChipKind, MAX_CHIP_KINDS, MAX_CHIP_VALUE, RuleError};
 use uuid::Uuid;
 
 use super::{
@@ -110,6 +110,7 @@ pub fn ChipEditor(chips: RwSignal<Vec<ChipDraft>>) -> impl IntoView {
                 <MoneyInput
                     label=Signal::derive(move || text::chip_value(&chip.name.read()))
                     value=chip.value
+                    max=MAX_CHIP_VALUE
                     hide_label=true
                 />
             }

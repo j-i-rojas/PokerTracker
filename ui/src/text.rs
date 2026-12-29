@@ -2,8 +2,9 @@
 
 use chrono::{Datelike, NaiveDate};
 use poker_core::{
-    Cents, CommandError, ImportError, Level, MAX_BUY_IN, MAX_CHIP_KINDS, MAX_CHIP_VALUE,
-    MAX_CURRENCY_CHARS, MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, RuleError, format_money,
+    Cents, CommandError, Correction, ImportError, Level, MAX_BUY_IN, MAX_CHIP_KINDS,
+    MAX_CHIP_VALUE, MAX_CURRENCY_CHARS, MAX_LEVEL_MINUTES, MAX_LEVELS, MAX_NAME_CHARS, MAX_POT,
+    RuleError, format_money,
 };
 
 use crate::state::SaveError;
@@ -26,6 +27,10 @@ pub const SAVE: &str = "Save";
 pub const DELETE: &str = "Delete";
 pub const AMOUNT_BLANK: &str = "Type an amount";
 pub const AMOUNT_UNREADABLE: &str = "Can't read this. Type it like 10,000";
+/// The hint of an amount out of range.
+pub fn amount_up_to(max: &str) -> String {
+    format!("Above zero, {max} at most")
+}
 pub const COUNT_UNREADABLE: &str = "Whole number, 100,000 at most";
 pub const CHOOSE_PLAYER: &str = "Choose a player";
 pub const NONE: &str = "None";
@@ -97,7 +102,7 @@ pub const SAVE_CHANGES: &str = "Save changes";
 pub const CHANGES_SAVED: &str = "Changes saved.";
 pub const DELETE_GAME: &str = "Delete game";
 pub const DELETE_GAME_HELP: &str =
-    "Its buy-ins, counts and results are erased. This can't be undone.";
+    "Its buy-ins, counts, results and payments are erased. This can't be undone.";
 
 pub fn chips_summary(colors: usize, smallest: &str) -> String {
     match colors {
@@ -256,8 +261,10 @@ pub const NOBODY_TO_PAY: &str = "Nobody to pay";
 pub const EARNINGS_TONIGHT: &str = "Earnings tonight";
 pub const REOPEN_GAME: &str = "Reopen game";
 pub const REOPEN_TITLE: &str = "Reopen this game?";
-pub const REOPEN_HELP: &str = "It leaves the results until you close it again. Payments you \
-                               ticked stay ticked if the amount doesn't change.";
+pub const REOPEN_HELP: &str = "It leaves the results until you close it again. The app remembers \
+                               the money you marked as sent. If a payout is different after that, \
+                               it says how much more to send, or how much to ask back.";
+pub const SETTLE: &str = "Mark as settled";
 
 pub fn pays_out(bank: &str) -> String {
     format!("{bank} pays out")
@@ -276,6 +283,69 @@ pub fn payment_not_saved(name: &str, sent: bool) -> String {
 
 pub fn sent(sent: &str, to_send: &str) -> String {
     format!("{sent} of {to_send} sent")
+}
+
+/// Like `sent`, when some of what was sent is not what the payouts are now. In short
+/// lines, so that a tick that changes an amount doesn't move the rows below.
+pub fn sent_with_corrections(
+    sent: &str,
+    to_send: &str,
+    still_to_send: &str,
+    to_get_back: &str,
+) -> String {
+    format!(
+        "{sent} marked as sent.\nThe payouts are {to_send} in all.\nStill to send: \
+         {still_to_send}.\nTo get back: {to_get_back}."
+    )
+}
+
+/// What to do about money that was `sent` to someone whose payout is another now.
+pub fn correction(correction: Correction, sent: Cents, currency: &str) -> String {
+    let money = |cents| format_money(cents, currency);
+    let sent = money(sent);
+    match correction {
+        Correction::SendMore(more) => {
+            format!("{sent} was marked as sent. Send {} more.", money(more))
+        }
+        Correction::GetBack(less) => {
+            format!("{sent} was marked as sent. Ask for {} back.", money(less))
+        }
+        Correction::ReturnToBank(_) => format!(
+            "{sent} was marked as sent. This player is the bank now, so it goes back to the \
+             bank's money."
+        ),
+    }
+}
+
+pub fn settle_title(name: &str) -> String {
+    format!("Is {name}'s payment settled?")
+}
+
+/// `payout` is what will count as sent.
+pub fn settle_help(correction: Correction, sent: Cents, payout: Cents, currency: &str) -> String {
+    let money = |cents| format_money(cents, currency);
+    let first = match correction {
+        Correction::SendMore(more) => format!("Send {} more first.", money(more)),
+        Correction::GetBack(less) => format!("Get {} back first.", money(less)),
+        Correction::ReturnToBank(all) => {
+            format!("Put {} back in the bank's money first.", money(all))
+        }
+    };
+    let then = if payout > 0 {
+        format!("Then {} counts as sent", money(payout))
+    } else {
+        "Then this player leaves the list".into()
+    };
+    format!(
+        "{first} {then}, and the app forgets that {} was marked as sent before. This can't be \
+         undone.",
+        money(sent)
+    )
+}
+
+/// Money marked as sent to a player of a game that was reopened.
+pub fn already_sent(amount: &str) -> String {
+    format!("{amount} was marked as sent to this player before the game was reopened.")
 }
 
 // Tourneys
@@ -369,7 +439,7 @@ pub const MINUTES: &str = "Minutes";
 pub const ADD_LEVEL: &str = "Add a level";
 pub const PRIZE_SPLIT: &str = "Prize split";
 pub const DELETE_ELIMINATION_HELP: &str =
-    "Its players, places and prizes are erased. This can't be undone.";
+    "Its players, places, prizes and payments are erased. This can't be undone.";
 
 /// Such as `8 levels, 15 minutes each`.
 pub fn levels_summary(levels: &[Level]) -> String {
@@ -554,8 +624,10 @@ pub const UNDO_LAST: &str = "Undo last knockout";
 pub const CLOSE_TOURNEY: &str = "Close tourney";
 pub const REOPEN_TOURNEY: &str = "Reopen tourney";
 pub const REOPEN_TOURNEY_TITLE: &str = "Reopen this tourney?";
-pub const REOPEN_TOURNEY_HELP: &str = "It leaves the results until you close it again. Prizes you \
-                                       ticked stay ticked if the amount doesn't change.";
+pub const REOPEN_TOURNEY_HELP: &str = "It leaves the results until you close it again. The app \
+                                       remembers the prizes you marked as sent. If a prize is \
+                                       different after that, it says how much more to send, or how \
+                                       much to ask back.";
 
 pub fn wins(name: &str) -> String {
     format!("{name} wins")
@@ -646,7 +718,7 @@ pub const SAVE_SETTINGS: &str = "Save settings";
 pub const SETTINGS_SAVED: &str = "Settings saved.";
 pub const UNSAVED: &str = "Not saved yet.";
 
-// Export, import and undo
+// Export, import and restore
 pub const YOUR_DATA: &str = "Your data";
 pub const YOUR_DATA_HELP: &str =
     "It is only on this phone. Export it now and then, and keep the file somewhere else.";
@@ -663,37 +735,42 @@ pub const IMPORT_REPLACES: &str =
     "Everything on this phone will be replaced with what is in the file.";
 pub const IMPORT_INTO_EMPTY: &str = "There are no players or games on this phone yet, so none are \
                                      lost. The settings come from the file too.";
-/// Instead of `IMPORT_INTO_EMPTY`, before one of the two warnings below.
-pub const IMPORT_EMPTY_NOW: &str = "There are no players or games on this phone right now. The \
-                                    settings are replaced with those in the file.";
-pub const IMPORT_ERASES_BACKUP: &str = "The data from before the last import will be gone for \
-                                        good. To keep it, cancel and undo that import first, in \
-                                        Settings.";
-pub const IMPORT_MAY_ERASE_BACKUP: &str = "This phone may also keep data from before an earlier \
-                                           import. That will be gone for good. To keep it, cancel \
-                                           and undo that import first, in Settings.";
+/// Goes with `IMPORT_INTO_EMPTY`.
+pub const IMPORT_KEEPS_BACKUP: &str = "The previous data that Settings can restore stays as it is.";
+pub const IMPORT_ERASES_BACKUP: &str = "Only one set of previous data is kept. The one kept now \
+                                        will be gone for good. To save it first, cancel, restore \
+                                        it in Settings, export it, and restore again to come back.";
+pub const IMPORT_MAY_ERASE_BACKUP: &str = "Only one set of previous data is kept. If this phone has \
+                                           one now, it will be gone for good. To check, cancel and \
+                                           tap Restore previous data in Settings.";
 pub const IMPORT_DROPS_EDITS: &str = "Your unsaved changes in Settings will be lost.";
 pub const IN_THE_FILE: &str = "In the file";
 pub const ON_THIS_PHONE: &str = "On this phone";
 pub const LATEST_GAME: &str = "Latest game";
 pub const IMPORT_THIS_FILE: &str = "Import this file";
 pub const REPLACE_TITLE: &str = "Replace everything?";
-pub const REPLACE_HELP: &str = "The players, games, tourneys and settings on this phone are \
-                                replaced with those in the file. Settings then offers to undo it.";
-/// Goes before one of the warnings about the backup.
-pub const REPLACE_KEEPS_ONE: &str = "What is on this phone now is replaced with what is in the \
-                                     file. Only that can be undone.";
+pub const REPLACE_HELP: &str = "What is on this phone now, settings too, is replaced with what is \
+                                in the file. The app keeps it as the previous data, and Settings \
+                                can restore it.";
 pub const REPLACE_DATA: &str = "Replace data";
 pub const IMPORTED: &str = "Import finished";
 pub const IMPORTED_HELP: &str = "This phone now has everything from the file.";
-pub const UNDO_IMPORT: &str = "Undo last import";
-pub const UNDO_IMPORT_TITLE: &str = "Undo last import?";
-pub const UNDO_IMPORT_HELP: &str = "This phone goes back to the data it had before. The imported \
-                                    data is removed, and changes made since the import will be \
-                                    lost.";
-pub const UNDO_IMPORT_CONFIRM: &str = "Undo import";
-pub const IMPORT_UNDONE: &str = "Import undone";
-pub const IMPORT_UNDONE_HELP: &str = "This phone has the data from before the import again.";
+pub const RESTORE_DATA: &str = "Restore previous data";
+pub const RESTORE_TITLE: &str = "Restore previous data?";
+pub const RESTORE_CONFIRM: &str = "Restore";
+pub const PREVIOUS_DATA: &str = "Previous data";
+pub const RESTORE_SWAPS: &str = "The two sets of data change places. What is on this phone now is \
+                                 kept, and you can bring it back the same way.";
+pub const RESTORE_INTO_EMPTY: &str = "There are no players or games on this phone right now, so \
+                                      there is nothing to keep. The settings are replaced too.";
+pub const RESTORE_SETS_ASIDE: &str = "The data that can't be opened is copied to another file on \
+                                      this phone first. The app can't bring it back by itself, so \
+                                      don't uninstall the app if you want it rescued.";
+pub const RESTORED: &str = "Previous data restored";
+pub const RESTORED_HELP: &str = "The data that was here is kept. To bring it back, restore again.";
+pub const RESTORED_OVER_NOTHING: &str = "This phone has that data again.";
+pub const CAN_RESTORE: &str = "This phone also has the data from before the last import or restore. \
+                               You can go back to it.";
 
 // Chips
 pub const ADD_COLOR: &str = "Add a color";
@@ -750,11 +827,19 @@ fn storage_message(code: &str) -> &'static str {
              you got the app."
         }
         "damaged_backup" => {
-            "The data from before the import can't be read, so the import can't be undone. The \
-             data on this phone now was not changed."
+            "The previous data can't be read, so it can't be restored. The data on this phone now \
+             was not changed."
         }
         "disk_full" => "The phone is full, so this wasn't saved. Free some space and try again.",
-        "no_backup" => "There is no import to undo.",
+        "no_backup" => "There is no previous data to restore.",
+        "outdated_preview" => {
+            "The data changed after these totals were shown, so nothing was restored. Close this \
+             and try again."
+        }
+        "not_set_aside" => {
+            "The phone couldn't keep a copy of the data that can't be opened, so nothing was \
+             restored. Check that there is free space and try again."
+        }
         "nothing_to_import" => {
             "There is no file waiting to be imported. Go back and pick it again."
         }
@@ -830,6 +915,11 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
             money(1),
             money(MAX_BUY_IN)
         ),
+        RuleError::TooMuchMoney => format!(
+            "That is more money than one game can hold. The most is {}.",
+            money(MAX_POT)
+        ),
+        RuleError::BadDate => "Pick a date with a year from 1 to 9999.".into(),
         RuleError::NotAChipMultiple => {
             "The buy-in can't be paid out in chips. Make it a multiple of the smallest chip value."
                 .into()
@@ -866,6 +956,11 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::HasBuyIns => {
             "This player has bought in. Delete their buy-ins before removing them.".into()
         }
+        RuleError::HasSentMoney => {
+            "To remove this player, close the game first and mark their payment as settled. Then \
+             reopen it."
+                .into()
+        }
         RuleError::BadCount => "Type whole numbers of chips, up to 100,000 of each color.".into(),
         RuleError::NotAPayout => "There is nothing to pay this player.".into(),
         RuleError::BadLevels => format!(
@@ -890,7 +985,7 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
         RuleError::StillPlaying => {
             "More than one player is still in. Knock out the others first.".into()
         }
-        RuleError::BadPaidTick | RuleError::BadTimer => {
+        RuleError::BadPaidTick | RuleError::BadTime | RuleError::BadTimer => {
             "This doesn't match the rest of the data. Go back and try again.".into()
         }
     }
@@ -906,6 +1001,23 @@ mod tests {
         assert!(message(100_000).starts_with("€1,000 missing"));
         assert!(message(-100_000).starts_with("€1,000 too much"));
         assert!(rule_message(&RuleError::BadAmount, "€").contains("€0.01 to €10,000,000,000"));
+    }
+
+    #[test]
+    fn a_changed_payout_says_what_was_sent_and_what_to_do() {
+        let row = |change| correction(change, 800_000, "$");
+        assert_eq!(
+            row(Correction::SendMore(100_000)),
+            "$8,000 was marked as sent. Send $1,000 more."
+        );
+        assert_eq!(
+            row(Correction::GetBack(100_000)),
+            "$8,000 was marked as sent. Ask for $1,000 back."
+        );
+        let settle = settle_help(Correction::GetBack(800_000), 800_000, 0, "$");
+        assert!(settle.starts_with("Get $8,000 back first. Then this player leaves the list"));
+        let settle = settle_help(Correction::SendMore(100_000), 800_000, 900_000, "$");
+        assert!(settle.contains("Then $9,000 counts as sent"));
     }
 
     #[test]
@@ -1004,6 +1116,8 @@ mod tests {
             "damaged_backup",
             "disk_full",
             "no_backup",
+            "outdated_preview",
+            "not_set_aside",
             "nothing_to_import",
             "storage",
         ];

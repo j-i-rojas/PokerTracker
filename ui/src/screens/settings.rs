@@ -2,23 +2,24 @@ use std::pin::Pin;
 
 use leptos::{html, prelude::*, task::spawn_local};
 use leptos_router::hooks::use_navigate;
-use poker_core::{Action, Cents, RuleError, Settings as Saved, Theme};
+use poker_core::{
+    Action, Cents, RestorePreview, RuleError, Settings as Saved, Theme, check_settings,
+};
 use web_sys::ScrollLogicalPosition;
 
-use super::import::IMPORT;
+use super::{import::IMPORT, restore::ConfirmRestore};
 use crate::{
     backend, clock,
     components::{
-        Actions, Button, ButtonKind, Card, CardColor, ChipContents, ChipDraft, ChipEditor, Confirm,
-        MoneyInput, Screen, Section, Sheet, SheetHandle, TextInput, read_chips, scroll_to,
-        view_changed,
+        Actions, Button, ButtonKind, Card, CardColor, ChipContents, ChipDraft, ChipEditor,
+        MoneyInput, Screen, Section, Sheet, TextInput, read_chips, scroll_to, view_changed,
     },
     state::{AppState, Replacement, SaveError},
     text,
 };
 
 /// Settings that are not saved, kept while the preview of an import covers the
-/// screen. Not for an import or undo that was done: then they are about nothing.
+/// screen. Not for an import or restore that was done: then they are about nothing.
 #[derive(Clone, Copy, Default)]
 pub struct SettingsEdits(StoredValue<Option<Edits>>);
 
@@ -120,7 +121,12 @@ fn CurrentSettings() -> impl IntoView {
             just_saved.get().then(|| text::SETTINGS_SAVED.to_string())
         }
     });
-    let save = move |_| match untrack(|| draft.read()) {
+    let read = move || {
+        let settings = draft.read()?;
+        check_settings(&settings)?;
+        Ok(settings)
+    };
+    let save = move |_| match untrack(read) {
         Ok(settings) => spawn_local(async move {
             if state.run(Action::UpdateSettings { settings }).await {
                 just_saved.set(true);
@@ -160,9 +166,11 @@ fn CurrentSettings() -> impl IntoView {
 /// Says that everything was replaced.
 #[component]
 fn Replaced(by: Replacement) -> impl IntoView {
+    let kept = expect_context::<AppState>().has_backup.get_untracked();
     let (title, help) = match by {
         Replacement::Import => (text::IMPORTED, text::IMPORTED_HELP),
-        Replacement::Undo => (text::IMPORT_UNDONE, text::IMPORT_UNDONE_HELP),
+        Replacement::Restore(_) if kept => (text::RESTORED, text::RESTORED_HELP),
+        Replacement::Restore(_) => (text::RESTORED, text::RESTORED_OVER_NOTHING),
     };
     view! {
         <Card color=CardColor::Green pad=true>
@@ -173,13 +181,13 @@ fn Replaced(by: Replacement) -> impl IntoView {
 }
 
 /// The question that is open.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Question {
     ExportWithoutEdits,
-    Undo,
+    Restore(RestorePreview),
 }
 
-/// Exporting, importing, and undoing an import.
+/// Exporting, importing, and restoring what was here before.
 #[component]
 fn YourData(
     /// The form has changes that are not saved.
@@ -192,7 +200,6 @@ fn YourData(
     let state = expect_context::<AppState>();
     let navigate = use_navigate();
     let question = RwSignal::new(None);
-    let ask = move |new| move |_| question.set(Some(new));
     let close = move |()| question.set(None);
     let exported = NodeRef::<html::Div>::new();
 
@@ -299,6 +306,25 @@ fn YourData(
         }));
     };
 
+    let restore = move |_| {
+        start(Box::pin(async move {
+            // So that the totals are the ones it replaces.
+            match state.all_saved().await {
+                Some(result) => result?,
+                None => return Ok(()),
+            }
+            if alive.is_disposed() {
+                return Ok(());
+            }
+            let preview = backend::preview_restore().await;
+            let preview = preview.map_err(SaveError::Command)?;
+            if !alive.is_disposed() {
+                question.set(Some(Question::Restore(preview)));
+            }
+            Ok(())
+        }));
+    };
+
     view! {
         <div>
             <h2>{text::YOUR_DATA}</h2>
@@ -332,9 +358,9 @@ fn YourData(
                 <Button
                     kind=ButtonKind::Plain
                     disabled=busy
-                    on_click=ask(Question::Undo)
+                    on_click=restore
                 >
-                    {text::UNDO_IMPORT}
+                    {text::RESTORE_DATA}
                 </Button>
             </div>
         </Show>
@@ -359,17 +385,9 @@ fn YourData(
                         }
                             .into_any()
                     }
-                    Question::Undo => {
-                        view! {
-                            <Confirm
-                                title=text::UNDO_IMPORT_TITLE
-                                action=text::UNDO_IMPORT_CONFIRM
-                                on_confirm=|sheet: SheetHandle| sheet.save(Replacement::Undo)
-                                on_close=close
-                            >
-                                {text::UNDO_IMPORT_HELP}
-                            </Confirm>
-                        }
+                    Question::Restore(preview) => {
+                        let drops_edits = unsaved.get_untracked();
+                        view! { <ConfirmRestore preview drops_edits on_close=close /> }
                             .into_any()
                     }
                 })

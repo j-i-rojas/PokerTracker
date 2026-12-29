@@ -24,7 +24,8 @@ pub fn run() {
             transfer::confirm_import,
             transfer::cancel_import,
             transfer::has_backup,
-            transfer::undo_import,
+            transfer::preview_restore,
+            transfer::restore_backup,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the app");

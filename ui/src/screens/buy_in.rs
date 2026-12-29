@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use poker_core::{
-    Action, CashGame, Cents, Id, RuleError, check_buy_in, quick_amounts, smallest_chip,
+    Action, CashGame, Cents, Id, MAX_BUY_IN, RuleError, check_new_buy_in, quick_amounts,
+    smallest_chip,
 };
 use uuid::Uuid;
 
@@ -32,15 +33,16 @@ pub fn BuyInSheet(
         }
     });
     let quick = quick.collect_view();
-    let chips = StoredValue::new(chips);
     let check = move |amount: Cents| {
-        chips.with_value(|chips| match check_buy_in(chips, amount).err()? {
+        let game = game.read();
+        match check_new_buy_in(&game, amount).err()? {
             RuleError::NotAChipMultiple => {
-                let smallest = state.money(smallest_chip(chips)?);
+                let smallest = state.money(smallest_chip(&game.chip_set)?);
                 Some(text::not_a_multiple(&smallest))
             }
+            RuleError::BadAmount => Some(text::amount_up_to(&state.money(MAX_BUY_IN))),
             error => Some(text::rule_message(&error, &state.currency())),
-        })
+        }
     };
     // The amount to add, in words, unless it is not a good one.
     let good = Memo::new(move |_| {
@@ -48,14 +50,19 @@ pub fn BuyInSheet(
         check(amount).is_none().then(|| state.money(amount))
     });
 
-    let add = move |sheet: SheetHandle| match amount.get_untracked() {
-        Some(amount) => sheet.save(Action::AddBuyIn {
+    let read = move || {
+        let amount = amount.get_untracked().ok_or(RuleError::BadAmount)?;
+        check_new_buy_in(&game.read_untracked(), amount)?;
+        Ok(amount)
+    };
+    let add = move |sheet: SheetHandle| match read() {
+        Ok(amount) => sheet.save(Action::AddBuyIn {
             game: id,
             player,
             buy_in,
             amount,
         }),
-        None => sheet.refuse(RuleError::BadAmount),
+        Err(error) => sheet.refuse(error),
     };
     view! {
         <Sheet

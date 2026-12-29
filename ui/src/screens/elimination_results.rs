@@ -76,19 +76,19 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
     let reopening = RwSignal::new(false);
     let bank = Signal::derive(move || state.player_name(event.read().bank));
     let payouts = Memo::new(move |_| elimination_payouts(&event.read()));
+    let mark = move |(player, paid)| Action::SetPrizePaid {
+        event: id,
+        player,
+        paid,
+    };
     let pay = move |(player, paid)| {
-        let action = Action::SetPrizePaid {
-            event: id,
-            player,
-            paid,
-        };
         let event = event.read_untracked();
         let tick = Tick {
             of: (id, player),
             failed: text::prize_not_saved(&untrack(|| state.player_name(player)), paid),
             event: title_and_day(Some(&event.name), event.date),
         };
-        state.save_in_turn(action, tick);
+        state.save_in_turn(mark((player, paid)), tick);
     };
     let reopen = move |sheet: SheetHandle| sheet.save(Action::ReopenElimination { event: id });
     let sheet = move || {
@@ -109,7 +109,7 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
         <Results event open>
             <Prizes event />
             <h2>{move || text::pays_out(&bank.read())}</h2>
-            <PayoutView payouts bank on_paid=pay />
+            <PayoutView payouts bank on_paid=pay mark />
             <Earnings event />
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=move |_| reopening.set(true)>

@@ -46,25 +46,26 @@ fn Picked(preview: Preview) -> impl IntoView {
     let state = expect_context::<AppState>();
     let drops_edits = expect_context::<SettingsEdits>().exist();
     let is_empty = preview.current.is_empty();
-    // The one backup there is makes room for a new one.
+    let explanation = if is_empty {
+        text::IMPORT_INTO_EMPTY
+    } else {
+        text::IMPORT_REPLACES
+    };
+    // The one backup there is makes room for a new one, but not for empty data.
     let warning = match preview.has_backup {
+        _ if is_empty => None,
         Some(false) => None,
         Some(true) => Some(text::IMPORT_ERASES_BACKUP),
         None => Some(text::IMPORT_MAY_ERASE_BACKUP),
     };
-    let nothing_to_lose = is_empty && warning.is_none();
-    let explanation = match (is_empty, nothing_to_lose) {
-        (_, true) => text::IMPORT_INTO_EMPTY,
-        (true, false) => text::IMPORT_EMPTY_NOW,
-        (false, false) => text::IMPORT_REPLACES,
-    };
+    let keeps_backup = is_empty && preview.has_backup == Some(true);
     let asking = RwSignal::new(false);
 
     // Leaving takes it back, unless it is already being done.
     let asker = Id::new_v4();
     on_cleanup(move || state.drop_waiting(asker));
     let import = move |_| {
-        if !nothing_to_lose {
+        if !is_empty {
             asking.set(true);
             return;
         }
@@ -94,8 +95,12 @@ fn Picked(preview: Preview) -> impl IntoView {
                         </Card>
                     }
                 })}
+            {keeps_backup.then(|| view! { <p>{text::IMPORT_KEEPS_BACKUP}</p> })}
             <Card>
-                <Totals preview />
+                <Totals sides=vec![
+                    (text::IN_THE_FILE, preview.incoming),
+                    (text::ON_THIS_PHONE, preview.current),
+                ] />
             </Card>
             {drops_edits.then(|| view! { <p>{text::IMPORT_DROPS_EDITS}</p> })}
             <Actions>
@@ -113,8 +118,8 @@ fn Picked(preview: Preview) -> impl IntoView {
                 >
                     {warning
                         .map_or(
-                            text::REPLACE_HELP.into(),
-                            |warning| format!("{} {warning}", text::REPLACE_KEEPS_ONE),
+                            text::REPLACE_HELP.to_string(),
+                            |warning| format!("{} {warning}", text::REPLACE_HELP),
                         )}
                 </Confirm>
             </Show>
@@ -122,49 +127,47 @@ fn Picked(preview: Preview) -> impl IntoView {
     }
 }
 
-/// What the file and the phone hold, side by side.
+/// What each of `sides` holds, next to each other under their names.
 #[component]
-fn Totals(preview: Preview) -> impl IntoView {
-    let latest = |of: &DataSummary| of.latest.map_or(text::NONE.into(), clock::day);
-    let Preview {
-        incoming, current, ..
-    } = preview;
-    let count = |name, of: fn(&DataSummary) -> usize| {
-        let numbers = [&incoming, &current].map(|side| of(side).to_string());
-        (name, numbers)
-    };
-    let rows = [
-        count(text::PLAYERS, |side| side.players),
-        count(text::CASH_GAMES, |side| side.cash_games),
-        count(text::CASH_TOURNEYS, |side| side.cash_tourneys),
-        count(text::ELIMINATION_TOURNEYS, |side| side.eliminations),
-        (text::LATEST_GAME, [&incoming, &current].map(latest)),
-    ];
-    let row = |(name, [file, phone]): (&'static str, [String; 2])| {
+pub fn Totals(sides: Vec<(&'static str, DataSummary)>) -> impl IntoView {
+    let names: Vec<_> = sides
+        .iter()
+        .map(|(name, _)| view! { <th scope="col">{*name}</th> })
+        .collect();
+    let count = |of: fn(&DataSummary) -> usize| move |side: &DataSummary| of(side).to_string();
+    let latest = |side: &DataSummary| side.latest.map_or(text::NONE.into(), clock::day);
+    let row = |name: &'static str, of: &dyn Fn(&DataSummary) -> String| {
+        let cells = sides.iter().map(|(_, side)| view! { <td>{of(side)}</td> });
+        let cells = cells.collect_view();
         view! {
             <tr>
                 <th scope="row">{name}</th>
-                <td>{file}</td>
-                <td>{phone}</td>
+                {cells}
             </tr>
         }
     };
+    let rows = [
+        row(text::PLAYERS, &count(|side| side.players)),
+        row(text::CASH_GAMES, &count(|side| side.cash_games)),
+        row(text::CASH_TOURNEYS, &count(|side| side.cash_tourneys)),
+        row(text::ELIMINATION_TOURNEYS, &count(|side| side.eliminations)),
+        row(text::LATEST_GAME, &latest),
+    ];
     view! {
         <table class="compare">
             <thead>
                 <tr>
                     <th></th>
-                    <th scope="col">{text::IN_THE_FILE}</th>
-                    <th scope="col">{text::ON_THIS_PHONE}</th>
+                    {names}
                 </tr>
             </thead>
-            <tbody>{rows.map(row).collect_view()}</tbody>
+            <tbody>{rows.collect_view()}</tbody>
         </table>
     }
 }
 
 /// Once everything was replaced, goes to Settings, where the user is told and
-/// can undo it. Any other screen would show, or edit, what is no longer there.
+/// may take it back. Any other screen would show, or edit, what is no longer there.
 #[component]
 pub fn LeaveOldData() -> impl IntoView {
     let state = expect_context::<AppState>();

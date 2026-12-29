@@ -6,15 +6,17 @@ use leptos_router::{
     location::Location,
     path,
 };
-use poker_core::{AppData, CommandError, Theme};
+use poker_core::{AppData, CommandError, RestorePreview, Theme};
 use wasm_bindgen::JsValue;
 
 use crate::{
     backend,
-    components::{AppNotice, ignore_double_taps, show_focused_field},
+    components::{
+        AppNotice, Button, ButtonKind, ignore_double_taps, show_focused_field, view_changed,
+    },
     screen_lock,
     screens::{
-        CashGame, CashSetup, CashTourney, CountEveryone, CountPlayer, EditCashGame,
+        CashGame, CashSetup, CashTourney, ConfirmRestore, CountEveryone, CountPlayer, EditCashGame,
         EditElimination, Elimination, EliminationResults, Games, ImportPreview, LeaveOldData,
         NewElimination, Player, Players, Settings, SettingsEdits, Tourneys,
     },
@@ -29,28 +31,52 @@ pub fn App() -> impl IntoView {
     // The page may be loaded again without its last screen having ended.
     screen_lock::keep_on(false);
 
-    let loaded = RwSignal::new(None);
+    let state = AppState::new(AppData::default(), false);
+    provide_context(state);
+    let shown = RwSignal::new(None);
     spawn_local(async move {
-        let result = async {
-            let data = backend::load().await?;
-            // Data that can be read must be shown, whatever is wrong with the
-            // backup. If there may be one, undoing is offered.
-            Ok((data, backend::has_backup().await.unwrap_or(true)))
-        };
-        loaded.set(Some(result.await));
+        shown.set(Some(match backend::load().await {
+            Ok(data) => {
+                state.data.set(data);
+                // Data that can be read must be shown, whatever is wrong with the
+                // backup. If there may be one, restoring it is offered.
+                let has_backup = backend::has_backup().await.unwrap_or(true);
+                state.has_backup.set(has_backup);
+                Shown::App
+            }
+            // Fails if there is no backup that can be read, or the database is
+            // from a newer version.
+            Err(error) => Shown::CannotOpen(error, backend::preview_restore().await.ok()),
+        }));
+    });
+    Effect::new(move |before: Option<()>| {
+        state.replacements.track();
+        if before.is_some() && matches!(*shown.read_untracked(), Some(Shown::CannotOpen(..))) {
+            // The data itself says that it worked.
+            state.just_replaced.set_value(None);
+            shown.set(Some(Shown::App));
+        }
     });
     move || {
-        loaded.get().map(|result| match result {
-            Ok((data, has_backup)) => view! { <Ready data has_backup /> }.into_any(),
-            Err(error) => view! { <CannotOpen error /> }.into_any(),
+        shown.get().map(|shown| match shown {
+            Shown::App => view! { <Ready /> }.into_any(),
+            Shown::CannotOpen(error, previous) => {
+                view! { <CannotOpen error previous /> }.into_any()
+            }
         })
     }
 }
 
+#[derive(Clone)]
+enum Shown {
+    App,
+    /// The saved data can't be read. What there is to restore, if anything.
+    CannotOpen(CommandError, Option<RestorePreview>),
+}
+
 #[component]
-fn Ready(data: AppData, has_backup: bool) -> impl IntoView {
-    let state = AppState::new(data, has_backup);
-    provide_context(state);
+fn Ready() -> impl IntoView {
+    let state = expect_context::<AppState>();
     provide_context(SettingsEdits::default());
     Effect::new(move || show_theme(state.data.read().settings.theme));
 
@@ -139,7 +165,25 @@ fn show_theme(theme: Theme) {
 
 /// The whole app when the saved data cannot be read.
 #[component]
-fn CannotOpen(error: CommandError) -> impl IntoView {
+fn CannotOpen(error: CommandError, previous: Option<RestorePreview>) -> impl IntoView {
+    // There is no `Screen` to say so.
+    view_changed();
+    let asking = RwSignal::new(false);
+    let restore = previous.map(|preview| {
+        let sheet = move || {
+            let preview = preview.clone();
+            asking.get().then(|| {
+                view! { <ConfirmRestore preview on_close=move |()| asking.set(false) /> }
+            })
+        };
+        view! {
+            <p>{text::CAN_RESTORE}</p>
+            <Button kind=ButtonKind::Plain on_click=move |_| asking.set(true)>
+                {text::RESTORE_DATA}
+            </Button>
+            {sheet}
+        }
+    });
     view! {
         <div class="screen elimination">
             <main>
@@ -147,6 +191,7 @@ fn CannotOpen(error: CommandError) -> impl IntoView {
                 <p class="card pad" role="alert">
                     {text::error_message(&error, "")}
                 </p>
+                {restore}
             </main>
         </div>
     }

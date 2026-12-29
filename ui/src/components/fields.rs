@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use leptos::html;
 use leptos::prelude::*;
-use poker_core::{Cents, Id, format_money, parse_count, parse_money, parse_whole};
+use poker_core::{Cents, Id, MAX_BUY_IN, format_money, parse_count, parse_money, parse_whole};
 use uuid::Uuid;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, ScrollLogicalPosition};
@@ -265,12 +265,15 @@ impl SelectOnTap {
 /// read. Setting `value` from outside, as a shortcut button does, changes the
 /// text too.
 ///
-/// A blank one is only marked as wrong once a save was refused for it, with
+/// One that is out of range is marked as wrong. A blank one is only marked as wrong once a save was refused for it, with
 /// `RuleError::BadAmount`. The screen or sheet then goes to the first one marked.
 #[component]
 pub fn MoneyInput(
     #[prop(into)] label: Signal<String>,
     value: RwSignal<Option<Cents>>,
+    /// The most it can be, unless `check` says so.
+    #[prop(default = MAX_BUY_IN)]
+    max: Cents,
     /// Leaves the label to screen readers, for a field in a `Row` that already
     /// says what it is.
     #[prop(optional)]
@@ -291,10 +294,20 @@ pub fn MoneyInput(
             typed.set(value.map(plain).unwrap_or_default());
         }
     });
-    let problem = Memo::new(move |_| check?.run(value.get()?));
+    let problem = Memo::new(move |_| {
+        let value = value.get()?;
+        match check {
+            Some(check) => check.run(value),
+            None => (!(1..=max).contains(&value))
+                .then(|| text::amount_up_to(&format_money(max, &state.currency()))),
+        }
+    });
     let hint = move || {
+        if let Some(problem) = problem.get() {
+            return problem;
+        }
         if check.is_some() && value.read().is_some() {
-            return problem.get().unwrap_or_default();
+            return String::new();
         }
         hint(&typed.read(), &state.currency())
     };

@@ -1,12 +1,12 @@
-//! The commands that export, import and undo. Those that open Android's pickers
+//! The commands that export, import and restore. Those that open Android's pickers
 //! are `async`, and do their waiting for the disk in the background.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::NaiveDate;
 use poker_core::{
-    AppData, CommandError, ImportError, ImportPreview, export_file_name, from_export, summarize,
-    to_export,
+    CommandError, ImportError, ImportPreview, Replaced, RestorePreview, export_file_name,
+    from_export, summarize, to_export,
 };
 use poker_store::PendingImport;
 use tauri::{AppHandle, Manager, State};
@@ -108,7 +108,7 @@ pub async fn pick_import(app: AppHandle) -> Result<Option<ImportPreview>, Comman
 pub fn confirm_import(
     database: State<'_, Database>,
     waiting: State<'_, Waiting>,
-) -> Result<AppData, CommandError> {
+) -> Result<Replaced, CommandError> {
     let mut waiting = waiting.lock();
     database.with(|store| waiting.confirm(store))
 }
@@ -124,9 +124,16 @@ pub fn has_backup(database: State<'_, Database>) -> Result<bool, CommandError> {
     database.with(|store| store.has_backup())
 }
 
+/// What `restore_backup` would bring back and replace. Fails if there is no backup.
 #[tauri::command(async)]
-pub fn undo_import(database: State<'_, Database>) -> Result<AppData, CommandError> {
-    database.with(|store| store.undo_import())
+pub fn preview_restore(database: State<'_, Database>) -> Result<RestorePreview, CommandError> {
+    database.with(|store| store.preview_restore())
+}
+
+/// Swaps the data and the backup. `turn` is that of the preview the user saw.
+#[tauri::command(async)]
+pub fn restore_backup(database: State<'_, Database>, turn: u32) -> Result<Replaced, CommandError> {
+    database.with(|store| store.restore(turn, now_ms()))
 }
 
 /// Runs what takes a while, or waits for the disk, where that holds up nothing.

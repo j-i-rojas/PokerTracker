@@ -2,6 +2,7 @@
 //! `(async)`, which keeps the waiting for the disk off the main thread.
 
 use std::{
+    io::ErrorKind,
     sync::{Mutex, OnceLock, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -70,6 +71,8 @@ const DAMAGED_BACKUP: &str = "damaged_backup";
 const DISK_FULL: &str = "disk_full";
 const STORAGE: &str = "storage";
 const NO_BACKUP: &str = "no_backup";
+const OUTDATED_PREVIEW: &str = "outdated_preview";
+const NOT_SET_ASIDE: &str = "not_set_aside";
 const NOTHING_TO_IMPORT: &str = "nothing_to_import";
 
 fn describe(error: StoreError) -> CommandError {
@@ -83,7 +86,12 @@ fn describe(error: StoreError) -> CommandError {
             Some(ErrorCode::DiskFull) => DISK_FULL,
             _ => STORAGE,
         },
+        StoreError::NotSetAside(error) => match error.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => DISK_FULL,
+            _ => NOT_SET_ASIDE,
+        },
         StoreError::NoBackup => NO_BACKUP,
+        StoreError::OutdatedPreview => OUTDATED_PREVIEW,
         StoreError::NothingToImport => NOTHING_TO_IMPORT,
     };
     eprintln!("{code}: {error}");

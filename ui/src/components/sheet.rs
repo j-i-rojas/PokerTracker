@@ -181,11 +181,15 @@ pub fn Confirm(
     action: &'static str,
     #[prop(into)] on_confirm: Callback<SheetHandle>,
     #[prop(into)] on_close: Callback<()>,
+    /// Goes below `children`, such as a table.
+    #[prop(optional, into)]
+    details: ViewFn,
     children: Children,
 ) -> impl IntoView {
     view! {
         <Sheet title on_close cancels=true let:sheet>
             <p>{children()}</p>
+            {details.run()}
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=move |_| sheet.close()>
                     {text::CANCEL}

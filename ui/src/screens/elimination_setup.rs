@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use poker_core::{
     Action, DEFAULT_STARTING_CHIPS, Elimination, EliminationSetup, Id, MAX_STARTING_CHIPS,
-    RuleError, default_levels, default_split, parse_whole,
+    RuleError, check_setup, default_levels, default_split, parse_whole,
 };
 use uuid::Uuid;
 
@@ -175,6 +175,9 @@ fn Form(event: Option<Elimination>) -> impl IntoView {
             levels,
             split,
         };
+        if let Err(error) = check_setup(&setup) {
+            return state.refuse(error);
+        }
         if is_new {
             let replace = replace.clone();
             screen.save_then(Action::CreateElimination { id, setup }, move || {

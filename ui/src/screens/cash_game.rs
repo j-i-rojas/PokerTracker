@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-use poker_core::{Action, BuyIn, CashGame as Game, Id, Seat, cash_summary};
+use poker_core::{Action, BuyIn, CashGame as Game, Id, RuleError, Seat, cash_summary};
 
 use super::{
     buy_in::BuyInSheet,
@@ -252,6 +252,7 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let id = current.id;
     let counted = seat.count.is_some();
     let has_buy_ins = !seat.buy_ins.is_empty();
+    let sent = seat.paid;
     let row = move |buy_in: BuyIn| {
         let amount = move || state.money(buy_in.amount);
         let time = clock::time_of_day(buy_in.at_ms);
@@ -294,6 +295,13 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
         );
     };
     let buttons = move |sheet: SheetHandle| {
+        if !has_buy_ins && sent.is_some() {
+            return view! {
+                <p>{text::NO_MONEY_IN}</p>
+                <p class="help">{text::rule_message(&RuleError::HasSentMoney, "")}</p>
+            }
+            .into_any();
+        }
         if !has_buy_ins {
             return view! {
                 <p>{text::NO_MONEY_IN}</p>
@@ -344,6 +352,7 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             on_close=move |()| open.set(None)
             let:sheet
         >
+            {sent.map(|sent| view! { <p>{move || text::already_sent(&state.money(sent))}</p> })}
             {list}
             {buttons(sheet)}
         </Sheet>

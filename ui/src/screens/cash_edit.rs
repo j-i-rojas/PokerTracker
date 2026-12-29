@@ -1,5 +1,7 @@
 use leptos::prelude::*;
-use poker_core::{Action, CashGame, Cents, ChipKind, RuleError, cash_summary};
+use poker_core::{
+    Action, CashGame, Cents, ChipKind, RuleError, cash_summary, check_buy_in, check_chip_set,
+};
 
 use super::shared::{ItemPage, game_title, title_and_day, with_game};
 use crate::{
@@ -109,7 +111,13 @@ fn ChipsAndBuyIn(game: Memo<CashGame>) -> impl IntoView {
             just_saved.get().then(|| text::CHANGES_SAVED.to_string())
         }
     });
-    let save = move |_| match untrack(read) {
+    let read_checked = move || {
+        let (chip_set, usual_buy_in) = read()?;
+        check_chip_set(&chip_set)?;
+        check_buy_in(&chip_set, usual_buy_in)?;
+        Ok((chip_set, usual_buy_in))
+    };
+    let save = move |_| match untrack(read_checked) {
         Ok((chip_set, usual_buy_in)) => {
             let action = Action::SetChipsAndBuyIn {
                 game: id,

@@ -9,6 +9,9 @@ pub fn TickRow(
     #[prop(into)]
     on_toggle: Callback<bool>,
     #[prop(optional, into)] end: ViewFn,
+    /// Goes below the text.
+    #[prop(optional, into)]
+    note: ViewFn,
     children: Children,
 ) -> impl IntoView {
     view! {
@@ -23,7 +26,10 @@ pub fn TickRow(
                         on_toggle.run(wanted);
                     }
                 />
-                <b>{children()}</b>
+                <span>
+                    <b>{children()}</b>
+                    {note.run()}
+                </span>
             </span>
             <span class="end">{end.run()}</span>
         </label>

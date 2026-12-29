@@ -1,7 +1,7 @@
 //! Calls to the Rust side of the app.
 
 use chrono::NaiveDate;
-use poker_core::{Action, AppData, CommandError, ImportPreview};
+use poker_core::{Action, AppData, CommandError, ImportPreview, Replaced, RestorePreview};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -43,7 +43,7 @@ pub async fn pick_import() -> Result<Option<ImportPreview>, CommandError> {
     call("pick_import", &()).await
 }
 
-pub async fn confirm_import() -> Result<AppData, CommandError> {
+pub async fn confirm_import() -> Result<Replaced, CommandError> {
     call("confirm_import", &()).await
 }
 
@@ -56,8 +56,18 @@ pub async fn has_backup() -> Result<bool, CommandError> {
     call("has_backup", &()).await
 }
 
-pub async fn undo_import() -> Result<AppData, CommandError> {
-    call("undo_import", &()).await
+/// What `restore_backup` would bring back and replace. Fails if there is no backup.
+pub async fn preview_restore() -> Result<RestorePreview, CommandError> {
+    call("preview_restore", &()).await
+}
+
+/// Swaps the data and the backup. `turn` is that of the preview the user saw.
+pub async fn restore_backup(turn: u32) -> Result<Replaced, CommandError> {
+    #[derive(Serialize)]
+    struct Args {
+        turn: u32,
+    }
+    call("restore_backup", &Args { turn }).await
 }
 
 async fn call<T: DeserializeOwned>(

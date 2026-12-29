@@ -6,7 +6,7 @@ use std::{
 use futures_channel::oneshot;
 use leptos::{prelude::*, task::spawn_local};
 use poker_core::{
-    Action, AppData, Cents, CommandError, Id, ImportPreview, RuleError, format_money,
+    Action, AppData, Cents, CommandError, Id, ImportPreview, Replaced, RuleError, format_money,
 };
 
 use crate::backend;
@@ -65,8 +65,8 @@ impl From<Replacement> for Change {
 pub enum Replacement {
     /// The file whose preview was shown last.
     Import,
-    /// The backup from before the last import.
-    Undo,
+    /// The backup, whose preview has this `turn`.
+    Restore(u32),
 }
 
 /// A change that waits to be saved.
@@ -101,10 +101,10 @@ pub struct AppState {
     pub failed_ticks: RwSignal<Vec<FailedTick>>,
     /// Whether a sheet covers the screen.
     pub sheet_open: RwSignal<bool>,
-    /// Whether there is an import to undo, or the phone can't tell.
+    /// Whether there is previous data to restore, or the phone can't tell.
     pub has_backup: RwSignal<bool>,
     /// Whether there is a file to share, exported since the app started and
-    /// since the last import or undo.
+    /// since the last import or restore.
     pub exported: RwSignal<bool>,
     /// What the file that waits to be imported holds, for its screen.
     pub preview: RwSignal<Option<ImportPreview>>,
@@ -239,15 +239,15 @@ impl AppState {
 
     /// Replaces all the data. Nothing that is about the old data stays.
     async fn replace(self, with: Replacement) -> Result<(), CommandError> {
-        let data = match with {
+        let Replaced { data, has_backup } = match with {
             Replacement::Import => backend::confirm_import().await?,
-            Replacement::Undo => backend::undo_import().await?,
+            Replacement::Restore(turn) => backend::restore_backup(turn).await?,
         };
         // Whatever was ticked in the meantime was ticked in the old data.
         self.queue.update_value(VecDeque::clear);
         self.data.set(data);
         self.failed_ticks.set(Vec::new());
-        self.has_backup.set(with == Replacement::Import);
+        self.has_backup.set(has_backup);
         self.exported.set(false);
         self.just_replaced.set_value(Some(with));
         self.replacements.update(|times| *times += 1);

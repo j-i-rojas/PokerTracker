@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_query_map;
-use poker_core::{Action, Id, RuleError, check_chip_set, smallest_chip};
+use poker_core::{Action, Id, RuleError, check_buy_in, check_chip_set, smallest_chip};
 use uuid::Uuid;
 
 use super::{
@@ -73,6 +73,9 @@ pub fn CashSetup() -> impl IntoView {
                 return state.refuse(error);
             }
         };
+        if let Err(error) = check_buy_in(&chip_set, usual_buy_in) {
+            return state.refuse(error);
+        }
         let action = Action::CreateCashGame {
             id,
             date: date.get_untracked(),
