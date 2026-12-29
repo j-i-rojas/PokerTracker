@@ -180,6 +180,10 @@ only `pre-release`, both of this repository. Rulesets on GitHub enforce this for
 everyone, the owner too: no pushing straight to the three, and no merging until every
 check below passes. Never merge `pre-release` or `main` back into `dev`.
 
+GitHub keeps checks by commit, so `Branch path` and `Version` look at every open pull
+request with the same commit. If one of them breaks the rules they fail in all: close
+it, and run the failed check again in the others.
+
 The checks run on GitHub for each pull request, without the signing key:
 
 | Check | What it does |
