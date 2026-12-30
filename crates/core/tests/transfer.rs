@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[path = "data/v1.rs"]
 mod v1;
+#[path = "data/v2.rs"]
+mod v2;
 
 const ANA: u128 = 1;
 const BETO: u128 = 2;
@@ -112,10 +114,9 @@ fn close_cash(data: &mut AppData, game: u128) {
     apply(data, Action::CloseCashGame { game: id(game) });
     apply(
         data,
-        Action::SetPayoutPaid {
+        Action::MarkPayoutPaid {
             game: id(game),
             player: id(BETO),
-            paid: true,
         },
     );
 }
@@ -198,10 +199,9 @@ fn sample() -> AppData {
     apply(&mut data, Action::CloseElimination { event: id(600) });
     apply(
         &mut data,
-        Action::SetPrizePaid {
+        Action::MarkPrizePaid {
             event: id(600),
             player: id(BETO),
-            paid: true,
         },
     );
     data
@@ -237,7 +237,7 @@ fn every_kind_of_record_survives_export_and_import() {
     assert_eq!(validate(&data), Ok(()));
     assert!(data.cash_games[CLOSED].closed);
     assert!(!data.cash_games[REOPENED].closed);
-    assert!(data.cash_games[REOPENED].seats[1].paid.is_some());
+    assert!(!data.cash_games[REOPENED].seats[1].sent.is_empty());
     assert_eq!(data.eliminations[SETUP].stage, Stage::Setup);
     assert_eq!(data.eliminations[RUNNING].stage, Stage::Running);
     assert_eq!(data.eliminations[DONE].stage, Stage::Closed);
@@ -256,11 +256,11 @@ fn the_file_names_the_app_its_version_and_the_time() {
     let text = export(&sample());
     assert!(
         text.starts_with(
-            r#"{"app":"poker-tracker","format_version":1,"exported_at_ms":1234,"data":{"#
+            r#"{"app":"poker-tracker","format_version":2,"exported_at_ms":1234,"data":{"#
         ),
         "{text}"
     );
-    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(FORMAT_VERSION, 2);
     assert_eq!(export(&sample()), text);
 }
 
@@ -302,10 +302,10 @@ fn refuses_files_that_are_not_ours() {
         format!("{text} {{}}"),
         changed("poker-tracker", "Poker-Tracker"),
         changed(r#""app":"poker-tracker","#, ""),
-        changed(r#""format_version":1,"#, ""),
-        changed(r#""format_version":1"#, r#""format_version":0"#),
-        changed(r#""format_version":1"#, r#""format_version":-1"#),
-        changed(r#""format_version":1"#, r#""format_version":"1""#),
+        changed(r#""format_version":2,"#, ""),
+        changed(r#""format_version":2"#, r#""format_version":0"#),
+        changed(r#""format_version":2"#, r#""format_version":-1"#),
+        changed(r#""format_version":2"#, r#""format_version":"1""#),
         changed(r#""data":"#, r#""dato":"#),
         changed(r#""players":["#, r#""people":["#),
         changed(r#""value":100}"#, r#""value":100.0}"#),
@@ -321,10 +321,10 @@ fn refuses_files_that_are_not_ours() {
 #[test]
 fn reports_a_newer_version_without_reading_its_data() {
     for data in [r#"{"players":3}"#, "7", "null"] {
-        let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{data}}}"#);
+        let text = format!(r#"{{"app":"poker-tracker","format_version":3,"data":{data}}}"#);
         assert_eq!(
             from_export(&text),
-            Err(ImportError::NewerVersion { found: 2 })
+            Err(ImportError::NewerVersion { found: 3 })
         );
     }
     assert_eq!(
@@ -332,10 +332,10 @@ fn reports_a_newer_version_without_reading_its_data() {
         Err(ImportError::NewerVersion { found: 7 })
     );
     let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
-    let text = format!(r#"{{"app":"poker-tracker","format_version":2,"data":{deep}}}"#);
+    let text = format!(r#"{{"app":"poker-tracker","format_version":3,"data":{deep}}}"#);
     assert_eq!(
         from_export(&text),
-        Err(ImportError::NewerVersion { found: 2 })
+        Err(ImportError::NewerVersion { found: 3 })
     );
     assert_eq!(from_export(&deep), Err(ImportError::NotOurFile));
 }
@@ -520,11 +520,16 @@ fn checks_what_was_sent_in_cash_games() {
     for game in [OPEN, CLOSED, REOPENED] {
         for seat in [0, 1, 2] {
             for sent in [1, 7, 1_000_000, MAX_POT] {
-                accepted(|d| d.cash_games[game].seats[seat].paid = Some(sent));
+                accepted(|d| d.cash_games[game].seats[seat].sent = vec![sent]);
+                accepted(|d| d.cash_games[game].seats[seat].sent = vec![sent, 0, sent]);
+                damaged(
+                    |d| d.cash_games[game].seats[seat].sent = vec![sent, sent],
+                    RuleError::BadPaidTick,
+                );
             }
             for sent in [0, -1, MAX_POT + 1] {
                 damaged(
-                    |d| d.cash_games[game].seats[seat].paid = Some(sent),
+                    |d| d.cash_games[game].seats[seat].sent = vec![sent],
                     RuleError::BadPaidTick,
                 );
             }
@@ -560,7 +565,7 @@ fn refuses_more_money_than_a_game_can_hold() {
             .map(|n| Entrant {
                 player: id(20_000 + n),
                 buy_in_paid: false,
-                prize_paid: None,
+                prize_sent: vec![],
             })
             .collect();
         d.players.extend((0..count).map(|n| Player {
@@ -629,7 +634,7 @@ fn refuses_an_event_in_setup_that_has_already_begun() {
     damaged(|d| d.eliminations[SETUP].timer.level = 1, BadTimer);
     damaged(|d| d.eliminations[SETUP].timer.elapsed_ms = 1, BadTimer);
     damaged(
-        |d| d.eliminations[SETUP].entrants[0].prize_paid = Some(1),
+        |d| d.eliminations[SETUP].entrants[0].prize_sent = vec![1],
         BadPaidTick,
     );
     // More places than players is allowed until the start.
@@ -730,19 +735,23 @@ fn checks_the_prizes_sent() {
     for sent in [0, -1, 1, 3_000_100] {
         for event in [RUNNING, DONE] {
             damaged(
-                |d| d.eliminations[event].entrants[1].prize_paid = Some(sent),
+                |d| d.eliminations[event].entrants[1].prize_sent = vec![sent],
                 bad.clone(),
             );
         }
     }
     // Any prize of any split, since the event may have been reopened.
     for sent in [30_000, 900_000, 3_000_000] {
-        accepted(|d| d.eliminations[DONE].entrants[1].prize_paid = Some(sent));
-        accepted(|d| d.eliminations[DONE].entrants[2].prize_paid = Some(sent));
+        accepted(|d| d.eliminations[DONE].entrants[1].prize_sent = vec![sent]);
+        accepted(|d| d.eliminations[DONE].entrants[2].prize_sent = vec![sent, 0]);
+        damaged(
+            |d| d.eliminations[DONE].entrants[2].prize_sent = vec![sent, sent],
+            bad.clone(),
+        );
     }
     // Ana is the bank since the start, so no prize was ever sent to them.
     damaged(
-        |d| d.eliminations[DONE].entrants[0].prize_paid = Some(900_000),
+        |d| d.eliminations[DONE].entrants[0].prize_sent = vec![900_000],
         bad,
     );
 }
@@ -776,7 +785,7 @@ fn exactly_the_possible_prizes_can_have_been_sent() {
             event.knocked_out = ids(&[CARO, ANA][3 - players..]);
             event.split = vec![100];
             for sent in 0..=pot + 1 {
-                data.eliminations[DONE].entrants[1].prize_paid = Some(sent);
+                data.eliminations[DONE].entrants[1].prize_sent = vec![sent];
                 assert_eq!(
                     validate(&data).is_ok(),
                     sent > 0 && possible.contains(&sent),
@@ -826,7 +835,14 @@ fn every_field() -> AppData {
             players: ids(&[BETO]),
         },
     );
+    data.players
+        .extend(v2::data().players.into_iter().map(|player| Player {
+            name: format!("Old {}", player.name),
+            ..player
+        }));
+    data.cash_games.extend(v2::data().cash_games.pop());
     let games = &data.cash_games;
+    let handovers = || games.iter().flat_map(|game| &game.handovers);
     let seats = || games.iter().flat_map(|game| &game.seats);
     let events = &data.eliminations;
     let entrants = || events.iter().flat_map(|event| &event.entrants);
@@ -834,8 +850,11 @@ fn every_field() -> AppData {
         assert!(games.iter().any(|game| game.name.is_some() == filled));
         assert!(games.iter().any(|game| game.tourney.is_some() == filled));
         assert!(seats().any(|seat| seat.count.is_some() == filled));
-        assert!(seats().any(|seat| seat.paid.is_some() == filled));
-        assert!(entrants().any(|entrant| entrant.prize_paid.is_some() == filled));
+        assert!(seats().any(|seat| seat.sent.is_empty() != filled));
+        assert!(seats().any(|seat| seat.cash_outs.is_empty() != filled));
+        assert!(games.iter().any(|game| game.handovers.is_empty() != filled));
+        assert!(handovers().any(|handover| handover.cash_out.is_some() == filled));
+        assert!(entrants().any(|entrant| entrant.prize_sent.is_empty() != filled));
         assert!(
             events
                 .iter()
@@ -915,13 +934,23 @@ fn refuses_every_number_the_page_cannot_read() {
         field_names(&numbers),
         [
             "/data/cash_games/chip_set/value",
+            "/data/cash_games/handovers/amount",
+            "/data/cash_games/handovers/at_ms",
+            "/data/cash_games/handovers/before/buy_ins",
+            "/data/cash_games/handovers/before/cash_outs",
+            "/data/cash_games/handovers/before/sent",
+            "/data/cash_games/handovers/from_sent",
+            "/data/cash_games/handovers/kept",
             "/data/cash_games/seats/buy_ins/amount",
             "/data/cash_games/seats/buy_ins/at_ms",
+            "/data/cash_games/seats/cash_outs/at_ms",
+            "/data/cash_games/seats/cash_outs/buy_ins",
+            "/data/cash_games/seats/cash_outs/counts",
             "/data/cash_games/seats/count",
-            "/data/cash_games/seats/paid",
+            "/data/cash_games/seats/sent",
             "/data/cash_games/usual_buy_in",
             "/data/eliminations/buy_in",
-            "/data/eliminations/entrants/prize_paid",
+            "/data/eliminations/entrants/prize_sent",
             "/data/eliminations/levels/big",
             "/data/eliminations/levels/minutes",
             "/data/eliminations/levels/small",
@@ -1057,8 +1086,13 @@ fn refuses_a_file_missing_any_key_we_write() {
         "name",
         "tourney",
         "count",
-        "paid",
-        "prize_paid",
+        "sent",
+        "prize_sent",
+        "cash_outs",
+        "handovers",
+        "cash_out",
+        "from_sent",
+        "before",
         "running_since",
         "theme",
         "at_ms",
@@ -1112,7 +1146,7 @@ fn refuses_records_written_as_arrays() {
 #[test]
 fn refuses_a_key_written_twice() {
     let text = export(&sample());
-    let twice = text.replacen(r#""paid":1500000"#, r#""paid":1500000,"paid":null"#, 1);
+    let twice = text.replacen(r#""sent":[1500000]"#, r#""sent":[1500000],"sent":[]"#, 1);
     assert_ne!(twice, text);
     assert_eq!(from_export(&twice), Err(ImportError::NotOurFile));
 }
@@ -1321,6 +1355,12 @@ impl Random {
         setup
     }
 
+    /// Usually how often something was marked as sent to `player`.
+    fn marks(&mut self, data: &AppData, of: Id, player: Id) -> usize {
+        let marks = sent(data).get(&(of, player)).map_or(0, Vec::len);
+        if self.one_in(4) { self.below(4) } else { marks }
+    }
+
     fn split(&mut self) -> Vec<u8> {
         let splits: [&[u8]; 6] = [
             &[100],
@@ -1342,8 +1382,10 @@ const GAME_IDS: u128 = 100;
 const TOURNEY_IDS: u128 = 200;
 const EVENT_IDS: u128 = 300;
 const BUY_IN_IDS: u128 = 1_000;
+const CASH_OUT_IDS: u128 = 2_000;
+const HANDOVER_IDS: u128 = 3_000;
 
-const KINDS: usize = 37;
+const KINDS: usize = 43;
 
 /// Which variant `action` is. A new one fails to compile here, so that the
 /// generator gets it too.
@@ -1367,7 +1409,7 @@ fn kind(action: &Action) -> usize {
         SetCount { .. } => 14,
         CloseCashGame { .. } => 15,
         ReopenCashGame { .. } => 16,
-        SetPayoutPaid { .. } => 17,
+        MarkPayoutPaid { .. } => 17,
         DeleteCashGame { .. } => 18,
         CreateCashTourney { .. } => 19,
         RenameCashTourney { .. } => 20,
@@ -1385,8 +1427,14 @@ fn kind(action: &Action) -> usize {
         SetSplit { .. } => 32,
         CloseElimination { .. } => 33,
         ReopenElimination { .. } => 34,
-        SetPrizePaid { .. } => 35,
+        MarkPrizePaid { .. } => 35,
         SetCashGameTourney { .. } => 36,
+        CashOut { .. } => 37,
+        UndoCashOut { .. } => 38,
+        UnmarkPayout { .. } => 39,
+        UnmarkPrize { .. } => 40,
+        HandOverBank { .. } => 41,
+        UndoHandover { .. } => 42,
     }
 }
 
@@ -1398,6 +1446,7 @@ fn weight(kind: usize) -> usize {
         3 => 3,
         // Steps towards closing are common.
         12 | 14 | 25 | 27 => 30,
+        37 => 12,
         15 | 26 | 33 => 16,
         _ => 6,
     }
@@ -1411,13 +1460,13 @@ fn counts(random: &mut Random, game: &CashGame, player: Id) -> Option<Vec<u32>> 
     }
     let mut counts = vec![0; game.chip_set.len()];
     let summary = cash_summary(game);
-    let others: Cents = summary
-        .rows
+    let others: Cents = game
+        .seats
         .iter()
-        .filter(|row| row.player != player)
-        .filter_map(|row| row.payout)
+        .filter(|seat| seat.player != player)
+        .filter_map(|seat| Some(chips_value(&game.chip_set, seat.count.as_ref()?)))
         .sum();
-    let left = (summary.in_bank - others).max(0);
+    let left = (on_table(game) - others).max(0);
     let last = summary
         .rows
         .iter()
@@ -1456,11 +1505,15 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
     let maybe_tourney = random.one_in(2).then_some(tourney);
 
     // Prefer a game that the action can apply to.
-    let wants_closed = matches!(kind, 16 | 17);
+    let wants_closed = matches!(kind, 16 | 17 | 39);
     let fitting: Vec<Id> = data
         .cash_games
         .iter()
-        .filter(|game| game.closed == wants_closed)
+        // Those who left are paid in open games too.
+        .filter(|game| {
+            let someone_left = game.seats.iter().any(|seat| !seat.cash_outs.is_empty());
+            game.closed == wants_closed || matches!(kind, 17 | 39) && someone_left
+        })
         .map(|game| game.id)
         .collect();
     let game = random.known(&fitting, GAME_IDS, GAMES);
@@ -1476,9 +1529,20 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         .flat_map(|seat| seat.buy_ins.iter().map(|buy_in| buy_in.id))
         .collect();
 
+    let cash_outs: Vec<Id> = found
+        .iter()
+        .flat_map(|game| game.seats.iter())
+        .flat_map(|seat| seat.cash_outs.iter().map(|cash_out| cash_out.id))
+        .collect();
+
+    let handovers: Vec<Id> = found
+        .iter()
+        .flat_map(|game| game.handovers.iter().map(|handover| handover.id))
+        .collect();
+
     let stage = match kind {
         23 | 25 | 26 => Stage::Setup,
-        34 | 35 => Stage::Closed,
+        34 | 35 | 40 => Stage::Closed,
         _ => Stage::Running,
     };
     let fitting: Vec<Id> = data
@@ -1570,10 +1634,11 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         },
         15 => CloseCashGame { game },
         16 => ReopenCashGame { game },
-        17 => SetPayoutPaid {
+        17 => MarkPayoutPaid { game, player: seat },
+        39 => UnmarkPayout {
             game,
             player: seat,
-            paid: !random.one_in(4),
+            marks: random.marks(data, game, seat),
         },
         18 => DeleteCashGame {
             game: random.id(GAME_IDS, GAMES),
@@ -1623,14 +1688,54 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
         },
         33 => CloseElimination { event },
         34 => ReopenElimination { event },
-        35 => SetPrizePaid {
+        35 => MarkPrizePaid {
             event,
             player: entrant,
-            paid: !random.one_in(4),
+        },
+        40 => UnmarkPrize {
+            event,
+            player: entrant,
+            marks: random.marks(data, event, entrant),
         },
         36 => SetCashGameTourney {
             game: random.id(GAME_IDS, GAMES),
             tourney: maybe_tourney,
+        },
+        37 => CashOut {
+            game,
+            player: seat,
+            cash_out: random.id(CASH_OUT_IDS, 40),
+            counts: found
+                .and_then(|game| counts(random, game, seat))
+                .unwrap_or_default(),
+        },
+        38 => UndoCashOut {
+            game,
+            cash_out: random.known(&cash_outs, CASH_OUT_IDS, 40),
+        },
+        41 => {
+            let playing = |game: &&CashGame| {
+                let mut seats = game.seats.iter();
+                seats.any(|seat| seat.player == game.bank && seat.in_play())
+            };
+            let bank = found.map_or(player, |game| game.bank);
+            let counts = found
+                .filter(playing)
+                .and_then(|game| counts(random, game, bank));
+            let shown = found.and_then(|game| preview_handover(game, counts.as_deref()).ok());
+            HandOverBank {
+                game,
+                handover: random.id(HANDOVER_IDS, 40),
+                from: bank,
+                to: player,
+                counts,
+                amount: shown.map_or(0, |shown| shown.amount),
+            }
+        }
+        42 => UndoHandover {
+            game,
+            handover: random.known(&handovers, HANDOVER_IDS, 40),
+            returns: found.and_then(undo_handover_returns).unwrap_or(0),
         },
         9 => DeleteElimination {
             event: random.id(EVENT_IDS, EVENTS),
@@ -1639,44 +1744,70 @@ fn generate(random: &mut Random, data: &AppData, kind: usize) -> Action {
     }
 }
 
-/// What is marked as sent, by game or event and player.
-fn sent(data: &AppData) -> BTreeMap<(Id, Id), Cents> {
+/// Everything marked as sent, by game or event and player.
+fn sent(data: &AppData) -> BTreeMap<(Id, Id), Vec<Cents>> {
     let games = data.cash_games.iter().flat_map(|game| {
         let seats = game.seats.iter();
-        seats.filter_map(|seat| Some(((game.id, seat.player), seat.paid?)))
+        seats.map(|seat| ((game.id, seat.player), seat.sent.clone()))
     });
     let events = data.eliminations.iter().flat_map(|event| {
         let entrants = event.entrants.iter();
-        entrants.filter_map(|entrant| Some(((event.id, entrant.player), entrant.prize_paid?)))
+        entrants.map(|entrant| ((event.id, entrant.player), entrant.prize_sent.clone()))
     });
-    games.chain(events).collect()
+    let all = games.chain(events);
+    all.filter(|(_, sent)| !sent.is_empty()).collect()
 }
 
-/// Checks that the lists of the closed games and events account for all the money,
+/// How many of a player's marks of money sent in a cash game can't be undone, since
+/// the bank was handed over later.
+fn locked(game: &CashGame, player: Id) -> usize {
+    let mut marks = game.handovers.iter().rev().take(1).flat_map(|h| &h.before);
+    let mark = marks.find(|mark| mark.player == player);
+    mark.map_or(0, |mark| mark.sent)
+}
+
+/// Checks that the lists of the cash games and closed events account for all the money,
 /// and notes in `seen` which corrections there are.
 fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction>>) {
-    let games = data.cash_games.iter().filter(|game| game.closed);
-    let games = games.map(|game| (game.id, cash_payouts(game)));
+    let games = data.cash_games.iter().map(|game| {
+        let list = if game.closed {
+            cash_payouts(game)
+        } else {
+            left_payouts(game)
+        };
+        (game.id, list)
+    });
     let events = data.eliminations.iter();
     let events = events.filter(|event| event.stage == Stage::Closed);
     let events = events.map(|event| (event.id, elimination_payouts(event)));
     let sent = sent(data);
     for (id, list) in games.chain(events) {
+        // After a handover the bank's own is with the money it holds.
+        let holder = data
+            .cash_games
+            .iter()
+            .find(|game| game.id == id && !game.handovers.is_empty())
+            .map(|game| game.bank);
         let marked: BTreeMap<Id, Cents> = sent
             .iter()
-            .filter(|((of, _), _)| *of == id)
-            .map(|((_, player), sent)| (*player, *sent))
+            .filter(|((of, player), _)| *of == id && Some(*player) != holder)
+            .map(|((_, player), sent)| (*player, *sent.last().unwrap()))
             .collect();
-        let rows = list.rows.iter().filter(|row| row.sent > 0);
+        let listed = |row: &&Payout| row.sent > 0 || marked.contains_key(&row.player);
+        let rows = list.rows.iter().filter(listed);
         let shown: BTreeMap<Id, Cents> = rows.map(|row| (row.player, row.sent)).collect();
         assert_eq!(shown, marked, "everything sent is listed");
-        assert_eq!(list.sent, marked.values().sum::<Cents>());
+        let kept = list.rows.iter().map(|row| row.kept).sum::<Cents>();
+        assert_eq!(list.sent + kept, marked.values().sum::<Cents>());
         assert_eq!(
             list.sent - list.to_get_back + list.still_to_send,
             list.to_send
         );
         for row in &list.rows {
             assert_eq!(row.paid, row.sent == row.amount);
+            let marks = sent.get(&(id, row.player)).map_or(0, Vec::len);
+            assert_eq!(row.marks, marks);
+            assert!((0..=row.sent.min(row.amount)).contains(&row.kept));
             assert_eq!(row.correction.is_some(), row.sent > 0 && !row.paid);
             seen.extend(row.correction.as_ref().map(mem::discriminant));
         }
@@ -1716,7 +1847,8 @@ fn generated_actions_never_leave_invalid_data() {
         accepted[wanted] += 1;
         total += 1;
         assert_eq!(validate(&data), Ok(()), "step {step}: {action:?}");
-        if total % 100 == 0 {
+        // Always after what only cash-outs and handovers do.
+        if total % 100 == 0 || matches!(wanted, 37 | 38 | 41 | 42) {
             let text = export(&data);
             assert_eq!(from_export(&text).as_ref(), Ok(&data));
             let too_large = |value: &Value| {
@@ -1728,11 +1860,69 @@ fn generated_actions_never_leave_invalid_data() {
             leaves(&file, String::new(), too_large, &mut found);
             assert_eq!(found, [""; 0], "the page can read every number");
         }
-        // Only the payout list itself, or deleting everything, forgets money.
-        if !matches!(wanted, 9 | 17 | 18 | 35) {
+        // Only the payout list itself, a bank that leaves, or deleting everything,
+        // changes it.
+        if !matches!(wanted, 9 | 17 | 18 | 35 | 39..=42) {
             assert_eq!(sent(&data), sent_before, "step {step}: {action:?}");
         }
         check_payouts(&data, &mut corrections);
+        for game in &data.cash_games {
+            assert!(on_table(game) >= 0, "step {step}: {action:?}");
+            if game.closed {
+                let rows = cash_summary(game).rows;
+                let nets = rows.iter().filter_map(|row| row.net);
+                assert_eq!(nets.sum::<Cents>(), 0, "step {step}: {action:?}");
+            }
+        }
+        // A tick by mistake can be undone.
+        let marks = |of: Id, player: Id| sent(&data)[&(of, player)].len();
+        let undo = match action.clone() {
+            _ if sent(&data) == sent_before => None,
+            Action::MarkPayoutPaid { game, player } => Some(Action::UnmarkPayout {
+                game,
+                player,
+                marks: marks(game, player),
+            }),
+            Action::MarkPrizePaid { event, player } => Some(Action::UnmarkPrize {
+                event,
+                player,
+                marks: marks(event, player),
+            }),
+            _ => None,
+        };
+        if let Some(undo) = undo {
+            let mut undone = data.clone();
+            undone.apply(undo, clock).unwrap();
+            assert_eq!(sent(&undone), sent_before, "step {step}: {action:?}");
+        }
+        // And so can an older one, whatever has changed since, except the bank.
+        let all = sent(&data);
+        let is_free = |(id, player): (Id, Id)| {
+            let mut games = data.cash_games.iter();
+            let game = games.find(|game| game.id == id);
+            game.is_some_and(|game| all[&(id, player)].len() > locked(game, player))
+        };
+        let seats: Vec<(Id, Id)> = all.keys().copied().filter(|of| is_free(*of)).collect();
+        if !seats.is_empty() {
+            let of = random.pick(&seats);
+            let before = &all[&of];
+            let mut undone = data.clone();
+            let undo = Action::UnmarkPayout {
+                game: of.0,
+                player: of.1,
+                marks: before.len(),
+            };
+            undone.apply(undo, clock).unwrap();
+            assert_eq!(validate(&undone), Ok(()));
+            let after = sent(&undone).remove(&of).unwrap_or_default();
+            assert_eq!(after, before[..before.len() - 1]);
+        }
+        // Sent twice, by a double tap or because the answer got lost.
+        if matches!(wanted, 17 | 35 | 37..=42) {
+            let mut again = data.clone();
+            let _ = again.apply(action.clone(), clock);
+            assert_eq!(again, data, "step {step}: {action:?}");
+        }
         closed_games += u32::from(matches!(action, Action::CloseCashGame { .. }));
         for event in &data.eliminations {
             stages.insert(mem::discriminant(&event.stage));
@@ -1747,7 +1937,7 @@ fn generated_actions_never_leave_invalid_data() {
     // Closed, then reopened, games and events.
     assert!(closed_games >= 100 && accepted[16] >= 50 && accepted[34] >= 20);
     assert_eq!(stages.len(), 3);
-    assert_eq!(corrections.len(), 3, "every kind of correction came up");
+    assert_eq!(corrections.len(), 4, "every kind of correction came up");
     assert!(refused >= 10_000);
 }
 
@@ -1762,7 +1952,12 @@ fn import(text: &str) -> Result<AppData, ImportError> {
 
 #[test]
 fn a_cut_or_corrupted_file_never_panics_or_passes_unsound() {
-    let text = export(&sample());
+    let mut data = every_field();
+    data.players.iter_mut().for_each(|player| {
+        player.name.retain(|c| c.is_ascii());
+        player.name = player.name.trim().to_string();
+    });
+    let text = export(&data);
     assert!(text.is_ascii());
     for end in 0..text.len() {
         assert_eq!(import(&text[..end]), Err(ImportError::NotOurFile));
@@ -1864,20 +2059,103 @@ fn data_is_empty_without_players_and_games() {
 
 /// A file that a friend may have exported with the first release.
 const EXPORT_V1: &str = include_str!("data/export-v1.json");
+/// The same of version 2.
+const EXPORT_V2: &str = include_str!("data/export-v2.json");
 
 #[test]
 fn a_file_of_version_1_is_read_for_good() {
-    assert_eq!(from_export(EXPORT_V1), Ok(v1::data()));
+    let data = from_export(EXPORT_V1).unwrap();
+    assert_eq!(data, v1::data());
+    let games = &data.cash_games;
+    assert!(games.iter().all(|game| game.handovers.is_empty()));
+    let seats = || games.iter().flat_map(|game| &game.seats);
+    assert!(seats().all(|seat| seat.cash_outs.is_empty()));
+    let sent: Vec<&[Cents]> = seats().map(|seat| seat.sent.as_slice()).collect();
+    assert_eq!(sent, [&[][..], &[800_000], &[1_200_050], &[], &[]]);
+    assert_eq!(data.eliminations[2].entrants[1].prize_sent, [1_400_000]);
+    // And exported again as a file of today.
+    assert_eq!(from_export(&export(&data)), Ok(data));
+}
+
+#[test]
+fn a_file_of_version_2_is_read_for_good() {
+    assert_eq!(from_export(EXPORT_V2), Ok(v2::data()));
 }
 
 /// Fails when the format changes. Then don't change the file: raise
 /// `FORMAT_VERSION`, whose comment says why, and leave this for the versions before.
 #[test]
-fn version_1_is_still_written_the_same() {
-    if FORMAT_VERSION == 1 {
+fn version_2_is_still_written_the_same() {
+    if FORMAT_VERSION == 2 {
         assert_eq!(
-            to_export(&v1::data(), 1_798_400_000_123),
-            EXPORT_V1.trim_end()
+            to_export(&v2::data(), 1_798_400_000_123),
+            EXPORT_V2.trim_end()
         );
+    }
+}
+
+/// The types that read version 1 have exactly its fields.
+#[test]
+fn version_1_is_read_with_the_fields_it_had() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    let data: poker_core::v1::AppData = serde_json::from_value(file["data"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&data).unwrap(), file["data"]);
+}
+
+#[test]
+fn refuses_a_file_of_version_1_with_fields_of_version_2() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    for (path, field) in [
+        ("/data/cash_games/0", "handovers"),
+        ("/data/cash_games/1/seats/1", "cash_outs"),
+        ("/data/cash_games/0/seats/2", "sent"),
+        ("/data/eliminations/2/entrants/0", "prize_sent"),
+    ] {
+        let mut changed = file.clone();
+        let record = changed.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        record.insert(field.into(), json!([]));
+        assert_eq!(
+            from_export(&changed.to_string()),
+            Err(ImportError::NotOurFile),
+            "{path}/{field}"
+        );
+    }
+    // A field that no version has is ignored, as in any file.
+    let mut changed = file.clone();
+    changed["data"]["cash_games"][0]["note"] = json!([1]);
+    changed["data"]["cash_games"][0]["seats"][0]["note"] = json!(null);
+    assert_eq!(from_export(&changed.to_string()), Ok(v1::data()));
+
+    // Neither version is read as the other.
+    let as_version = |text: &str, from: u32, to: u32| {
+        let (from, to) = [from, to].map(|n| format!("\"format_version\":{n}")).into();
+        from_export(&text.replacen(&from, &to, 1))
+    };
+    let not_ours = Err(ImportError::NotOurFile);
+    assert_eq!(as_version(EXPORT_V1, 1, 2), not_ours);
+    assert_eq!(as_version(EXPORT_V2, 2, 1), not_ours);
+}
+
+#[test]
+fn version_1_is_checked_as_strictly_as_today() {
+    let file: Value = serde_json::from_str(EXPORT_V1).unwrap();
+    let mut paths = Vec::new();
+    objects(&file, String::new(), &mut paths);
+    for path in &paths {
+        for key in file.pointer(path).unwrap().as_object().unwrap().keys() {
+            let mut other = file.clone();
+            let fields = other.pointer_mut(path).unwrap().as_object_mut().unwrap();
+            fields.remove(key);
+            let result = from_export(&other.to_string());
+            assert_eq!(result, Err(ImportError::NotOurFile), "{path}/{key}");
+        }
+    }
+    let twice = EXPORT_V1.replacen(r#""paid":800000"#, r#""paid":800000,"paid":null"#, 1);
+    assert_ne!(twice, EXPORT_V1);
+    assert_eq!(from_export(&twice), Err(ImportError::NotOurFile));
+    for paid in [0, -1, MAX_POT + 1] {
+        let changed = EXPORT_V1.replacen(r#""paid":800000"#, &format!(r#""paid":{paid}"#), 1);
+        let error = ImportError::Damaged(RuleError::BadPaidTick);
+        assert_eq!(from_export(&changed), Err(error), "{paid}");
     }
 }

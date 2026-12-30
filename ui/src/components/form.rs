@@ -3,10 +3,7 @@ use poker_core::{CommandError, RuleError};
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 
-use crate::{
-    state::{AppState, SaveError},
-    text,
-};
+use crate::state::{AppState, SaveError};
 
 /// What a `Screen` or `Sheet` shares with what is inside it.
 #[derive(Clone, Copy)]
@@ -14,6 +11,8 @@ pub(super) struct Form {
     /// Why its last save failed.
     pub error: RwSignal<Option<SaveError>>,
     has_actions: RwSignal<bool>,
+    /// The actions have more than their buttons in view.
+    pub tall_actions: RwSignal<bool>,
 }
 
 impl Form {
@@ -21,6 +20,7 @@ impl Form {
         Self {
             error,
             has_actions: RwSignal::new(false),
+            tall_actions: RwSignal::new(false),
         }
     }
 
@@ -61,13 +61,21 @@ pub fn Actions(
     /// A line above the buttons, such as `Settings saved.`
     #[prop(optional, into)]
     status: Signal<Option<String>>,
+    /// What must be in view with the buttons, such as the sum they confirm.
+    #[prop(optional, into)]
+    above: Option<ViewFn>,
     children: Children,
 ) -> impl IntoView {
     let form = expect_context::<Form>();
     form.has_actions.set(true);
-    on_cleanup(move || form.has_actions.set(false));
+    form.tall_actions.set(above.is_some());
+    on_cleanup(move || {
+        form.has_actions.set(false);
+        form.tall_actions.set(false);
+    });
     view! {
         <div class="actions">
+            {above.map(|above| above.run())}
             <ErrorNote form />
             <p class="status" role="status">{status}</p>
             <div class="buttons">{children()}</div>
@@ -96,7 +104,7 @@ fn ErrorNote(form: Form) -> impl IntoView {
         }
     });
     move || {
-        let message = text::save_error(&form.error.get()?, &state.currency());
+        let message = state.save_error(&form.error.get()?);
         Some(view! {
             <p class="note pink" role="alert" node_ref=note>
                 {message}
