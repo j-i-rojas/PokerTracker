@@ -26,7 +26,7 @@ python3 scripts/check-private.py "$apk" || fail "see above"
 
 signed=$("$tools/apksigner" verify --verbose --min-sdk-version 24 --print-certs "$apk") || fail "its signature is not valid"
 [[ $(grep -c 'certificate SHA-256 digest' <<<"$signed") == 1 && $signed == *"SHA-256 digest: $expected"* ]] ||
-    fail "it is signed with another key than the one in README.md. Phones would refuse it"
+    fail "it is signed with another key than the one in README-DEV.md. Phones would refuse it"
 # The kind that Android 7 and newer read. Others would be a change in how it is signed.
 kinds=$(sed -n 's/^Verified using \(v[0-9.]*\) scheme .*: true$/\1/p' <<<"$signed" | xargs)
 [[ $kinds == v2 ]] || fail "it should be signed in the way v2 alone, but it is: ${kinds:-none}"
