@@ -477,7 +477,7 @@ is 'length == 1 and (.[0] | .tag_name == "v0.2.0" and .latest and (.draft or .pr
 is '.[0].assets | map(.name) == ["poker-tracker.apk", "poker-tracker.apk.sha256"]'
 is '.[0].name == "Poker Tracker 0.2.0" and (.[0].body | contains("break") | not)'
 is ".[0].body | contains(\"$sum\") and contains(\"Your data stays\")"
-is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0/README.md#for-players)")'
+is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0/README.md#install)")'
 [[ $(git --git-dir "$server" rev-parse refs/tags/v0.2.0) == "$sha" ]] || fail "$name: the tag is on another commit"
 name="stable, run again"
 publish main 1 "is published already"
@@ -487,7 +487,7 @@ fresh "[$(published v0.1.0 false | jq -c '.latest = true')]"; built poker-tracke
 publish pre-release 0 "/releases/download/v0.2.0-pre.14/poker-tracker-pre.apk"
 is 'length == 2 and (.[0] | .tag_name == "v0.2.0-pre.14" and .prerelease and (.draft or .latest | not))'
 is '.[1].latest'
-is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0-pre.14/README.md#for-players)")'
+is '.[0].body | contains("(https://github.com/me/app/blob/v0.2.0-pre.14/README.md#install)")'
 is '.[0].name == "Poker Tracker PRE 0.2.0-pre.14" and (.[0].body | contains("may break") and contains("separate app"))'
 
 name="PRE doesn't stop its stable"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs on GitHub's machines what README.md says to install by hand: Rust, the
+# Installs on GitHub's machines what README-DEV.md says to install by hand: Rust, the
 # NDK, Trunk and the Tauri CLI. The machine already has the JDK and the Android SDK.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

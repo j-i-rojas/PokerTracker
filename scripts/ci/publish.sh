@@ -40,7 +40,7 @@ notes="$about
 
 **Install or update:** download \`$apk\` below, open it on the phone, and choose Install or
 Update. Your data stays when you update. Don't uninstall the app first: that erases it.
-[More help](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md#for-players)
+[More help](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md#install)
 
 SHA-256 of \`$apk\`:
 
