@@ -35,10 +35,15 @@ again.
 
 **Update.** When there is a newer version, the app says so on its main screens, never
 inside a game. Tap Download, and your browser gets the file; open it and choose Update.
-Your data stays. The first time, Android may not let the browser install it: follow its
-link to Settings, allow the browser to install unknown apps, and go back. Tapping Later
-hides the notice until the app is loaded again. A file that someone gave you is opened
-the same way.
+Your data stays. The browser may show a blank page after downloading, sometimes with
+"File downloaded" and Open over it. The file is also in the browser's menu, under
+Downloads. The first time, Chrome may ask questions of its own before it downloads
+anything, and Android may not let the browser install the file: follow its link to
+Settings, allow the browser to install unknown apps, go back, and open the file again.
+Tapping Later hides the notice until the app is loaded again. A file that someone gave
+you is opened the same way. Version 0.1.0 has no such notice: get the file from
+[the latest release](https://github.com/j-i-rojas/PokerTracker/releases/latest).
+
 **Don't uninstall the app first: that erases your data.** If Android says that the
 app was not installed, the file is older than your version or is not from the same
 source. Leave the app as it is, and ask whoever gave you the file.
@@ -65,6 +70,21 @@ stays on the phone either way; don't uninstall the app.
 than 15 seconds, don't uninstall it: your data is still there. In the Play Store,
 update Android System WebView and Chrome. Then close the app and open it again. If
 that doesn't help, ask whoever gave you the file.
+
+**When someone leaves a cash game early.** Tap the player, then Cash out, and count their
+chips. The game then lists what the bank sends them: tick it once the money is sent. They
+can buy in again later, and the app then says only what is still to be sent, or what to
+ask back.
+
+If the bank leaves, someone else has to take over. Tap the bank, then Cash out, count
+their chips and pick the new bank. The app says how much the old bank keeps and how much
+they send to the new one. Send it first, then tap Money sent. If the bank isn't playing,
+Hand over the bank does the same without chips.
+
+Everything can be undone in the game: a cash-out in the player's sheet, a payment by
+unticking it, and the latest bank transfer with the Undo beside it. What came before a
+transfer can't change until that transfer is undone. The app moves no money; it only
+says who sends how much to whom.
 
 **Keep a copy of your data.** It is only on your phone. Now and then, open
 Settings, tap Export data, and then Share file to send it somewhere else.
@@ -183,6 +203,7 @@ node e2e/full-night.mjs    # a whole night, then the app is uninstalled and the 
 node e2e/start.mjs    # also what shows when the app can't start
 node e2e/players.mjs
 node e2e/cash.mjs
+node e2e/cash-out.mjs    # also uses Android's file pickers and its Downloads folder
 node e2e/tourneys.mjs
 node e2e/elimination.mjs    # takes minutes: it leaves a clock running for 70 seconds
 node e2e/updates.mjs    # plays GitHub, and takes a minute: some answers never come
