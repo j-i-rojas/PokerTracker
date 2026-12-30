@@ -15,8 +15,9 @@ pub mod v1;
 
 pub use action::{Action, check_settings};
 pub use cash::{
-    CashRow, CashSummary, Correction, Payout, PayoutList, cash_payouts, cash_summary,
-    check_cash_out, check_closable, check_new_buy_in, chips_value, left_payouts, on_table,
+    CashOutPreview, CashRow, CashSummary, Correction, Payout, PayoutList, cash_payouts,
+    cash_summary, check_cash_out, check_closable, check_new_buy_in, chips_value, left_payouts,
+    on_table, preview_cash_out,
 };
 pub use elimination::{
     EliminationSetup, Standing, TimerView, check_levels, check_places, check_setup, check_start,

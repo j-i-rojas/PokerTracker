@@ -144,9 +144,13 @@ fn delete() -> Action {
     Action::DeleteElimination { event: id(EVENT) }
 }
 
-/// `payout`, or `changed`, of someone whose amount was marked `marks` times.
-fn marked(marks: usize, payout: Payout) -> Payout {
-    Payout { marks, ..payout }
+/// `payout`, or `changed`, of someone who was marked `earlier` as well.
+fn marked(earlier: &[Cents], payout: Payout) -> Payout {
+    Payout {
+        marks: earlier.len() + 1,
+        earlier: earlier.to_vec(),
+        ..payout
+    }
 }
 
 fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
@@ -155,6 +159,9 @@ fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
         amount,
         sent: if paid { amount } else { 0 },
         marks: paid.into(),
+        earlier: vec![],
+        can_undo: paid,
+        kept: 0,
         paid,
         correction: None,
     }
@@ -167,6 +174,9 @@ fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> 
         amount,
         sent,
         marks: 1,
+        earlier: vec![],
+        can_undo: true,
+        kept: 0,
         paid: false,
         correction: Some(correction),
     }
@@ -962,7 +972,7 @@ fn closing_again_remembers_the_prizes_sent() {
         [
             changed(DANI, 3_600_000, 3_000_000, Correction::SendMore(600_000)),
             marked(
-                2,
+                &[1_200_000],
                 changed(CARO, 0, 1_800_000, Correction::GetBack(1_800_000))
             ),
         ]
@@ -970,7 +980,10 @@ fn closing_again_remembers_the_prizes_sent() {
     assert_eq!((list.sent, list.to_send), (4_800_000, 3_600_000));
     t.apply(mark(CARO)).unwrap();
     let settled = elimination_payouts(t.event());
-    assert_eq!(settled.rows[1], marked(3, payout(CARO, 0, true)));
+    assert_eq!(
+        settled.rows[1],
+        marked(&[1_200_000, 1_800_000], payout(CARO, 0, true))
+    );
 
     // That was a mistake: nothing came back. With the old split again, Caro must
     // not be paid twice.
@@ -980,7 +993,10 @@ fn closing_again_remembers_the_prizes_sent() {
     t.apply(set_split(&[50, 20, 30])).unwrap();
     t.apply(close()).unwrap();
     let list = elimination_payouts(t.event());
-    assert_eq!(list.rows[1], marked(2, payout(CARO, 1_800_000, true)));
+    assert_eq!(
+        list.rows[1],
+        marked(&[1_200_000], payout(CARO, 1_800_000, true))
+    );
 }
 
 #[test]

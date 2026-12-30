@@ -655,3 +655,57 @@ fn a_bank_who_left_before_can_return_and_be_counted() {
     t.undo_cash_out(cash_out).unwrap();
     assert!(t.seat("Caro").in_play());
 }
+
+#[test]
+fn the_preview_says_what_the_bank_sends() {
+    let mut t = friday();
+    let caro = t.id("Caro");
+    let preview = |t: &Table, counts: [u32; 4]| preview_cash_out(t.game(), caro, &counts);
+    let shown = |value, before, sent, to_send| {
+        Ok(CashOutPreview {
+            value,
+            before,
+            sent,
+            to_send,
+        })
+    };
+    assert_eq!(preview(&t, [0, 0, 1, 5]), shown(2_600_000, 0, 0, 2_600_000));
+    t.cash_out("Caro", [0, 0, 1, 5]).unwrap();
+    assert_eq!(preview(&t, [0; 4]), Err(RuleError::NotInPlay));
+    t.buy_in("Caro", BUY_IN).unwrap();
+    // They were not paid the first time, so it goes together.
+    let five = [0, 0, 0, 1];
+    assert_eq!(preview(&t, five), shown(500_000, 2_600_000, 0, 3_100_000));
+    t.pay("Caro", true).unwrap();
+    assert_eq!(
+        preview(&t, five),
+        shown(500_000, 2_600_000, 2_600_000, 500_000)
+    );
+
+    // More was sent than there is to get.
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", [0, 0, 1, 5]).unwrap();
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    assert_eq!(preview(&t, five), shown(500_000, 0, 2_600_000, -2_100_000));
+    let over = RuleError::MoreThanOnTable { over: 100_000 };
+    assert_eq!(preview(&t, [0, 0, 1, 10]), Err(over));
+}
+
+#[test]
+fn a_row_has_the_earlier_marks() {
+    let mut t = friday();
+    let cash_out = t.cash_out("Caro", [0, 0, 1, 5]).unwrap();
+    assert_eq!(
+        (t.left("Caro").earlier, t.left("Caro").can_undo),
+        (vec![], false)
+    );
+    t.pay("Caro", true).unwrap();
+    t.undo_cash_out(cash_out).unwrap();
+    t.pay("Caro", true).unwrap(); // it came back
+    t.cash_out("Caro", [0, 0, 1, 5]).unwrap();
+    let row = t.left("Caro");
+    assert_eq!((row.sent, row.paid, row.can_undo), (0, false, true));
+    assert_eq!(row.earlier, [2_600_000]);
+    assert_eq!(t.row("Caro").cashed_out, 2_600_000);
+}

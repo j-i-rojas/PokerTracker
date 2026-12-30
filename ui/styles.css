@@ -425,6 +425,27 @@ a.card > .leader {
   align-items: center;
   gap: 8px;
 }
+/* A player and their payment, as one item of a list. */
+.entry {
+  border-bottom: 3px solid var(--line);
+}
+.entry:last-child {
+  border-bottom: 0;
+}
+.entry > .row {
+  border-bottom: 0;
+}
+.entry > .undo {
+  padding: 0 14px 12px 50px;
+}
+.fields.below {
+  margin-top: 12px;
+  padding-right: 4px;
+}
+/* A sum, with what comes of it last. */
+.figures > .row.yellow b {
+  font-size: 20px;
+}
 .place {
   flex: none;
   min-width: 24px;

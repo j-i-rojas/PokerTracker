@@ -1,7 +1,4 @@
-use std::{
-    collections::VecDeque,
-    mem::{Discriminant, discriminant},
-};
+use std::collections::VecDeque;
 
 use futures_channel::oneshot;
 use leptos::{prelude::*, task::spawn_local};
@@ -9,7 +6,7 @@ use poker_core::{
     Action, AppData, Cents, CommandError, Id, ImportPreview, Replaced, RuleError, format_money,
 };
 
-use crate::backend;
+use crate::{backend, text};
 
 /// Why a change was not saved.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,8 +20,8 @@ pub enum SaveError {
 /// Something ticked or unticked, for `AppState::save_in_turn`.
 #[derive(Clone)]
 pub struct Tick {
-    /// The game or tourney, and the player. With the kind of action, this says
-    /// which ticks are the same one.
+    /// The game or tourney, and the player. With the `TickKind`, this says which
+    /// ticks are the same one.
     pub of: (Id, Id),
     /// What to say if it fails, such as `Caro's payment couldn't be marked as sent`.
     pub failed: String,
@@ -32,11 +29,29 @@ pub struct Tick {
     pub event: String,
 }
 
+/// What a tick says. Setting and removing it is the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TickKind {
+    /// The money for a payout or a prize was sent.
+    Sent,
+    /// A buy-in was paid.
+    BuyIn,
+}
+
+impl TickKind {
+    fn of(action: &Action) -> Self {
+        match action {
+            Action::SetBuyInPaid { .. } => Self::BuyIn,
+            _ => Self::Sent,
+        }
+    }
+}
+
 /// A tick that was not saved. `Notice` shows it, on every screen, until the
 /// user dismisses it or the same tick is saved.
 #[derive(Clone)]
 pub struct FailedTick {
-    kind: Discriminant<Action>,
+    kind: TickKind,
     pub tick: Tick,
     pub error: CommandError,
 }
@@ -214,7 +229,7 @@ impl AppState {
         while let Some(queued) = next() {
             match queued {
                 Queued::Tick { action, tick } => {
-                    let kind = discriminant(&action);
+                    let kind = TickKind::of(&action);
                     let result = self.apply(action).await;
                     self.ticked(kind, tick, result.err());
                 }
@@ -255,7 +270,7 @@ impl AppState {
     }
 
     /// Brings `failed_ticks` up to date with a tick that was saved, or not.
-    fn ticked(self, kind: Discriminant<Action>, tick: Tick, error: Option<CommandError>) {
+    fn ticked(self, kind: TickKind, tick: Tick, error: Option<CommandError>) {
         let is_same = |other: &FailedTick| other.kind == kind && other.tick.of == tick.of;
         if self.failed_ticks.read_untracked().iter().any(is_same) {
             self.failed_ticks
@@ -284,6 +299,23 @@ impl AppState {
     pub fn refuse(&self, error: RuleError) {
         self.error
             .set(Some(SaveError::Command(CommandError::Rule(error))));
+    }
+
+    /// `text::error_message`, with the names it needs.
+    pub fn error_message(&self, error: &CommandError) -> String {
+        match error {
+            CommandError::Rule(RuleError::BeforeHandover { from }) => {
+                text::before_handover(&self.player_name(*from))
+            }
+            _ => text::error_message(error, &self.currency()),
+        }
+    }
+
+    pub fn save_error(&self, error: &SaveError) -> String {
+        match error {
+            SaveError::Command(error) => self.error_message(error),
+            SaveError::Stopped => text::STOPPED.into(),
+        }
     }
 
     /// Money that is neither won nor lost, such as `$10,000`.
@@ -330,5 +362,41 @@ impl AppState {
     /// The currency symbol.
     pub fn currency(&self) -> String {
         self.data.read().settings.currency.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticking_and_unticking_are_the_same_tick() {
+        let (game, event, player) = (Id::from_u128(1), Id::from_u128(2), Id::from_u128(3));
+        let marks = 1;
+        let kinds = [
+            Action::MarkPayoutPaid { game, player },
+            Action::UnmarkPayout {
+                game,
+                player,
+                marks,
+            },
+            Action::MarkPrizePaid { event, player },
+            Action::UnmarkPrize {
+                event,
+                player,
+                marks,
+            },
+        ]
+        .map(|action| TickKind::of(&action));
+        assert_eq!(kinds, [TickKind::Sent; 4]);
+        // Of the same event and player as a prize, but another tick.
+        for paid in [true, false] {
+            let action = Action::SetBuyInPaid {
+                event,
+                player,
+                paid,
+            };
+            assert_eq!(TickKind::of(&action), TickKind::BuyIn);
+        }
     }
 }

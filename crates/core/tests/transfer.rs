@@ -1797,7 +1797,8 @@ fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction
         let rows = list.rows.iter().filter(listed);
         let shown: BTreeMap<Id, Cents> = rows.map(|row| (row.player, row.sent)).collect();
         assert_eq!(shown, marked, "everything sent is listed");
-        assert_eq!(list.sent, marked.values().sum::<Cents>());
+        let kept = list.rows.iter().map(|row| row.kept).sum::<Cents>();
+        assert_eq!(list.sent + kept, marked.values().sum::<Cents>());
         assert_eq!(
             list.sent - list.to_get_back + list.still_to_send,
             list.to_send
@@ -1806,6 +1807,7 @@ fn check_payouts(data: &AppData, seen: &mut HashSet<mem::Discriminant<Correction
             assert_eq!(row.paid, row.sent == row.amount);
             let marks = sent.get(&(id, row.player)).map_or(0, Vec::len);
             assert_eq!(row.marks, marks);
+            assert!((0..=row.sent.min(row.amount)).contains(&row.kept));
             assert_eq!(row.correction.is_some(), row.sent > 0 && !row.paid);
             seen.extend(row.correction.as_ref().map(mem::discriminant));
         }

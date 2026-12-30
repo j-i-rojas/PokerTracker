@@ -278,6 +278,9 @@ fn payout(player: u128, amount: Cents, paid: bool) -> Payout {
         amount,
         sent: if paid { amount } else { 0 },
         marks: paid.into(),
+        earlier: vec![],
+        can_undo: paid,
+        kept: 0,
         paid,
         correction: None,
     }
@@ -290,6 +293,9 @@ fn changed(player: u128, amount: Cents, sent: Cents, correction: Correction) -> 
         amount,
         sent,
         marks: 1,
+        earlier: vec![],
+        can_undo: true,
+        kept: 0,
         paid: false,
         correction: Some(correction),
     }
@@ -720,6 +726,7 @@ fn summarizes_every_seat_in_order() {
         total_in,
         payout,
         net,
+        cashed_out: 0,
         left: false,
     };
     assert_eq!(
@@ -988,6 +995,7 @@ fn closing_again_remembers_what_was_sent() {
     assert_eq!(list(&t).1, [5_000_000, 5_000_000, 0, 0]);
     let settled = Payout {
         marks: 2,
+        earlier: vec![1_200_000],
         ..payout(DANI, 1_100_000, true)
     };
     assert_eq!(list(&t).0[3], settled);
@@ -1045,6 +1053,7 @@ fn money_sent_to_someone_who_gets_nothing_stays_listed() {
     // Settled, and it can be undone.
     let settled = Payout {
         marks: 2,
+        earlier: vec![500_000],
         ..payout(BETO, 0, true)
     };
     assert_eq!(list(&t).0[1], settled);

@@ -3,8 +3,8 @@ use std::cell::Cell;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 use poker_core::{
-    Action, CashGame, CashRow, CashSummary, Cents, ChipKind, Id, RuleError, Seat, cash_summary,
-    check_closable, chips_value, parse_count,
+    Action, CashGame, CashRow, CashSummary, Cents, ChipKind, Id, RuleError, Seat, bank_holds,
+    cash_summary, check_closable, chips_value, parse_count,
 };
 use web_sys::ScrollLogicalPosition;
 
@@ -45,9 +45,25 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
 
     let rows = move || {
         let summary = summary.read();
+        let game = game.read();
         let row = |row: &CashRow| {
             let name = state.player_name(row.player);
-            let about = if row.payout.is_some() {
+            if row.left {
+                let out = row.cashed_out;
+                return view! {
+                    <Row end=move || view! { <b>{money(out)}</b> }>
+                        <div>
+                            <b>{name}</b>
+                            <small>{text::LEFT}</small>
+                        </div>
+                    </Row>
+                }
+                .into_any();
+            }
+            let count = game.seats.iter().find(|seat| seat.player == row.player);
+            let count = count.and_then(|seat| seat.count.as_deref());
+            let count = count.map(|counts| chips_value(&game.chip_set, counts));
+            let about = if count.is_some() {
                 text::COUNTED
             } else if summary.uncounted.contains(&row.player) {
                 text::NOT_COUNTED
@@ -63,8 +79,12 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
                 }
                 .into_any();
             };
-            let payout = row.payout;
-            let value = move || payout.map(|payout| view! { <b>{money(payout)}</b> });
+            let value = move || count.map(|count| view! { <b>{money(count)}</b> });
+            let about = if row.cashed_out > 0 {
+                text::and_left_before(about, &money(row.cashed_out))
+            } else {
+                about.into()
+            };
             view! {
                 <LinkRow
                     attr:id=row.player.to_string()
@@ -136,7 +156,15 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
         <Screen
             section=Section::Cash
             title=text::COUNT_THE_CHIPS
-            subtitle=Signal::derive(move || text::is_in_the_bank(&money(summary.read().in_bank)))
+            subtitle=Signal::derive(move || {
+                let bought_in = summary.read().in_bank;
+                let amount = money(bought_in);
+                if bank_holds(&game.read()) == bought_in {
+                    text::is_in_the_bank(&amount)
+                } else {
+                    text::was_bought_in(&amount)
+                }
+            })
         >
             {rows}
             <div id=RESULT aria-live="polite">
@@ -178,6 +206,48 @@ pub fn CountPlayer() -> impl IntoView {
     })
 }
 
+/// What is typed as the number of chips of each color.
+#[derive(Clone)]
+pub struct TypedChips(Vec<(ChipKind, RwSignal<String>)>);
+
+impl TypedChips {
+    /// Starts from the count that is `saved`, if any.
+    pub fn new(chip_set: &[ChipKind], saved: Option<&[u32]>) -> Self {
+        let typed = |i: usize| {
+            let count = saved.and_then(|counts| counts.get(i));
+            RwSignal::new(count.map(u32::to_string).unwrap_or_default())
+        };
+        let chips = chip_set.iter().cloned().enumerate();
+        Self(chips.map(|(i, chip)| (chip, typed(i))).collect())
+    }
+
+    /// Follows what is typed. Fails if some of it is no number of chips.
+    pub fn read(&self) -> Result<Vec<u32>, RuleError> {
+        let chips = self.0.iter();
+        chips.map(|(_, typed)| parse_count(&typed.read())).collect()
+    }
+}
+
+/// A field for each color.
+#[component]
+pub fn ChipCounts(chips: TypedChips) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let row = move |(chip, typed): (ChipKind, RwSignal<String>)| {
+        let label = text::chips_colored(&chip.name);
+        let end = move || view! { <CountInput label=label.clone() value=typed /> };
+        view! {
+            <Row end>
+                <ChipIcon color=chip.color />
+                <div>
+                    <b>{chip.name}</b>
+                    <small>{move || state.money(chip.value)}</small>
+                </div>
+            </Row>
+        }
+    };
+    view! { <Card>{chips.0.into_iter().map(row).collect_view()}</Card> }
+}
+
 #[component]
 fn PlayerChips(game: Memo<CashGame>, player: Id) -> impl IntoView {
     let state = expect_context::<AppState>();
@@ -192,39 +262,9 @@ fn PlayerChips(game: Memo<CashGame>, player: Id) -> impl IntoView {
     } = game.get_untracked();
     let saved = seats.into_iter().find(|seat| seat.player == player);
     let saved = saved.and_then(|seat| seat.count);
-    let typed: Vec<RwSignal<String>> = (0..chip_set.len())
-        .map(|i| {
-            let count = saved.as_ref().and_then(|counts| counts.get(i));
-            RwSignal::new(count.map(u32::to_string).unwrap_or_default())
-        })
-        .collect();
-
-    let row = |(chip, typed): (ChipKind, RwSignal<String>)| {
-        let label = text::chips_colored(&chip.name);
-        let end = move || view! { <CountInput label=label.clone() value=typed /> };
-        view! {
-            <Row end>
-                <ChipIcon color=chip.color />
-                <div>
-                    <b>{chip.name}</b>
-                    <small>{move || state.money(chip.value)}</small>
-                </div>
-            </Row>
-        }
-    };
-    let rows = chip_set
-        .clone()
-        .into_iter()
-        .zip(typed.clone())
-        .map(row)
-        .collect_view();
-
-    let counts = Memo::new(move |_| -> Result<Vec<u32>, RuleError> {
-        typed
-            .iter()
-            .map(|typed| parse_count(&typed.read()))
-            .collect()
-    });
+    let chips = TypedChips::new(&chip_set, saved.as_deref());
+    let typed = chips.clone();
+    let counts = Memo::new(move |_| typed.read());
     let total = move || {
         let counts = counts.get().ok()?;
         Some(chips_value(&chip_set, &counts))
@@ -261,7 +301,7 @@ fn PlayerChips(game: Memo<CashGame>, player: Id) -> impl IntoView {
             section=Section::Cash
             title=Signal::derive(move || text::chips_of(&state.player_name(player)))
         >
-            <Card>{rows}</Card>
+            <ChipCounts chips />
             <div aria-live="polite">
                 <Card color=CardColor::Yellow pad=true>
                     <p>{move || text::player_has(&state.player_name(player))}</p>
@@ -289,6 +329,7 @@ mod tests {
             total_in: 100,
             payout: None,
             net: None,
+            cashed_out: 0,
             left: false,
         };
         let next = |counted, uncounted: &[Id]| {

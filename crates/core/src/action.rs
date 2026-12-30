@@ -106,8 +106,9 @@ pub enum Action {
     },
     /// The bank `from` leaves an open game, and `to` is the bank from now on. It says
     /// that `amount` was sent to them, so it is refused if `from` isn't the bank by
-    /// now, or if `preview_handover` gives another amount. `counts` are the bank's chips, present exactly when it is
-    /// in play. They make a cash-out with the ID of the handover.
+    /// now, or if `preview_handover` gives another amount. `counts` are the bank's
+    /// chips, present exactly when it is in play. They make a cash-out with the ID of
+    /// the handover.
     HandOverBank {
         game: Id,
         handover: Id,

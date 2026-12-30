@@ -79,6 +79,22 @@ pub(crate) fn locked(game: &CashGame, player: Id) -> SeatMark {
     mark.cloned().unwrap_or(no_mark(player))
 }
 
+/// Why what the latest handover counted can't change.
+pub(crate) fn before_handover(game: &CashGame) -> RuleError {
+    let last = game.handovers.last();
+    RuleError::BeforeHandover {
+        from: last.map_or(game.bank, |last| last.from),
+    }
+}
+
+/// What `player` kept the last time they left as the bank. It is part of what they
+/// were sent, though nobody sent it.
+pub(crate) fn kept(game: &CashGame, player: Id) -> Cents {
+    let mut handovers = game.handovers.iter();
+    let last = handovers.rfind(|handover| handover.from == player);
+    last.map_or(0, |last| last.kept)
+}
+
 fn no_mark(player: Id) -> SeatMark {
     SeatMark {
         player,

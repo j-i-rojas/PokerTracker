@@ -33,6 +33,8 @@ fn Edit(game: Memo<CashGame>) -> impl IntoView {
     let state = expect_context::<AppState>();
     let open = RwSignal::new(None::<Open>);
     let is_open = !game.read_untracked().closed;
+    // After a transfer the money is with the bank there is.
+    let can_change_bank = is_open && game.read_untracked().handovers.is_empty();
 
     let line = move |what, above: Signal<String>, below: Signal<String>| {
         view! {
@@ -70,7 +72,7 @@ fn Edit(game: Memo<CashGame>) -> impl IntoView {
             <Card>
                 {line(Open::Details, text::NAME_AND_DATE.into(), details)}
                 {line(Open::Tourney, text::CASH_TOURNEY.into(), tourney)}
-                {is_open
+                {can_change_bank
                     .then(|| line(Open::Bank, text::BANK.into(), bank))}
             </Card>
             <Button kind=ButtonKind::Danger on_click=move |_| open.set(Some(Open::Delete))>
@@ -232,9 +234,9 @@ fn BankSheet(game: Memo<CashGame>, #[prop(into)] on_close: Callback<()>) -> impl
         }
     };
     view! {
-        <Sheet title=text::BANK on_close on_submit=save let:_sheet>
+        <Sheet title=text::CHANGE_BANK on_close on_submit=save let:_sheet>
             <Select label=text::BANK value=chosen options=players none=text::CHOOSE_PLAYER />
-            <p class="help">{text::BANK_HELP}</p>
+            <p class="help">{text::CHANGE_BANK_HELP}</p>
             <Actions>
                 <Button>{text::SAVE}</Button>
             </Actions>

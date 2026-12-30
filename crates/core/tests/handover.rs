@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use common::{BUY_IN, GAME, Table, friday};
 use poker_core::*;
 
+const ANA: Id = Id::from_u128(1);
 /// $26,000
 const CAROS: [u32; 4] = [0, 0, 1, 5];
 /// $12,000
@@ -16,7 +17,10 @@ const TWELVE: [u32; 4] = [0, 0, 2, 2];
 
 fn unmark_is_locked(t: &mut Table, name: &str) {
     let marks = t.seat(name).sent.len();
-    assert_eq!(t.unmark(name, marks), Err(RuleError::BeforeHandover));
+    assert_eq!(
+        t.unmark(name, marks),
+        Err(RuleError::BeforeHandover { from: ANA })
+    );
 }
 
 #[test]
@@ -313,7 +317,7 @@ fn what_a_bank_was_sent_before_is_replaced_by_what_they_keep() {
 #[test]
 fn what_was_recorded_before_is_locked() {
     let mut t = friday();
-    let locked = Err(RuleError::BeforeHandover);
+    let locked = Err(RuleError::BeforeHandover { from: ANA });
     let caros = t.cash_out("Caro", CAROS).unwrap();
     t.pay("Caro", true).unwrap();
     let danis = t.seat("Dani").buy_ins[0].id;
@@ -376,7 +380,7 @@ fn payments_from_before_stay_locked_once_closed() {
 #[test]
 fn money_sent_to_someone_without_buy_ins_is_locked_too() {
     let mut t = friday();
-    let locked = Err(RuleError::BeforeHandover);
+    let locked = Err(RuleError::BeforeHandover { from: ANA });
     let cash_out = t.cash_out("Caro", CAROS).unwrap();
     t.pay("Caro", true).unwrap();
     t.undo_cash_out(cash_out).unwrap();
@@ -669,6 +673,48 @@ fn the_clock_does_not_matter() {
         t.data
     };
     assert_eq!(play(1_000), play(-1_000));
+}
+
+#[test]
+fn what_a_bank_kept_is_not_counted_as_sent() {
+    let mut t = friday();
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    let row = t.left("Ana");
+    assert_eq!(
+        (row.amount, row.sent, row.kept),
+        (1_200_000, 1_200_000, 1_200_000)
+    );
+    assert!(row.paid && !row.can_undo);
+    let list = left_payouts(t.game());
+    assert_eq!((list.sent, list.to_send), (0, 0));
+
+    // They return, and get only what is new.
+    t.buy_in("Ana", BUY_IN).unwrap();
+    t.cash_out("Ana", [0, 0, 0, 1]).unwrap();
+    let list = left_payouts(t.game());
+    assert_eq!(
+        (list.sent, list.to_send, list.still_to_send),
+        (0, 500_000, 500_000)
+    );
+    t.pay("Ana", true).unwrap();
+    let row = t.left("Ana");
+    assert_eq!(
+        (row.sent, row.kept, row.can_undo),
+        (1_700_000, 1_200_000, true)
+    );
+    let list = left_payouts(t.game());
+    assert_eq!(
+        (list.sent, list.to_send, list.still_to_send),
+        (500_000, 500_000, 0)
+    );
+
+    // What others were sent before is locked, and nobody kept it.
+    let mut t = friday();
+    t.cash_out("Caro", CAROS).unwrap();
+    t.pay("Caro", true).unwrap();
+    assert!(t.left("Caro").can_undo);
+    t.hand_over("Beto", Some(TWELVE)).unwrap();
+    assert_eq!((t.left("Caro").kept, t.left("Caro").can_undo), (0, false));
 }
 
 /// Numbers that look random and are the same each time (xorshift).
@@ -974,7 +1020,7 @@ fn random_nights_always_balance() {
             let context = format!("seed {seed}, step {step}: {action:?}");
             let before = t.clone();
             if let Err(error) = t.apply(action.clone()) {
-                locked += u32::from(error == RuleError::BeforeHandover);
+                locked += u32::from(matches!(error, RuleError::BeforeHandover { .. }));
                 continue;
             }
             move_money(&mut hands, before.game(), t.game(), &action);

@@ -7,7 +7,7 @@ use poker_core::{
 use super::{
     elimination::{GoTo, Phase, phase},
     elimination_sheets::{EventSheet, EventSheets},
-    payouts::PayoutView,
+    payouts::{Marking, PayoutView},
     shared::{title_and_day, with_elimination},
 };
 use crate::{
@@ -77,16 +77,10 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
     let reopening = RwSignal::new(false);
     let bank = Signal::derive(move || state.player_name(event.read().bank));
     let payouts = Memo::new(move |_| elimination_payouts(&event.read()));
-    let mark = move |(row, paid): (Payout, bool)| {
-        let player = row.player;
-        if paid {
-            return Action::MarkPrizePaid { event: id, player };
-        }
-        Action::UnmarkPrize {
-            event: id,
-            player,
-            marks: row.marks,
-        }
+    let undo = move |row: Payout| Action::UnmarkPrize {
+        event: id,
+        player: row.player,
+        marks: row.marks,
     };
     let pay = move |(row, paid): (Payout, bool)| {
         let player = row.player;
@@ -96,7 +90,16 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
             failed: text::prize_not_saved(&untrack(|| state.player_name(player)), paid),
             event: title_and_day(Some(&event.name), event.date),
         };
-        state.save_in_turn(mark((row, paid)), tick);
+        let action = if paid {
+            Action::MarkPrizePaid { event: id, player }
+        } else {
+            undo(row)
+        };
+        state.save_in_turn(action, tick);
+    };
+    let marking = Marking {
+        tick: Callback::new(pay),
+        undo: Callback::new(undo),
     };
     let reopen = move |sheet: SheetHandle| sheet.save(Action::ReopenElimination { event: id });
     let sheet = move || {
@@ -117,7 +120,7 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
         <Results event open>
             <Prizes event />
             <h2>{move || text::pays_out(&bank.read())}</h2>
-            <PayoutView payouts bank on_paid=pay mark />
+            <PayoutView payouts bank marking />
             <Earnings event />
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=move |_| reopening.set(true)>

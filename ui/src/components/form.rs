@@ -3,10 +3,7 @@ use poker_core::{CommandError, RuleError};
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 
-use crate::{
-    state::{AppState, SaveError},
-    text,
-};
+use crate::state::{AppState, SaveError};
 
 /// What a `Screen` or `Sheet` shares with what is inside it.
 #[derive(Clone, Copy)]
@@ -96,7 +93,7 @@ fn ErrorNote(form: Form) -> impl IntoView {
         }
     });
     move || {
-        let message = text::save_error(&form.error.get()?, &state.currency());
+        let message = state.save_error(&form.error.get()?);
         Some(view! {
             <p class="note pink" role="alert" node_ref=note>
                 {message}

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Cents, ImportError};
+use crate::{Cents, Id, ImportError};
 
 /// Why an action or value was refused. The UI words the message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,8 +43,10 @@ pub enum RuleError {
     /// The player left, or bought in again, after what would change.
     LeftSince,
     /// The latest handover of the bank came from this, or the bank would change
-    /// without one.
-    BeforeHandover,
+    /// without one. `from` is the bank that left in it.
+    BeforeHandover {
+        from: Id,
+    },
     /// The player was marked as paid after what would change.
     PaidSince,
     /// The bank that would leave isn't the bank, maybe since another handover.
