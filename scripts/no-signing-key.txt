@@ -6,4 +6,4 @@ Copy both files there from your backup, then build again.
 
 Do NOT make a new key if the app is already installed on anyone's phone.
 Android refuses updates signed with another key, and removing the app to
-install it again erases its data. See "The signing key" in README.md.
+install it again erases its data. See "The signing key" in README-DEV.md.

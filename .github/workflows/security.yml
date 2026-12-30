@@ -1,5 +1,5 @@
 # Audits every pull request, and `main` every week, because vulnerabilities are found
-# in code that hasn't changed. README.md says how to accept a finding.
+# in code that hasn't changed. README-DEV.md says how to accept a finding.
 name: Security
 
 on:

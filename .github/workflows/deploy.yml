@@ -1,5 +1,5 @@
 # Publishes the app: PRE when `pre-release` changes, and stable, which all users get,
-# when `main` does. README.md describes it.
+# when `main` does. README-DEV.md describes it.
 #
 # Don't rename or move this file. PRE's build number is the number of the run, which
 # GitHub counts for each file, and phones refuse a lower one than they have.

@@ -169,9 +169,9 @@ done
 
 # The versions that GitHub's machines install are the ones people install by hand.
 for tool in trunk tauri-cli; do
-    version=$(grep -oE "$tool@[0-9.]+" ../../README.md | cut -d@ -f2)
+    version=$(grep -oE "$tool@[0-9.]+" ../../README-DEV.md | cut -d@ -f2)
     [[ $version ]] && grep -qE "/(tauri-cli-)?v${version//./\\.}/" setup-android.sh ||
-        { echo "FAILED: setup-android.sh doesn't install the $tool of README.md" >&2; failed=yes; }
+        { echo "FAILED: setup-android.sh doesn't install the $tool of README-DEV.md" >&2; failed=yes; }
 done
 bindgen=$(grep -A1 '^name = "wasm-bindgen"$' ../../Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
 grep -qF "bindgen=wasm-bindgen-$bindgen-" setup-android.sh ||
