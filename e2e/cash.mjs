@@ -433,20 +433,28 @@ const cases = {
 
   async earlyCashOut() {
     await startGame({ seats: ALL_IN });
+    const beto = async () => (await game()).seats[1];
     await button("Beto $20,000 in, 1 rebuy").click();
-    // A double tap must not save an empty count on the next screen.
+    // A double tap must not have Beto leave with nothing on the next screen.
     await doubleTap(page, inSheet("Cash out"));
-    await heading("Beto's chips");
+    await heading("Beto cashes out");
     await page.waitForTimeout(SETTLE);
-    assert.equal((await game()).seats[1].count, null);
+    assert.equal(await sheet().count(), 0);
+    assert.deepEqual((await beto()).cash_outs, []);
     await chips("Black").fill("3");
-    // Neither may one on "Save count" do anything there.
-    await doubleTap(page, button("Save count"));
-    await heading("Count the chips");
-    await page.goBack();
+    // Neither may one on that screen's button do anything on the game.
+    await doubleTap(page, button("Cash out"));
     await heading("Friday night");
-    await see("$20,000 in, counted $15,000");
+    await see("$20,000 in, $15,000 out");
+    await page.waitForTimeout(SETTLE);
+    assert.equal(await sheet().count(), 0);
+    assert.equal((await beto()).cash_outs.length, 1);
+  },
 
+  /** Counted at the table, and then they want to go on. */
+  async rebuyAfterCount() {
+    await startGame({ seats: ALL_IN, counts: { Beto: [0, 0, 0, 3] } });
+    await see("$20,000 in, counted $15,000");
     // No rebuy until the count is cleared. Then it goes on to the rebuy.
     await button("Add money for Beto").click();
     await sheet().getByRole("heading", { name: "Beto is already counted" }).waitFor();
@@ -584,7 +592,7 @@ const cases = {
     await page.reload();
     await heading("Ana pays out");
     const box = (name) => page.getByRole("checkbox", { name: new RegExp(name) });
-    const paid = async () => (await game()).seats.map((seat) => seat.paid !== null);
+    const paid = async () => (await game()).seats.map((seat) => seat.sent.length > 0);
     const tick = (...names) =>
       page.evaluate(async (names) => {
         const rows = [...document.querySelectorAll("label.tick")];
@@ -601,7 +609,7 @@ const cases = {
     await see("$30,000 of $30,000 sent");
     assert.deepEqual(await paid(), [false, true, true, true]);
     const { players } = await load();
-    const sent = await page.evaluate(() => window.saves.map((save) => save.SetPayoutPaid.player));
+    const sent = await page.evaluate(() => window.saves.map((save) => save.MarkPayoutPaid.player));
     assert.deepEqual(
       sent.map((id) => players.find((player) => player.id === id).name),
       ["Dani", "Beto", "Caro"],
@@ -628,9 +636,9 @@ const cases = {
     await heading("Friday night");
     const { closed, seats: after } = await game();
     assert.equal(closed, false);
-    assert.deepEqual(after.map((seat) => seat.paid), [null, TEN, TEN], "no tick is lost");
+    assert.deepEqual(after.map((seat) => seat.sent), [[], [TEN], [TEN]], "no tick is lost");
     const sent = await page.evaluate(() => window.saves.map((save) => Object.keys(save)[0]));
-    assert.deepEqual(sent, ["SetPayoutPaid", "SetPayoutPaid", "ReopenCashGame"]);
+    assert.deepEqual(sent, ["MarkPayoutPaid", "MarkPayoutPaid", "ReopenCashGame"]);
     assert.equal(await page.getByRole("alert").count(), 0);
   },
 
@@ -653,7 +661,7 @@ const cases = {
     await inSheet("Reopen game").click();
     await heading("Friday night");
     await seeNotice(["Beto's payment couldn't be marked as sent"]);
-    assert.deepEqual((await game()).seats.map((seat) => seat.paid), [null, null, TEN]);
+    assert.deepEqual((await game()).seats.map((seat) => seat.sent), [[], [], [TEN]]);
   },
 
   async failedTickStopsNewGame() {
@@ -692,7 +700,7 @@ const cases = {
     await see("Ana is the bank");
     await settle();
     await seeNotice(["Beto's payment couldn't be marked as sent"]);
-    assert.equal((await load()).cash_games[0].seats[1].paid, null);
+    assert.deepEqual((await load()).cash_games[0].seats[1].sent, []);
   },
 
   async failedTickBesideSheetError() {
@@ -855,37 +863,36 @@ const cases = {
     await button("Close game").click();
     await see(corrected("$20,000", "$20,000", "$1,000", "$1,000"));
     assert.deepEqual(await rows(), [
-      "Beto $8,000 was marked as sent. Send $1,000 more. $9,000",
-      "Caro $12,000 was marked as sent. Ask for $1,000 back. $11,000",
+      "Beto $8,000 sent before. Send $1,000 more. $9,000",
+      "Caro $12,000 sent before. Ask for $1,000 back. $11,000",
       "Ana keeps $10,000",
     ]);
-    const paid = async () => (await game()).seats.map((seat) => seat.paid && seat.paid / 100);
+    const sent = async () =>
+      (await game()).seats.map((seat) => seat.sent.map((amount) => amount / 100));
     for (const name of ["Beto", "Caro"]) assert.ok(!(await box(name).isChecked()), name);
 
-    // A double tap only asks, and cancelling changes nothing.
-    await doubleTap(page, box("Beto"));
-    await heading("Is Beto's payment settled?");
-    await sheet().getByText("Send $1,000 more first. Then $9,000 counts as sent").waitFor();
-    assert.deepEqual(await paid(), [null, 8_000, 12_000]);
-    await inSheet("Cancel").click();
-    await noSheet();
-    assert.ok(!(await box("Beto").isChecked()));
-    assert.deepEqual(await paid(), [null, 8_000, 12_000]);
     // One that fails says so, and can be tried again.
-    await box("Beto").click();
     await changeSaves(page, { error: FULL, failures: 1 });
-    await inSheet("Mark as settled").click();
-    await sheet().getByText("The phone is full").waitFor();
-    assert.deepEqual(await paid(), [null, 8_000, 12_000]);
-    await doubleTap(page, inSheet("Mark as settled"));
-    await noSheet();
+    await box("Beto").click();
+    await seeNotice(["Beto's payment couldn't be marked as sent"]);
+    assert.ok(!(await box("Beto").isChecked()));
+    assert.deepEqual(await sent(), [[], [8_000], [12_000]]);
+    // A double tap counts once: the second one must not undo it.
+    await doubleTap(page, box("Beto"));
+    await settle();
+    await notice().waitFor({ state: "detached" });
     assert.ok(await box("Beto").isChecked());
-    assert.deepEqual(await paid(), [null, 9_000, 12_000]);
+    assert.deepEqual(await sent(), [[], [8_000, 9_000], [12_000]]);
+    // Unticking brings back what was sent before.
+    await box("Beto").click();
+    await see("$8,000 sent before. Send $1,000 more.");
+    assert.deepEqual(await sent(), [[], [8_000], [12_000]]);
+    await box("Beto").click();
     await see(corrected("$21,000", "$20,000", "$0", "$1,000"));
     // Or the bank would send it again.
     assert.deepEqual(await rows(), [
       "Beto $9,000",
-      "Caro $12,000 was marked as sent. Ask for $1,000 back. $11,000",
+      "Caro $12,000 sent before. Ask for $1,000 back. $11,000",
       "Ana keeps $10,000",
     ]);
 
@@ -907,8 +914,8 @@ const cases = {
     await see(corrected("$21,000", "$21,000", "$21,000", "$21,000"));
     assert.deepEqual(await rows(), [
       "Ana $21,000",
-      "Beto $9,000 was marked as sent. This player is the bank now, so it goes back to the bank's money. $0",
-      "Caro $12,000 was marked as sent. Ask for $12,000 back. $0",
+      "Beto $9,000 sent before. This player is the bank now, so it goes back to the bank's money. $0",
+      "Caro $12,000 sent before. Ask for $12,000 back. $0",
       "Beto keeps $9,000",
     ]);
     // With the old bank and counts, everything is as it was.
@@ -922,24 +929,26 @@ const cases = {
     assert.ok(await box("Caro").isChecked(), "at the payout that was sent");
     await see(corrected("$21,000", "$20,000", "$0", "$1,000"));
 
-    // Settling a row with nothing to pay removes it.
+    // A row with nothing to pay stays once it is settled, to undo a mistake.
     await change(
       { SetCount: { game: id, player: ana, counts: [0, 0, 2, 4] } },
       { SetCount: { game: id, player: caro, counts: [0, 0, 0, 0] } },
     );
     await box("Caro").click();
-    await sheet().getByText("Get $12,000 back first. Then this player leaves the list").waitFor();
-    await inSheet("Mark as settled").click();
-    await noSheet();
-    await box("Caro").waitFor({ state: "detached" });
+    await see("$12,000 was sent before and came back.");
+    await settle();
     await box("Beto").click();
-    await inSheet("Mark as settled").click();
     await see("$8,000 of $8,000 sent");
-    assert.deepEqual(await paid(), [null, 8_000, null]);
-    // What moved must not take the next tap: a plain tick needs no question.
+    assert.deepEqual(await sent(), [[], [8_000, 9_000, 8_000], [12_000, 0]]);
+    assert.deepEqual(await rows(), [
+      "Beto $9,000 was sent before, and part of it came back. $8,000",
+      "Caro $12,000 was sent before and came back. $0",
+      "Ana keeps $22,000",
+    ]);
+    // Unticking never forgets the earlier amount.
     await box("Beto").click();
-    await see("$0 of $8,000 sent");
-    assert.deepEqual(await rows(), ["Beto $8,000", "Ana keeps $22,000"]);
+    await see(corrected("$9,000", "$8,000", "$0", "$1,000"));
+    assert.deepEqual(await sent(), [[], [8_000, 9_000], [12_000, 0]]);
   },
 
   /** Someone with money marked as sent can't leave the game unnoticed. */
@@ -951,23 +960,20 @@ const cases = {
     const { id, seats } = await game();
     const beto = seats[1].player;
     await send({ CloseCashGame: { game: id } });
-    await send({ SetPayoutPaid: { game: id, player: beto, paid: true } });
+    await send({ MarkPayoutPaid: { game: id, player: beto } });
     await send({ ReopenCashGame: { game: id } });
     await send({ SetCount: { game: id, player: beto, counts: null } });
     await send({ DeleteBuyIn: { game: id, buy_in: seats[1].buy_ins[0].id } });
     await page.reload();
     await button("Beto No money in yet").click();
     await sheet().getByText("$10,000 was marked as sent").waitFor();
-    await sheet().getByText("close the game first and mark their payment as settled").waitFor();
+    await sheet().getByText("If it came back, tick that in the game before").waitFor();
     assert.equal(await inSheet("Remove from game").count(), 0);
     await inSheet("Close").click();
-    await button("Count chips").click();
-    await button("Close game").click();
-    await box("Beto").click();
-    await inSheet("Mark as settled").click();
-    await see("Nobody to pay");
-    await button("Reopen game").click();
-    await inSheet("Reopen game").click();
+    await noSheet();
+    await see("$10,000 sent before. Ask for $10,000 back.");
+    await page.getByRole("checkbox", { name: /^Beto sends Ana.*\$10,000$/ }).click();
+    await page.getByRole("checkbox", { name: /^Nothing to send to Beto/ }).waitFor();
     await button("Beto No money in yet").click();
     await inSheet("Remove from game").click();
     await noSheet();
@@ -1038,7 +1044,7 @@ const cases = {
     await page.waitForTimeout(3_000);
     assert.equal((await game()).closed, true, "it was still waiting");
     const sent = () => page.evaluate(() => window.saves.map((save) => Object.keys(save)[0]));
-    assert.deepEqual(await sent(), ["SetPayoutPaid", "SetPayoutPaid"]);
+    assert.deepEqual(await sent(), ["MarkPayoutPaid", "MarkPayoutPaid"]);
 
     // One that was cancelled is not in the way of the next.
     await page.evaluate(() => {
@@ -1089,7 +1095,8 @@ const cases = {
     await inSheet("Save").click();
     await noSheet();
     await button("Bank Ana").click();
-    await sheet().getByLabel("Bank").selectOption({ label: "Caro" });
+    await sheet().getByText("Only to fix a wrong choice. No money moves.").waitFor();
+    await sheet().getByLabel("Bank", { exact: true }).selectOption({ label: "Caro" });
     await inSheet("Save").click();
     await noSheet();
     // Neither the new chips nor the new buy-in would do without the other.

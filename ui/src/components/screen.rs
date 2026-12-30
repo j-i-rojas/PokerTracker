@@ -101,7 +101,7 @@ pub fn Screen(
     };
     view! {
         <div class=format!("screen {section}")>
-            <main node_ref=main>
+            <main node_ref=main class:tall-actions=form.tall_actions>
                 <div class="top">
                     <div>
                         <div class="title">

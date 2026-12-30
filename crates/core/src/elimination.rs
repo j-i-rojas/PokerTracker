@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AppData, Cents, Elimination, Entrant, Id, Level, MAX_BUY_IN, MAX_LEVEL_MINUTES, MAX_LEVELS,
     MAX_POT, MAX_STARTING_CHIPS, MAX_TIME_MS, Payout, PayoutList, RuleError, Stage, Timer,
-    action::check_date, players::required_name,
+    action::check_date, cash::unmark, players::required_name,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -288,8 +288,8 @@ pub fn elimination_payouts(e: &Elimination) -> PayoutList {
     let rows = standings
         .iter()
         .filter_map(|row| {
-            let marked = entrant(row.player).and_then(|entrant| entrant.prize_paid);
-            Payout::new(row.player, row.player == e.bank, row.prize, marked)
+            let sent = entrant(row.player).map_or(&[][..], |entrant| &entrant.prize_sent);
+            Payout::new(row.player, row.player == e.bank, row.prize, sent)
         })
         .collect();
     let bank_keeps = entrant(e.bank).map(|_| {
@@ -460,7 +460,7 @@ impl AppData {
             entrants.push(Entrant {
                 player,
                 buy_in_paid: false,
-                prize_paid: None,
+                prize_sent: Vec::new(),
             });
         }
         check_stakes(
@@ -615,16 +615,22 @@ impl AppData {
         Ok(())
     }
 
-    pub(crate) fn set_prize_paid(
+    pub(crate) fn mark_prize_paid(&mut self, event: Id, player: Id) -> Result<(), RuleError> {
+        let event = self.event_at(event, Stage::Closed)?;
+        let payouts = elimination_payouts(event);
+        let row = payouts.row(player)?;
+        row.mark(&mut entrant_mut(event, player)?.prize_sent);
+        Ok(())
+    }
+
+    pub(crate) fn unmark_prize(
         &mut self,
         event: Id,
         player: Id,
-        paid: bool,
+        marks: usize,
     ) -> Result<(), RuleError> {
         let event = self.event_at(event, Stage::Closed)?;
-        let marked = elimination_payouts(event).marked(player, paid)?;
-        entrant_mut(event, player)?.prize_paid = marked;
-        Ok(())
+        unmark(&mut entrant_mut(event, player)?.prize_sent, marks)
     }
 
     fn event_mut(&mut self, id: Id) -> Result<&mut Elimination, RuleError> {

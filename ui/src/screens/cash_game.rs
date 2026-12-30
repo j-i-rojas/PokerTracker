@@ -1,10 +1,16 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-use poker_core::{Action, BuyIn, CashGame as Game, Id, RuleError, Seat, cash_summary};
+use poker_core::{
+    Action, BuyIn, CashGame as Game, CashOut, Id, Payout, RuleError, Seat, bank_holds,
+    cash_summary, chips_value, left_payouts,
+};
+use web_sys::ScrollLogicalPosition;
 
 use super::{
     buy_in::BuyInSheet,
-    payouts::Payouts,
+    cash_out::take_just_left,
+    handover::{BankTransfers, UndoTransferSheet},
+    payouts::{Payment, Payouts, UndoMarkSheet, cash_marking, settle_payments},
     players::AddPlayerSheet,
     shared::{game_title, tourney_line, with_game},
 };
@@ -12,7 +18,7 @@ use crate::{
     clock,
     components::{
         Actions, Big, Button, ButtonKind, Card, ChipStack, Confirm, Empty, Row, Screen, Section,
-        Sheet, SheetHandle,
+        Sheet, SheetHandle, scroll_to,
     },
     state::AppState,
     text,
@@ -41,6 +47,9 @@ enum Open {
     BuyIn(Id),
     ClearCount { player: Id, then_buy_in: bool },
     DeleteBuyIn { player: Id, buy_in: BuyIn },
+    UndoCashOut { player: Id, cash_out: Id },
+    UndoMark(Payout),
+    UndoTransfer(Id),
 }
 
 #[component]
@@ -50,7 +59,18 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
     let open = RwSignal::new(None::<Open>);
     let id = game.read_untracked().id;
     let summary = Memo::new(move |_| cash_summary(&game.read()));
+    let payouts = Memo::new(move |_| left_payouts(&game.read()));
+    settle_payments(payouts);
+    let marking = cash_marking(state, game);
+    let bank = Signal::derive(move || state.player_name(game.read().bank));
+    // A bank in play leaves from its own sheet, where its chips are counted.
+    let can_hand_over = Memo::new(move |_| {
+        let game = game.read();
+        let in_play = seat(&game, game.bank).is_some_and(Seat::in_play);
+        !in_play && summary.read().in_bank > 0
+    });
 
+    let hand_over = navigate.clone();
     let edit = {
         let navigate = navigate.clone();
         move || {
@@ -74,14 +94,23 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
         let put_in = move || {
             let summary = summary.read();
             let row = summary.rows.iter().find(|row| row.player == player)?;
-            let counted = row.payout.map(|payout| state.money(payout));
-            let buy_ins = seat(&game.read(), player)?.buy_ins.len();
+            let game = game.read();
+            let seat = seat(&game, player)?;
+            let out = (!seat.cash_outs.is_empty()).then(|| state.money(row.cashed_out));
+            let count = seat.count.as_ref();
+            let counted = count.map(|count| state.money(chips_value(&game.chip_set, count)));
             Some(text::put_in(
-                buy_ins,
+                seat.buy_ins.len(),
                 &state.money(row.total_in),
+                out.as_deref(),
                 counted.as_deref(),
             ))
         };
+        let left = Memo::new(move |_| {
+            let summary = summary.read();
+            let mut rows = summary.rows.iter();
+            rows.any(|row| row.player == player && row.left)
+        });
         let add_money = move |_| {
             let counted = seat(&game.read_untracked(), player).is_some_and(|s| s.count.is_some());
             open.set(Some(if counted {
@@ -93,32 +122,67 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
                 Open::BuyIn(player)
             }));
         };
+        // Those who left buy in again from their sheet.
         let end = move || {
-            view! {
-                <Button
-                    small=true
-                    label=Signal::derive(move || text::add_money_for(&state.player_name(player)))
-                    on_click=add_money
-                >
-                    {text::ADD_MONEY}
-                </Button>
-            }
+            (!left.get()).then(|| {
+                let label = move || text::add_money_for(&state.player_name(player));
+                view! {
+                    <Button small=true label=Signal::derive(label) on_click=add_money>
+                        {text::ADD_MONEY}
+                    </Button>
+                }
+            })
+        };
+        let keeps = move || {
+            let keeps = payouts
+                .read()
+                .bank_keeps
+                .filter(|_| game.read().bank == player)?;
+            Some(view! {
+                <Row end=move || view! { <b>{state.money(keeps)}</b> }>
+                    <b>{move || text::keeps(&bank.read())}</b>
+                </Row>
+            })
         };
         view! {
-            <Row end>
-                <button
-                    type="button"
-                    class="open"
-                    on:click=move |_| open.set(Some(Open::Player(player)))
-                >
-                    <span>
-                        <b>{move || state.player_name(player)}</b>
-                        <small>{put_in}</small>
-                    </span>
-                </button>
-            </Row>
+            <div class="entry" id=player.to_string()>
+                <Row end>
+                    <button
+                        type="button"
+                        class="open"
+                        on:click=move |_| open.set(Some(Open::Player(player)))
+                    >
+                        <span>
+                            <b>{move || state.player_name(player)}</b>
+                            {move || {
+                                left.get()
+                                    .then(|| view! { " " <span class="tag">{text::LEFT}</span> })
+                            }}
+                            <small>{put_in}</small>
+                        </span>
+                    </button>
+                </Row>
+                <Payment
+                    payouts
+                    player
+                    marking
+                    bank
+                    on_undo=move |row| open.set(Some(Open::UndoMark(row)))
+                />
+                {keeps}
+            </div>
         }
     };
+
+    if let Some(player) = take_just_left() {
+        // What to send them comes next. Once it is on the page, and `Screen` has
+        // scrolled to the top.
+        request_animation_frame(move || {
+            if let Some(element) = document().get_element_by_id(&player.to_string()) {
+                scroll_to(&element, ScrollLogicalPosition::Center);
+            }
+        });
+    }
 
     let close = move |()| open.set(None);
     let sheet = move || {
@@ -146,6 +210,15 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
             Open::DeleteBuyIn { player, buy_in } => {
                 view! { <DeleteBuyInSheet game=id player buy_in on_close=close /> }.into_any()
             }
+            Open::UndoCashOut { player, cash_out } => {
+                view! { <UndoCashOutSheet game player cash_out on_close=close /> }.into_any()
+            }
+            Open::UndoMark(row) => {
+                view! { <UndoMarkSheet row marking on_close=close /> }.into_any()
+            }
+            Open::UndoTransfer(handover) => {
+                view! { <UndoTransferSheet game handover on_close=close /> }.into_any()
+            }
         })
     };
 
@@ -154,7 +227,7 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
             section=Section::Cash
             title=Signal::derive(move || game_title(&game.read()))
             subtitle=Signal::derive(move || {
-                text::is_the_bank(&state.player_name(game.read().bank))
+                text::is_the_bank(&bank.read())
             })
             detail=tourney_line(state, game)
             corner=edit
@@ -163,10 +236,25 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
                 <div class="figure">
                     <div>
                         <p>{text::IN_THE_BANK}</p>
-                        <Big text=Signal::derive(move || state.money(summary.read().in_bank)) />
+                        <Big text=Signal::derive(move || state.money(bank_holds(&game.read()))) />
                     </div>
                     {move || view! { <ChipStack chips=game.read().chip_set.clone() /> }}
                 </div>
+                <Show when=move || can_hand_over.get()>
+                    <div class="fields below">
+                        <Button
+                            kind=ButtonKind::Plain
+                            on_click={
+                                let navigate = hand_over.clone();
+                                move |_| {
+                                    navigate(&format!("/cash/{id}/hand-over"), Default::default());
+                                }
+                            }
+                        >
+                            {text::HAND_OVER_BANK}
+                        </Button>
+                    </div>
+                </Show>
             </Card>
             <Show
                 when=move || !game.read().seats.is_empty()
@@ -178,6 +266,7 @@ fn OpenGame(game: Memo<Game>) -> impl IntoView {
                     <For each=player_ids key=|id| *id children=row />
                 </Card>
             </Show>
+            <BankTransfers game on_undo=move |id| open.set(Some(Open::UndoTransfer(id))) />
             <Actions>
                 <Button
                     kind=ButtonKind::Plain
@@ -252,7 +341,22 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let id = current.id;
     let counted = seat.count.is_some();
     let has_buy_ins = !seat.buy_ins.is_empty();
-    let sent = seat.paid;
+    let sent = seat.sent.last().copied().filter(|&sent| sent > 0);
+    let is_bank = current.bank == player;
+    let last = seat.cash_outs.last().cloned();
+    let since = seat.buy_ins.len() - last.as_ref().map_or(0, |last| last.buy_ins);
+    let left = last.filter(|_| !seat.in_play());
+    let returned = left.is_none() && !seat.cash_outs.is_empty();
+    // In the order they were made, the latest last.
+    let cash_outs = seat.cash_outs.iter().map(|cash_out| {
+        let value = chips_value(&current.chip_set, &cash_out.counts);
+        let time = clock::time_of_day(cash_out.at_ms);
+        view! { <p>{move || text::left_at(&time, &state.money(value))}</p> }
+    });
+    let has_earlier = seat.cash_outs.len() > 1;
+    let cash_outs = cash_outs.collect_view();
+    // For someone who left, the game's list says it all.
+    let sent = sent.filter(|_| left.is_none());
     let row = move |buy_in: BuyIn| {
         let amount = move || state.money(buy_in.amount);
         let time = clock::time_of_day(buy_in.at_ms);
@@ -287,6 +391,22 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let list = has_buy_ins.then(|| {
         view! { <Card>{seat.buy_ins.into_iter().map(row).collect_view()}</Card> }
     });
+    let leave = {
+        let navigate = navigate.clone();
+        move |_| {
+            let path = if is_bank {
+                format!("/cash/{id}/hand-over")
+            } else {
+                format!("/cash/{id}/cash-out/{player}")
+            };
+            navigate(&path, Default::default());
+        }
+    };
+    let leave_help = if is_bank {
+        text::BANK_CASH_OUT_HELP
+    } else {
+        text::CASH_OUT_HELP
+    };
     let count = move |_| {
         // Back from there returns to the game, not to the overview.
         navigate(
@@ -316,11 +436,40 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             }
             .into_any();
         }
+        if let Some(CashOut { id: cash_out, .. }) = left {
+            // One made by a transfer goes with it.
+            let mut handovers = current.handovers.iter().rev();
+            let transfer = handovers.position(|other| other.id == cash_out);
+            let own = transfer.is_none();
+            let help = match transfer {
+                Some(0) => Some(text::LEFT_WITH_TRANSFER),
+                Some(_) => Some(text::LEFT_WITH_OLDER_TRANSFER),
+                None => has_earlier.then_some(text::UNDO_EARLIER_CASH_OUT),
+            };
+            let undo = move |_| open.set(Some(Open::UndoCashOut { player, cash_out }));
+            return view! {
+                {help.map(|help| view! { <p class="help">{help}</p> })}
+                <Actions>
+                    {own
+                        .then(|| {
+                            view! {
+                                <Button kind=ButtonKind::Plain on_click=undo>
+                                    {text::UNDO_CASH_OUT}
+                                </Button>
+                            }
+                        })}
+                    <Button on_click=move |_| open.set(Some(Open::BuyIn(player)))>
+                        {text::BUY_IN_AGAIN}
+                    </Button>
+                </Actions>
+            }
+            .into_any();
+        }
         if !counted {
             return view! {
-                <p class="help">{text::CASH_OUT_HELP}</p>
+                <p class="help">{leave_help}</p>
                 <Actions>
-                    <Button on_click=count>
+                    <Button on_click=leave>
                         {text::CASH_OUT}
                     </Button>
                 </Actions>
@@ -334,12 +483,14 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             }));
         };
         view! {
+            <p class="help">{leave_help}</p>
+            <Button on_click=leave>{text::CASH_OUT}</Button>
             <p class="help">{text::COUNTED_HELP}</p>
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=clear>
                     {text::CLEAR_COUNT}
                 </Button>
-                <Button on_click=count>
+                <Button kind=ButtonKind::Plain on_click=count>
                     {text::CHANGE_COUNT}
                 </Button>
             </Actions>
@@ -354,9 +505,45 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
         >
             {sent.map(|sent| view! { <p>{move || text::already_sent(&state.money(sent))}</p> })}
             {list}
+            {cash_outs}
+            {returned
+                .then(|| {
+                    let help = text::undo_after_return(since, counted, has_earlier);
+                    view! { <p class="help">{help}</p> }
+                })}
             {buttons(sheet)}
         </Sheet>
     })
+}
+
+/// The player is in the game again, as before they left.
+#[component]
+fn UndoCashOutSheet(
+    game: Memo<Game>,
+    player: Id,
+    cash_out: Id,
+    #[prop(into)] on_close: Callback<()>,
+) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let id = game.read_untracked().id;
+    let name = move || state.player_name(player);
+    let help = move || {
+        let game = game.read();
+        let sent = seat(&game, player).and_then(|seat| seat.sent.last().copied());
+        let sent = sent.filter(|&sent| sent > 0).map(|sent| state.money(sent));
+        text::undo_cash_out_help(&name(), sent.as_deref())
+    };
+    let undo = move |sheet: SheetHandle| sheet.save(Action::UndoCashOut { game: id, cash_out });
+    view! {
+        <Confirm
+            title=Signal::derive(move || text::undo_cash_out(&name()))
+            action=text::UNDO_CASH_OUT
+            on_confirm=undo
+            on_close
+        >
+            {help}
+        </Confirm>
+    }
 }
 
 #[component]

@@ -147,9 +147,11 @@ async function cashNight() {
   // Eva leaves early.
   await button("Eva $10,000 in").click();
   await inSheet("Cash out").click();
-  await saveCount("Eva", { Blue: 4 });
-  await page.goBack();
-  await see("$10,000 in, counted $4,000");
+  await heading("Eva cashes out");
+  await field("Blue chips").fill("4");
+  await button("Cash out").click();
+  await heading("Friday night");
+  await see("$10,000 in, $4,000 out");
   await see("$60,000");
 
   step("killing the app midway");
@@ -157,7 +159,7 @@ async function cashNight() {
   await restart();
   assert.deepEqual(await load(), before);
   await link(/^Friday night/).click();
-  await see("$10,000 in, counted $4,000");
+  await see("$10,000 in, $4,000 out");
   await addMoney("Beto", "5,000");
   await see("$25,000 in, 2 rebuys");
   await see("$65,000");
@@ -193,8 +195,8 @@ async function cashNight() {
     "$53,000 marked as sent. The payouts are $53,000 in all. Still to send: $5,000. To get back: $5,000.",
   );
   assert.ok(await box(/^Eva/).isChecked(), "hers is the same");
-  await see("$37,000 was marked as sent. Ask for $5,000 back.");
-  await see("$12,000 was marked as sent. Send $5,000 more.");
+  await see("$37,000 sent before. Ask for $5,000 back.");
+  await see("$12,000 sent before. Send $5,000 more.");
   // It was Caro's after all, and nothing has to be sent.
   await button("Reopen game").click();
   await inSheet("Reopen game").click();

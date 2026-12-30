@@ -148,6 +148,7 @@ mod tests {
             chip_set: vec![],
             usual_buy_in: 100,
             seats: vec![],
+            handovers: vec![],
             closed,
         };
         let event = |n, date: &str, stage| Elimination {
