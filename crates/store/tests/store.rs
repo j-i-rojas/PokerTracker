@@ -1,10 +1,10 @@
 use std::{
-    ffi::{c_char, c_int},
+    ffi::{c_char, c_int, c_void},
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    thread,
+    ptr, thread,
     time::Duration,
 };
 
@@ -949,19 +949,30 @@ fn crash_child() {
 
 /// Names the database of the child that stops in the middle of a save.
 const STALL_DB: &str = "POKER_STORE_STALL_DB";
+/// Set if that child stops just before its first commit, instead of in a trigger.
+const STALL_COMMIT: &str = "POKER_STORE_STALL_COMMIT";
 /// What that child says once it has stopped.
 const STALLED: &str = "mid-save";
 
-/// Gives a connection the SQL function `stall`, which reports and then waits to
-/// be killed.
+/// Reports and then waits to be killed.
+fn stall() {
+    println!("{STALLED}");
+    std::io::stdout().flush().unwrap();
+    // Bounded, so an orphaned child ends by itself.
+    thread::sleep(Duration::from_secs(30));
+}
+
+/// Gives a connection the SQL function `stall`.
 fn add_stall(conn: Connection) -> rusqlite::Result<()> {
     conn.create_scalar_function("stall", 0, FunctionFlags::SQLITE_UTF8, |_| {
-        println!("{STALLED}");
-        std::io::stdout().flush().unwrap();
-        // Bounded, so an orphaned child ends by itself.
-        thread::sleep(Duration::from_secs(30));
+        stall();
         Ok(0)
     })
+}
+
+unsafe extern "C" fn stall_commit(_: *mut c_void) -> c_int {
+    stall();
+    0
 }
 
 /// `add_stall` in the form SQLite runs for every new connection.
@@ -970,6 +981,10 @@ unsafe extern "C" fn stall_extension(
     error: *mut *mut c_char,
     _: *const ffi::sqlite3_api_routines,
 ) -> c_int {
+    if std::env::var(STALL_COMMIT).is_ok() {
+        // SAFETY: `db` is the connection being opened, and the hook uses no data.
+        unsafe { ffi::sqlite3_commit_hook(db, Some(stall_commit), ptr::null_mut()) };
+    }
     // SAFETY: passes on what SQLite gave; `add_stall` opens and closes nothing.
     unsafe { auto_extension::init_auto_extension(db, error, add_stall) }
 }
@@ -1340,25 +1355,92 @@ fn a_log_or_journal_of_version_1_is_recovered_before_the_change() {
 
 #[test]
 fn a_process_killed_during_the_change_leaves_version_1_complete() {
-    // After the games were changed, when the backup is written.
-    let (dir, path) =
-        version_1("CREATE TRIGGER stop AFTER INSERT ON backup BEGIN SELECT stall(); END;");
+    // At the first record, at the last one, when the backup is written, and once all
+    // of it is written, just before the commit.
+    for (stop, at_commit) in [
+        ("AFTER UPDATE ON record", false),
+        (
+            "AFTER UPDATE ON record WHEN new.kind = 'elimination' AND new.position = 2",
+            false,
+        ),
+        ("AFTER INSERT ON backup", false),
+        ("", true),
+    ] {
+        let trigger = format!("CREATE TRIGGER stop {stop} BEGIN SELECT stall(); END;");
+        let (dir, path) = version_1(if at_commit { "" } else { &trigger });
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        if at_commit {
+            child.env(STALL_COMMIT, "1");
+        }
+        let mut child = child
+            .args(["crash_child_stalls", "--exact", "--nocapture"])
+            .env(STALL_DB, &path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let stalled = lines.any(|line| line.unwrap().contains(STALLED));
+        let journal = dir.path().join("poker.db-journal").exists();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(stalled && journal, "the child never got there: {stop}");
+
+        assert_eq!(version(&path), 1, "{stop}");
+        sql(&path, "DROP TRIGGER IF EXISTS stop");
+        let store = open(&path);
+        let expected = (v1::data(), Some(previous_v1()));
+        assert_eq!(both(&store, &path), expected, "{stop}");
+        assert_eq!(version(&path), 2);
+    }
+}
+
+/// Names the database that the child below keeps locked.
+const LOCK_DB: &str = "POKER_STORE_LOCK_DB";
+const LOCKED: &str = "locked now";
+
+/// Run by the test below in a process of its own: a second connection in the same one
+/// would lose its lock as soon as the store looks at the file. Does nothing in a
+/// normal test run.
+#[test]
+fn lock_child() {
+    let Ok(path) = std::env::var(LOCK_DB) else {
+        return;
+    };
+    let conn = raw(Path::new(&path));
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    println!("{LOCKED}");
+    std::io::stdout().flush().unwrap();
+    // Bounded, so an orphaned child ends by itself.
+    thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn a_locked_database_of_version_1_is_changed_once_the_lock_is_gone() {
+    let (_dir, path) = version_1("");
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["crash_child_stalls", "--exact", "--nocapture"])
-        .env(STALL_DB, &path)
+        .args(["lock_child", "--exact", "--nocapture"])
+        .env(LOCK_DB, &path)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let stalled = lines.any(|line| line.unwrap().contains(STALLED));
-    let journal = dir.path().join("poker.db-journal").exists();
+    assert!(lines.any(|line| line.unwrap().contains(LOCKED)));
+
+    let mut store = open(&path);
+    let shown = store.load();
+    let saved = store.apply(add_player(9, "Zoe"), 0);
+    let unchanged = fs::read(&path).unwrap() == DATABASE_V1;
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(stalled && journal, "the child never reached the change");
+    assert_eq!(shown.unwrap(), v1::data());
+    let Err(StoreError::Sql(error)) = saved else {
+        panic!("{saved:?}");
+    };
+    assert_eq!(error.sqlite_error_code(), Some(ErrorCode::DatabaseBusy));
+    assert!(unchanged);
 
-    assert_eq!(version(&path), 1);
-    sql(&path, "DROP TRIGGER stop");
-    let store = open(&path);
-    assert_eq!(both(&store, &path), (v1::data(), Some(previous_v1())));
+    let changed = apply(&mut store, add_player(9, "Zoe"));
+    assert_eq!(changed.players.len(), v1::data().players.len() + 1);
     assert_eq!(version(&path), 2);
+    assert_eq!(both(&store, &path), (changed, Some(previous_v1())));
 }

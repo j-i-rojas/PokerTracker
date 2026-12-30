@@ -53,6 +53,20 @@ pub fn friday() -> Table {
 }
 
 impl Table {
+    /// The first game of `data`, with an Eva who isn't in it.
+    pub fn of(data: AppData) -> Table {
+        let mut t = Table {
+            data,
+            now_ms: 1_234,
+            step_ms: 0,
+            last_id: 1_000,
+        };
+        let id = t.new_id();
+        let name = "Eva".into();
+        t.apply(Action::AddPlayer { id, name }).unwrap();
+        t
+    }
+
     pub fn game(&self) -> &CashGame {
         &self.data.cash_games[0]
     }
@@ -88,7 +102,7 @@ impl Table {
         let buy_in = self.new_id();
         let player = self.id(name);
         self.apply(Action::AddBuyIn {
-            game: GAME,
+            game: self.game().id,
             player,
             buy_in,
             amount,
@@ -97,7 +111,10 @@ impl Table {
     }
 
     pub fn delete_buy_in(&mut self, buy_in: Id) -> Result<(), RuleError> {
-        self.apply(Action::DeleteBuyIn { game: GAME, buy_in })
+        self.apply(Action::DeleteBuyIn {
+            game: self.game().id,
+            buy_in,
+        })
     }
 
     pub fn cash_out(&mut self, name: &str, counts: [u32; 4]) -> Result<Id, RuleError> {
@@ -114,7 +131,7 @@ impl Table {
     ) -> Result<(), RuleError> {
         let player = self.id(name);
         self.apply(Action::CashOut {
-            game: GAME,
+            game: self.game().id,
             player,
             cash_out,
             counts: counts.to_vec(),
@@ -123,7 +140,7 @@ impl Table {
 
     pub fn undo_cash_out(&mut self, cash_out: Id) -> Result<(), RuleError> {
         self.apply(Action::UndoCashOut {
-            game: GAME,
+            game: self.game().id,
             cash_out,
         })
     }
@@ -131,7 +148,7 @@ impl Table {
     pub fn set_count(&mut self, name: &str, counts: Option<[u32; 4]>) -> Result<(), RuleError> {
         let player = self.id(name);
         self.apply(Action::SetCount {
-            game: GAME,
+            game: self.game().id,
             player,
             counts: counts.map(Vec::from),
         })
@@ -143,8 +160,11 @@ impl Table {
 
     pub fn set_bank(&mut self, name: &str) {
         let bank = self.id(name);
-        self.apply(Action::SetCashBank { game: GAME, bank })
-            .unwrap();
+        self.apply(Action::SetCashBank {
+            game: self.game().id,
+            bank,
+        })
+        .unwrap();
     }
 
     /// Hands the bank over with the amount that the preview shows.
@@ -166,7 +186,7 @@ impl Table {
     ) -> Result<(), RuleError> {
         let to = self.id(to);
         self.apply(Action::HandOverBank {
-            game: GAME,
+            game: self.game().id,
             handover,
             from,
             to,
@@ -183,18 +203,21 @@ impl Table {
 
     pub fn undo_handover_as(&mut self, handover: Id, returns: Cents) -> Result<(), RuleError> {
         self.apply(Action::UndoHandover {
-            game: GAME,
+            game: self.game().id,
             handover,
             returns,
         })
     }
 
     pub fn close(&mut self) -> Result<(), RuleError> {
-        self.apply(Action::CloseCashGame { game: GAME })
+        self.apply(Action::CloseCashGame {
+            game: self.game().id,
+        })
     }
 
     pub fn reopen(&mut self) {
-        self.apply(Action::ReopenCashGame { game: GAME }).unwrap();
+        let game = self.game().id;
+        self.apply(Action::ReopenCashGame { game }).unwrap();
     }
 
     /// Ticks the player's payout, or takes the latest mark back.
@@ -203,13 +226,16 @@ impl Table {
             return self.unmark(name, self.seat(name).sent.len());
         }
         let player = self.id(name);
-        self.apply(Action::MarkPayoutPaid { game: GAME, player })
+        self.apply(Action::MarkPayoutPaid {
+            game: self.game().id,
+            player,
+        })
     }
 
     pub fn unmark(&mut self, name: &str, marks: usize) -> Result<(), RuleError> {
         let player = self.id(name);
         self.apply(Action::UnmarkPayout {
-            game: GAME,
+            game: self.game().id,
             player,
             marks,
         })

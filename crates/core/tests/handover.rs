@@ -1,6 +1,8 @@
 //! The bank leaving a cash game and handing the money over.
 
 mod common;
+#[path = "data/v1.rs"]
+mod v1;
 
 use std::collections::HashMap;
 
@@ -669,8 +671,6 @@ fn the_clock_does_not_matter() {
     assert_eq!(play(1_000), play(-1_000));
 }
 
-const NAMES: [&str; 5] = ["Ana", "Beto", "Caro", "Dani", "Eva"];
-
 /// Numbers that look random and are the same each time (xorshift).
 struct Random(u64);
 
@@ -687,15 +687,25 @@ impl Random {
     }
 }
 
+/// `value` in chips, as few as possible.
+fn chips_worth(chips: &[ChipKind], mut value: Cents) -> Vec<u32> {
+    let mut counts = vec![0; chips.len()];
+    for (chip, count) in chips.iter().zip(&mut counts).rev() {
+        *count = (value.max(0) / chip.value) as u32;
+        value -= Cents::from(*count) * chip.value;
+    }
+    counts
+}
+
 /// Whole chips worth about `most` or less, all of it one time in three.
-fn some_chips(random: &mut Random, most: Cents) -> [u32; 4] {
-    let whites = most.max(0) as usize / 10_000;
-    let whites = match random.below(3) {
-        0 => whites,
-        1 => random.below(whites + 1),
-        _ => random.below(whites / 4 + 1),
+fn some_chips(random: &mut Random, chips: &[ChipKind], most: Cents) -> Vec<u32> {
+    let smallest = most.max(0) as usize / chips[0].value as usize;
+    let smallest = match random.below(3) {
+        0 => smallest,
+        1 => random.below(smallest + 1),
+        _ => random.below(smallest / 4 + 1),
     };
-    [whites as u32, 0, 0, 0]
+    chips_worth(chips, smallest as Cents * chips[0].value)
 }
 
 /// The total marked as sent to `player` by now.
@@ -710,31 +720,34 @@ fn bought_in(game: &CashGame) -> Cents {
 }
 
 fn random_action(random: &mut Random, t: &mut Table) -> Action {
-    let name = NAMES[random.below(5)];
-    let player = t.id(name);
+    let player = t.data.players[random.below(5)].id;
     let id = t.new_id();
     let game = t.game();
+    let chips = &game.chip_set;
     let counted: Cents = game
         .seats
         .iter()
-        .filter_map(|seat| Some(chips_value(&game.chip_set, seat.count.as_ref()?)))
+        .filter_map(|seat| Some(chips_value(chips, seat.count.as_ref()?)))
         .sum();
     let rest = on_table(game) - counted;
     let seats = || game.seats.iter();
     match random.below(if game.closed { 24 } else { 100 }) {
         // The first ones also work in a closed game.
-        0..12 => Action::MarkPayoutPaid { game: GAME, player },
+        0..12 => Action::MarkPayoutPaid {
+            game: game.id,
+            player,
+        },
         12..18 => {
             let marks = seats().find(|seat| seat.player == player);
             Action::UnmarkPayout {
-                game: GAME,
+                game: game.id,
                 player,
                 marks: marks.map_or(0, |seat| seat.sent.len()),
             }
         }
-        18..24 => Action::ReopenCashGame { game: GAME },
+        18..24 => Action::ReopenCashGame { game: game.id },
         24..36 => Action::AddBuyIn {
-            game: GAME,
+            game: game.id,
             player,
             buy_in: id,
             amount: (1 + random.below(20) as Cents) * 50_000,
@@ -744,27 +757,27 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
                 .flat_map(|seat| seat.buy_ins.iter().map(|buy_in| buy_in.id))
                 .collect();
             Action::DeleteBuyIn {
-                game: GAME,
+                game: game.id,
                 buy_in: random.pick(&ids).unwrap_or(id),
             }
         }
         44..52 => Action::CashOut {
-            game: GAME,
+            game: game.id,
             player,
             cash_out: id,
-            counts: some_chips(random, rest).to_vec(),
+            counts: some_chips(random, chips, rest),
         },
         52..56 => {
             let ids: Vec<Id> = seats()
                 .flat_map(|seat| seat.cash_outs.iter().map(|cash_out| cash_out.id))
                 .collect();
             Action::UndoCashOut {
-                game: GAME,
+                game: game.id,
                 cash_out: random.pick(&ids).unwrap_or(id),
             }
         }
         56..64 => Action::HandOverBank {
-            game: GAME,
+            game: game.id,
             handover: id,
             from: game.bank,
             to: player,
@@ -772,18 +785,24 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
             amount: 0,
         },
         64..72 => Action::UndoHandover {
-            game: GAME,
+            game: game.id,
             handover: game.handovers.last().map_or(id, |last| last.id),
             returns: undo_handover_returns(game).unwrap_or(0),
         },
         72..74 => Action::SetCashBank {
-            game: GAME,
+            game: game.id,
             bank: player,
         },
-        74..76 => Action::RemoveSeat { game: GAME, player },
-        76..80 => Action::AddSeat { game: GAME, player },
+        74..76 => Action::RemoveSeat {
+            game: game.id,
+            player,
+        },
+        76..80 => Action::AddSeat {
+            game: game.id,
+            player,
+        },
         80..84 => Action::SetCount {
-            game: GAME,
+            game: game.id,
             player,
             counts: None,
         },
@@ -792,17 +811,17 @@ fn random_action(random: &mut Random, t: &mut Table) -> Action {
             let uncounted = cash_summary(game).uncounted;
             let player = uncounted.first().copied().unwrap_or(player);
             let counts = if uncounted.len() == 1 {
-                [(rest.max(0) / 10_000) as u32, 0, 0, 0]
+                chips_worth(chips, rest)
             } else {
-                some_chips(random, rest)
+                some_chips(random, chips, rest)
             };
             Action::SetCount {
-                game: GAME,
+                game: game.id,
                 player,
-                counts: Some(counts.to_vec()),
+                counts: Some(counts),
             }
         }
-        _ => Action::CloseCashGame { game: GAME },
+        _ => Action::CloseCashGame { game: game.id },
     }
 }
 
@@ -821,7 +840,7 @@ fn with_preview(random: &mut Random, t: &Table, action: Action) -> Action {
     let mut seats = t.game().seats.iter();
     let in_play = seats.any(|seat| seat.player == t.game().bank && seat.in_play());
     let most = on_table(t.game());
-    let counts = in_play.then(|| some_chips(random, most).to_vec());
+    let counts = in_play.then(|| some_chips(random, &t.game().chip_set, most));
     let shown = preview_handover(t.game(), counts.as_deref());
     Action::HandOverBank {
         game,
@@ -931,10 +950,22 @@ fn check_money(game: &CashGame, hands: &HashMap<Id, Cents>, context: &str) {
 fn random_nights_always_balance() {
     let (mut handovers, mut undone, mut closed, mut locked) = (0, 0, 0, 0);
     let (mut longest, mut changed, mut negative) = (0, 0, 0);
-    for seed in 1..=10 {
+    let mut from_v1 = 0;
+    for seed in 1..=14 {
         let mut random = Random(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
-        let mut t = friday();
-        let mut hands = HashMap::from([(t.game().bank, 5_000_000)]);
+        // The last ones go on with a game of version 1, in which money was sent.
+        let mut t = if seed <= 10 {
+            friday()
+        } else {
+            Table::of(v1::data())
+        };
+        let game = t.game();
+        let seats = game.seats.iter();
+        let mut hands: HashMap<Id, Cents> = seats
+            .map(|seat| (seat.player, got(game, seat.player)))
+            .collect();
+        let held = bought_in(game) - total_sent_to_others(game);
+        hands.insert(game.bank, held);
         for step in 0..2_000 {
             // The clock often goes back.
             t.now_ms = random.below(1_000_000) as i64;
@@ -960,6 +991,7 @@ fn random_nights_always_balance() {
                 } => {
                     assert_eq!(undo_handover_returns(t.game()), Some(amount), "{context}");
                     handovers += 1;
+                    from_v1 += u32::from(seed > 10);
                     let mut again = t.clone();
                     again.apply(action).unwrap();
                     assert_eq!(again.data, t.data, "{context}");
@@ -995,5 +1027,6 @@ fn random_nights_always_balance() {
     println!("{changed} undone with another amount, {negative} of them negative");
     println!("{handovers} handovers, {undone} undone, {closed} closed, {locked} locked");
     assert!(handovers >= 200 && undone >= 50 && closed >= 50 && locked >= 200);
+    assert!(from_v1 >= 50, "{from_v1}");
     assert!(longest >= 3 && changed >= 50 && negative >= 1);
 }
