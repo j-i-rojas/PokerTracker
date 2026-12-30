@@ -125,6 +125,9 @@ const buyIn = (game, name, amount = TEN) =>
 const leaveAtOnce = (game, name, counts) =>
   send({ CashOut: { game, player: ids[name], cash_out: randomUUID(), counts } });
 
+const setCount = (game, name, counts) =>
+  send({ SetCount: { game, player: ids[name], counts } });
+
 async function fillChips(counts) {
   for (const [color, number] of Object.entries(counts)) {
     await field(`${color} chips`).fill(String(number));
@@ -562,6 +565,224 @@ const cases = {
     await cashOut("Ana", { Black: 1 });
     await tick("Beto sends Ana $12,000 kept before. Send $5,000 more. $5,000").click();
     await tick("Sent to Ana $12,000 of it kept as the bank. $17,000").waitFor();
+  },
+
+  /** In a closed game the transfer has no Undo, so the refusal says where it is. */
+  async lockedInAClosedGame() {
+    const id = await startGame();
+    await leaveAtOnce(id, "Caro", [0, 0, 1, 5]);
+    await send({ MarkPayoutPaid: { game: id, player: ids.Caro } });
+    await page.reload();
+    const handOver = async (amount) => {
+      await goToHandOver("Ana");
+      await fillChips(TWELVE);
+      await chooseBank("Beto");
+      await see(amount);
+      await button("Money sent").click();
+      await heading("Friday night");
+    };
+    await handOver("$24,000");
+    await setCount(id, "Beto", [0, 0, 0, 0]);
+    await setCount(id, "Dani", [0, 0, 2, 2]);
+    await page.reload();
+    await button("Count chips").click();
+    await button("Close game").click();
+    await heading("Beto pays out");
+
+    const caro = page.getByRole("checkbox", { name: /^Caro/ });
+    await caro.click();
+    await alert(
+      "This was recorded before Ana handed over the bank. Reopen the game and undo that transfer first.",
+    );
+    assert.deepEqual((await seat("Caro")).sent, [2_600_000]);
+
+    // As it says.
+    await button("Reopen game").click();
+    await inSheet("Reopen game").click();
+    await noSheet();
+    await button("Undo the transfer from Ana to Beto").click();
+    await inSheet("Undo").click();
+    await noSheet();
+    await tick("Sent to Caro $26,000").click();
+    await inSheet("Undo").click();
+    await noSheet();
+    await tick("Ana sends Caro $26,000").waitFor();
+    await handOver("$50,000");
+    await button("Count chips").click();
+    await button("Close game").click();
+    await heading("Beto pays out");
+    assert.ok(!(await caro.isChecked()));
+  },
+
+  /** What the texts name as the way out, followed until the game is closed. */
+  async wrongCashOut() {
+    const id = await startGame();
+    // One blue chip was forgotten.
+    await leaveAtOnce(id, "Caro", [0, 0, 0, 5]);
+    await setCount(id, "Ana", [0, 0, 2, 2]);
+    await setCount(id, "Beto", [0, 0, 0, 0]);
+    await setCount(id, "Dani", [0, 0, 2, 2]);
+    await page.reload();
+    await button("Count chips").click();
+    await see("$1,000 missing");
+    await see(
+      "Recount before closing. Or undo a wrong cash-out: go back and tap the player in the game.",
+    );
+    await page.goBack();
+    await heading("Friday night");
+    await openPlayer("Caro");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+    await cashOut("Caro", CAROS);
+    await button("Count chips").click();
+    await see("All $50,000 match");
+    await button("Close game").click();
+    await heading("Ana pays out");
+  },
+
+  async wrongCashOutOnceEveryoneLeft() {
+    const id = await startGame({ bank: "Eva", seats: { Ana: [TEN], Caro: [TEN] } });
+    await leaveAtOnce(id, "Ana", [0, 0, 0, 2]);
+    await leaveAtOnce(id, "Caro", [0, 0, 4, 1]);
+    await page.reload();
+    await button("Count chips").click();
+    await see("$1,000 missing");
+    await see(
+      "Nobody is left to recount. Undo the wrong cash-out: go back and tap the player in the game.",
+    );
+    await page.goBack();
+    await heading("Friday night");
+    await openPlayer("Caro");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+    await cashOut("Caro", { Black: 2 });
+    await button("Count chips").click();
+    await button("Close game").click();
+    await heading("Eva pays out");
+  },
+
+  /** Caro came back after the wrong one, and lost chips to someone who left. */
+  async wrongCashOutBeforeReturning() {
+    const id = await startGame();
+    await leaveAtOnce(id, "Caro", [0, 0, 0, 5]);
+    await buyIn(id, "Caro");
+    await leaveAtOnce(id, "Beto", [0, 0, 0, 6]);
+    await setCount(id, "Ana", [0, 0, 1, 0]);
+    await setCount(id, "Caro", [0, 0, 2, 0]);
+    await setCount(id, "Dani", [0, 0, 1, 0]);
+    await page.reload();
+    await button("Count chips").click();
+    await see("$1,000 missing");
+    await page.goBack();
+    await heading("Friday night");
+
+    await openPlayer("Caro");
+    await seeIn(/^Left at .* with \$25,000\.$/);
+    await seeIn("To undo that cash-out, clear the count and delete the last buy-in first.");
+    await inSheet("Clear count").click();
+    await inSheet("Clear count").click();
+    await noSheet();
+    const deleteTheLast = async () => {
+      await openPlayer("Caro");
+      await seeIn("To undo that cash-out, delete the last buy-in first.");
+      await sheet().getByRole("button", { name: /^Delete \$10,000/ }).last().click();
+      await inSheet("Delete buy-in").click();
+    };
+    await deleteTheLast();
+    await seeIn("Others left with chips from this money. Undo one of their cash-outs first.");
+    await inSheet("Cancel").click();
+    await noSheet();
+    await openPlayer("Beto");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+    await deleteTheLast();
+    await noSheet();
+    await openPlayer("Caro");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+
+    // And all of it again, now right.
+    await cashOut("Caro", CAROS);
+    await openPlayer("Caro");
+    await inSheet("Buy in again").click();
+    await inSheet("Add $10,000").click();
+    await noSheet();
+    await cashOut("Beto", { Black: 6 });
+    await setCount(id, "Caro", [0, 0, 2, 0]);
+    await page.reload();
+    await button("Count chips").click();
+    await see("All $60,000 match");
+    await button("Close game").click();
+    await heading("Ana pays out");
+  },
+
+  /** An old bank who came back: their cash-out goes with its transfer. */
+  async wrongCashOutOfAnOldBank() {
+    const id = await startGame();
+    const handOver = async (from, to, chips) => {
+      await goToHandOver(from);
+      await fillChips(chips);
+      await chooseBank(to);
+      await button("Money sent").click();
+      await heading("Friday night");
+    };
+    await handOver("Ana", "Beto", { Black: 2 });
+    await handOver("Beto", "Dani", { Black: 1 });
+    await buyIn(id, "Ana");
+    await page.reload();
+    await openPlayer("Ana");
+    await seeIn("To undo that cash-out, delete the last buy-in first.");
+    await sheet().getByRole("button", { name: /^Delete \$10,000/ }).last().click();
+    await inSheet("Delete buy-in").click();
+    await noSheet();
+    await openPlayer("Ana");
+    await seeIn(
+      "Their cash-out is part of a bank transfer. To undo it, undo the later transfers first, then that one.",
+    );
+    await inSheet("Close").click();
+    await noSheet();
+    for (const [from, to] of [["Beto", "Dani"], ["Ana", "Beto"]]) {
+      if (from === "Ana") {
+        await openPlayer("Ana");
+        await seeIn("Their cash-out is part of a bank transfer. To undo it, undo that transfer.");
+        await inSheet("Close").click();
+        await noSheet();
+      }
+      await button(`Undo the transfer from ${from} to ${to}`).click();
+      await inSheet("Undo").click();
+      await noSheet();
+    }
+    assert.equal(await entry("Ana"), "Ana $10,000 in");
+    await handOver("Ana", "Beto", TWELVE);
+    await setCount(id, "Beto", [0, 0, 3, 5]);
+    await setCount(id, "Caro", [0, 0, 0, 0]);
+    await setCount(id, "Dani", [0, 0, 0, 2]);
+    await page.reload();
+    await button("Count chips").click();
+    await button("Close game").click();
+    await heading("Beto pays out");
+  },
+
+  /** The wrong one can be older than the last. */
+  async wrongCashOutBeforeAnother() {
+    const id = await startGame();
+    await leaveAtOnce(id, "Caro", [0, 0, 0, 1]);
+    await buyIn(id, "Caro");
+    await leaveAtOnce(id, "Caro", [0, 0, 0, 2]);
+    await page.reload();
+    await openPlayer("Caro");
+    await seeIn(/^Left at .* with \$5,000\.$/);
+    await seeIn(/^Left at .* with \$10,000\.$/);
+    await seeIn("To undo an earlier cash-out, undo the last one first.");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+    await openPlayer("Caro");
+    await seeIn("To undo that cash-out, delete the last buy-in first.");
   },
 
   /** What goes back is what the new bank still has of it. */

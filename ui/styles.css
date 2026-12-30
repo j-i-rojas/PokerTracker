@@ -187,6 +187,13 @@ small {
 .screen > main > * {
   flex: none;
 }
+/* The same with more above the buttons, also in large text. Below that height the
+   actions cover nothing. */
+@media (min-height: 601px) {
+  .screen > main.tall-actions {
+    scroll-padding-bottom: 400px;
+  }
+}
 .sub {
   font-weight: 600;
   margin-top: 5px;

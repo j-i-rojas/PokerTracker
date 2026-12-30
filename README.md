@@ -81,10 +81,11 @@ their chips and pick the new bank. The app says how much the old bank keeps and 
 they send to the new one. Send it first, then tap Money sent. If the bank isn't playing,
 Hand over the bank does the same without chips.
 
-Everything can be undone in the game: a cash-out in the player's sheet, a payment by
-unticking it, and the latest bank transfer with the Undo beside it. What came before a
-transfer can't change until that transfer is undone. The app moves no money; it only
-says who sends how much to whom.
+Everything can be undone while the game is open: a cash-out by tapping the player, a payment
+by unticking it, and the latest bank transfer with the Undo beside it. What came before a
+transfer can't change until that transfer is undone, and what a player did after a
+cash-out has to be undone before it. If the game is closed, tap Reopen game first. The app
+moves no money; it only says who sends how much to whom.
 
 **Keep a copy of your data.** It is only on your phone. Now and then, open
 Settings, tap Export data, and then Share file to send it somewhere else.

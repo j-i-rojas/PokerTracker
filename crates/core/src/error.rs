@@ -40,12 +40,16 @@ pub enum RuleError {
     MoreThanOnTable {
         over: Cents,
     },
+    /// Without this buy-in, more chips would have left the table than came in.
+    LeftWithOthers,
     /// The player left, or bought in again, after what would change.
     LeftSince,
     /// The latest handover of the bank came from this, or the bank would change
     /// without one. `from` is the bank that left in it.
     BeforeHandover {
         from: Id,
+        /// The game has to be reopened to undo it.
+        closed: bool,
     },
     /// The player was marked as paid after what would change.
     PaidSince,

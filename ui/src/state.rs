@@ -304,8 +304,8 @@ impl AppState {
     /// `text::error_message`, with the names it needs.
     pub fn error_message(&self, error: &CommandError) -> String {
         match error {
-            CommandError::Rule(RuleError::BeforeHandover { from }) => {
-                text::before_handover(&self.player_name(*from))
+            CommandError::Rule(RuleError::BeforeHandover { from, closed }) => {
+                text::before_handover(&self.player_name(*from), *closed)
             }
             _ => text::error_message(error, &self.currency()),
         }

@@ -646,7 +646,7 @@ impl AppData {
             return Err(RuleError::AlreadyCounted);
         }
         seat.buy_ins.remove(at);
-        check_left_table(on_table(game))
+        check_left_table(on_table(game)).map_err(|_| RuleError::LeftWithOthers)
     }
 
     /// Records that `player` leaves. Sending a recorded one again changes nothing.

@@ -344,7 +344,17 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let sent = seat.sent.last().copied().filter(|&sent| sent > 0);
     let is_bank = current.bank == player;
     let last = seat.cash_outs.last().cloned();
+    let since = seat.buy_ins.len() - last.as_ref().map_or(0, |last| last.buy_ins);
     let left = last.filter(|_| !seat.in_play());
+    let returned = left.is_none() && !seat.cash_outs.is_empty();
+    // In the order they were made, the latest last.
+    let cash_outs = seat.cash_outs.iter().map(|cash_out| {
+        let value = chips_value(&current.chip_set, &cash_out.counts);
+        let time = clock::time_of_day(cash_out.at_ms);
+        view! { <p>{move || text::left_at(&time, &state.money(value))}</p> }
+    });
+    let has_earlier = seat.cash_outs.len() > 1;
+    let cash_outs = cash_outs.collect_view();
     // For someone who left, the game's list says it all.
     let sent = sent.filter(|_| left.is_none());
     let row = move |buy_in: BuyIn| {
@@ -426,21 +436,19 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             }
             .into_any();
         }
-        if let Some(CashOut {
-            id: cash_out,
-            counts,
-            at_ms,
-            ..
-        }) = left
-        {
-            let value = chips_value(&current.chip_set, &counts);
-            let time = clock::time_of_day(at_ms);
+        if let Some(CashOut { id: cash_out, .. }) = left {
             // One made by a transfer goes with it.
-            let own = !current.handovers.iter().any(|other| other.id == cash_out);
+            let mut handovers = current.handovers.iter().rev();
+            let transfer = handovers.position(|other| other.id == cash_out);
+            let own = transfer.is_none();
+            let help = match transfer {
+                Some(0) => Some(text::LEFT_WITH_TRANSFER),
+                Some(_) => Some(text::LEFT_WITH_OLDER_TRANSFER),
+                None => has_earlier.then_some(text::UNDO_EARLIER_CASH_OUT),
+            };
             let undo = move |_| open.set(Some(Open::UndoCashOut { player, cash_out }));
             return view! {
-                <p>{move || text::left_at(&time, &state.money(value))}</p>
-                {(!own).then(|| view! { <p class="help">{text::LEFT_WITH_TRANSFER}</p> })}
+                {help.map(|help| view! { <p class="help">{help}</p> })}
                 <Actions>
                     {own
                         .then(|| {
@@ -497,6 +505,11 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
         >
             {sent.map(|sent| view! { <p>{move || text::already_sent(&state.money(sent))}</p> })}
             {list}
+            {cash_outs}
+            {returned
+                .then(|| {
+                    view! { <p class="help">{text::undo_after_return(since, counted)}</p> }
+                })}
             {buttons(sheet)}
         </Sheet>
     })

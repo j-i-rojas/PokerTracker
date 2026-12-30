@@ -19,7 +19,10 @@ fn unmark_is_locked(t: &mut Table, name: &str) {
     let marks = t.seat(name).sent.len();
     assert_eq!(
         t.unmark(name, marks),
-        Err(RuleError::BeforeHandover { from: ANA })
+        Err(RuleError::BeforeHandover {
+            from: ANA,
+            closed: t.game().closed
+        })
     );
 }
 
@@ -317,7 +320,10 @@ fn what_a_bank_was_sent_before_is_replaced_by_what_they_keep() {
 #[test]
 fn what_was_recorded_before_is_locked() {
     let mut t = friday();
-    let locked = Err(RuleError::BeforeHandover { from: ANA });
+    let locked = Err(RuleError::BeforeHandover {
+        from: ANA,
+        closed: false,
+    });
     let caros = t.cash_out("Caro", CAROS).unwrap();
     t.pay("Caro", true).unwrap();
     let danis = t.seat("Dani").buy_ins[0].id;
@@ -380,7 +386,10 @@ fn payments_from_before_stay_locked_once_closed() {
 #[test]
 fn money_sent_to_someone_without_buy_ins_is_locked_too() {
     let mut t = friday();
-    let locked = Err(RuleError::BeforeHandover { from: ANA });
+    let locked = Err(RuleError::BeforeHandover {
+        from: ANA,
+        closed: false,
+    });
     let cash_out = t.cash_out("Caro", CAROS).unwrap();
     t.pay("Caro", true).unwrap();
     t.undo_cash_out(cash_out).unwrap();

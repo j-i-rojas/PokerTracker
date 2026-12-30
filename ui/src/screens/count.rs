@@ -15,7 +15,7 @@ use crate::{
         ScreenHandle, Section, scroll_to,
     },
     state::AppState,
-    text,
+    text::{self, Suspects},
 };
 
 /// The card with the difference, in the page.
@@ -147,7 +147,8 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
 
     let why_not = Signal::derive(move || {
         let error = check_closable(&game.read()).err()?;
-        Some(text::cannot_close(&error, &state.currency()))
+        let suspects = suspects(&summary.read());
+        Some(text::cannot_close(&error, suspects, &state.currency()))
     });
     // The game's own screen shows the payouts from then on.
     let close = move |_| screen.save_then(Action::CloseCashGame { game: id }, || go_back(1));
@@ -179,6 +180,18 @@ fn Overview(game: Memo<CashGame>) -> impl IntoView {
                 </Button>
             </Actions>
         </Screen>
+    }
+}
+
+/// Whose chips may be wrong, once everyone is counted.
+fn suspects(summary: &CashSummary) -> Suspects {
+    let rows = &summary.rows;
+    if rows.iter().all(|row| row.left || row.total_in == 0) {
+        Suspects::CashOuts
+    } else if rows.iter().any(|row| row.left || row.cashed_out > 0) {
+        Suspects::CountsAndCashOuts
+    } else {
+        Suspects::Counts
     }
 }
 

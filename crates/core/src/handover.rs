@@ -84,6 +84,7 @@ pub(crate) fn before_handover(game: &CashGame) -> RuleError {
     let last = game.handovers.last();
     RuleError::BeforeHandover {
         from: last.map_or(game.bank, |last| last.from),
+        closed: game.closed,
     }
 }
 

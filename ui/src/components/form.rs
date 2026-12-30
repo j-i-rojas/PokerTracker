@@ -11,6 +11,8 @@ pub(super) struct Form {
     /// Why its last save failed.
     pub error: RwSignal<Option<SaveError>>,
     has_actions: RwSignal<bool>,
+    /// The actions have more than their buttons in view.
+    pub tall_actions: RwSignal<bool>,
 }
 
 impl Form {
@@ -18,6 +20,7 @@ impl Form {
         Self {
             error,
             has_actions: RwSignal::new(false),
+            tall_actions: RwSignal::new(false),
         }
     }
 
@@ -60,15 +63,19 @@ pub fn Actions(
     status: Signal<Option<String>>,
     /// What must be in view with the buttons, such as the sum they confirm.
     #[prop(optional, into)]
-    above: ViewFn,
+    above: Option<ViewFn>,
     children: Children,
 ) -> impl IntoView {
     let form = expect_context::<Form>();
     form.has_actions.set(true);
-    on_cleanup(move || form.has_actions.set(false));
+    form.tall_actions.set(above.is_some());
+    on_cleanup(move || {
+        form.has_actions.set(false);
+        form.tall_actions.set(false);
+    });
     view! {
         <div class="actions">
-            {above.run()}
+            {above.map(|above| above.run())}
             <ErrorNote form />
             <p class="status" role="status">{status}</p>
             <div class="buttons">{children()}</div>

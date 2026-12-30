@@ -176,6 +176,9 @@ pub const BUY_IN_AGAIN: &str = "Buy in again";
 pub const UNDO_CASH_OUT: &str = "Undo cash-out";
 pub const LEFT_WITH_TRANSFER: &str =
     "Their cash-out is part of a bank transfer. To undo it, undo that transfer.";
+pub const LEFT_WITH_OLDER_TRANSFER: &str = "Their cash-out is part of a bank transfer. To undo it, \
+                                            undo the later transfers first, then that one.";
+pub const UNDO_EARLIER_CASH_OUT: &str = "To undo an earlier cash-out, undo the last one first.";
 pub const REMOVE_FROM_GAME: &str = "Remove from game";
 pub const DELETE_BUY_IN: &str = "Delete buy-in";
 
@@ -211,6 +214,16 @@ pub fn put_in(buy_ins: usize, total: &str, out: Option<&str>, counted: Option<&s
 
 pub fn left_at(time: &str, value: &str) -> String {
     format!("Left at {time} with {value}.")
+}
+
+/// For someone who came back: `buy_ins` is how many times they bought in since.
+pub fn undo_after_return(buy_ins: usize, counted: bool) -> String {
+    let clear = if counted { "clear the count and " } else { "" };
+    let last = match buy_ins {
+        1 => "buy-in".into(),
+        _ => format!("{buy_ins} buy-ins"),
+    };
+    format!("To undo that cash-out, {clear}delete the last {last} first.")
 }
 
 pub fn undo_cash_out(name: &str) -> String {
@@ -291,8 +304,13 @@ pub fn undo_transfer_help(returns: Cents, from: &str, to: &str, cashed_out: bool
 }
 
 /// `from` is the bank that left.
-pub fn before_handover(from: &str) -> String {
-    format!("This was recorded before {from} handed over the bank. Undo that transfer first.")
+pub fn before_handover(from: &str, closed: bool) -> String {
+    let first = if closed {
+        "Reopen the game and undo that transfer first."
+    } else {
+        "Undo that transfer first."
+    };
+    format!("This was recorded before {from} handed over the bank. {first}")
 }
 
 pub fn already_counted(name: &str) -> String {
@@ -398,12 +416,33 @@ pub fn counted(amount: &str) -> String {
     format!("{amount} counted.")
 }
 
+/// Who could be behind chips that don't match.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Suspects {
+    /// Nobody cashed out.
+    Counts,
+    CountsAndCashOuts,
+    /// Nobody has chips any more.
+    CashOuts,
+}
+
 /// Why a game can't be closed yet, next to the figures that show it.
-pub fn cannot_close(error: &RuleError, currency: &str) -> String {
+pub fn cannot_close(error: &RuleError, suspects: Suspects, currency: &str) -> String {
     match error {
         RuleError::NoBuyIns => "Nobody has bought in yet.".into(),
         RuleError::NotEveryoneCounted => "Count everyone before closing.".into(),
-        RuleError::ChipsDoNotMatch { .. } => "Recount before closing.".into(),
+        RuleError::ChipsDoNotMatch { .. } => match suspects {
+            Suspects::Counts => "Recount before closing.",
+            Suspects::CountsAndCashOuts => {
+                "Recount before closing. Or undo a wrong cash-out: go back and tap the player in \
+                 the game."
+            }
+            Suspects::CashOuts => {
+                "Nobody is left to recount. Undo the wrong cash-out: go back and tap the player in \
+                 the game."
+            }
+        }
+        .into(),
         _ => rule_message(error, currency),
     }
 }
@@ -1140,11 +1179,14 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
             "That is {} more than the chips on the table. Count again, or check the buy-ins.",
             money(*over)
         ),
+        RuleError::LeftWithOthers => {
+            "Others left with chips from this money. Undo one of their cash-outs first.".into()
+        }
         RuleError::LeftSince => {
             "This player left or bought in again after that. Undo that first.".into()
         }
         // `AppState::error_message` names them.
-        RuleError::BeforeHandover { .. } => before_handover("the last bank"),
+        RuleError::BeforeHandover { closed, .. } => before_handover("the last bank", *closed),
         RuleError::PaidSince => {
             "This player was marked as paid after that. Undo that payment first.".into()
         }
@@ -1287,6 +1329,18 @@ mod tests {
         assert_eq!(line(&less), ("Caro sends Ana".into(), 100_000));
         assert_eq!(line(&back), ("Ana sends Caro".into(), 2_600_000));
         assert_eq!(line(&part), ("Sent to Caro".into(), 2_500_000));
+    }
+
+    #[test]
+    fn someone_who_returned_has_to_undo_that_first() {
+        assert_eq!(
+            undo_after_return(1, false),
+            "To undo that cash-out, delete the last buy-in first."
+        );
+        assert_eq!(
+            undo_after_return(2, true),
+            "To undo that cash-out, clear the count and delete the last 2 buy-ins first."
+        );
     }
 
     #[test]

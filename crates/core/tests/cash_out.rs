@@ -225,13 +225,36 @@ fn a_buy_in_stays_if_more_would_have_left_than_came_in() {
     let mut t = friday();
     t.cash_out("Caro", [0, 0, 5, 8]).unwrap(); // $45,000 of $50,000
     let betos = t.seat("Beto").buy_ins[1].id;
-    let over = RuleError::MoreThanOnTable { over: 500_000 };
-    assert_eq!(t.delete_buy_in(betos), Err(over));
+    assert_eq!(t.delete_buy_in(betos), Err(RuleError::LeftWithOthers));
 
     // With exactly that much left it can go.
     t.buy_in("Dani", 500_000).unwrap();
     t.delete_buy_in(betos).unwrap();
     assert_eq!(on_table(t.game()), 0);
+}
+
+/// What the app tells the host to do about it: each step works, in this order.
+#[test]
+fn a_wrong_cash_out_from_before_a_return_can_be_put_right() {
+    let mut t = friday();
+    let wrong = t.cash_out("Caro", [0, 0, 0, 5]).unwrap(); // $25,000
+    let again = t.buy_in("Caro", BUY_IN).unwrap();
+    let betos = t.cash_out("Beto", [0, 0, 0, 6]).unwrap(); // $30,000 of $35,000
+    t.count("Caro", [0, 0, 2, 0]);
+    assert_eq!(t.undo_cash_out(wrong), Err(RuleError::LeftSince));
+    t.set_count("Caro", None).unwrap();
+    assert_eq!(t.delete_buy_in(again), Err(RuleError::LeftWithOthers));
+    t.undo_cash_out(betos).unwrap();
+    t.delete_buy_in(again).unwrap();
+    t.undo_cash_out(wrong).unwrap();
+
+    t.cash_out("Caro", CAROS).unwrap();
+    t.buy_in("Caro", BUY_IN).unwrap();
+    t.cash_out("Beto", [0, 0, 0, 6]).unwrap();
+    t.count("Ana", [0, 0, 1, 0]);
+    t.count("Caro", [0, 0, 2, 0]);
+    t.count("Dani", [0, 0, 1, 0]);
+    t.close().unwrap();
 }
 
 #[test]
