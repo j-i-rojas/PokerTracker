@@ -457,7 +457,19 @@ pub fn payment_note(row: &Payout, currency: &str) -> Option<String> {
     let money = |cents| format_money(cents, currency);
     let sent = money(row.sent);
     let mut notes = Vec::new();
-    let before = if row.sent == row.kept {
+    // Or a mistaken "it came back" could have them paid twice.
+    let most = row.earlier.iter().copied().max().unwrap_or(0);
+    if row.sent == 0 && most > 0 {
+        notes.push(format!("{} was sent before and came back.", money(most)));
+    } else if most > row.sent {
+        notes.push(format!(
+            "{} was sent before, and part of it came back.",
+            money(most)
+        ));
+    }
+    let before = if most > row.sent {
+        format!("Now {sent} counts as sent.")
+    } else if row.sent == row.kept {
         format!("{sent} kept before.")
     } else {
         format!("{sent} sent before.")
@@ -476,16 +488,6 @@ pub fn payment_note(row: &Payout, currency: &str) -> Option<String> {
             notes.push(format!("{} of it kept as the bank.", money(row.kept)));
         }
         None => {}
-    }
-    // Or a mistaken "it came back" could have them paid twice.
-    let most = row.earlier.iter().copied().max().unwrap_or(0);
-    if row.sent == 0 && most > 0 {
-        notes.push(format!("{} was sent before and came back.", money(most)));
-    } else if most > row.sent {
-        notes.push(format!(
-            "{} was sent before, and part of it came back.",
-            money(most)
-        ));
     }
     (!notes.is_empty()).then(|| notes.join(" "))
 }
@@ -1240,13 +1242,13 @@ mod tests {
 
     #[test]
     fn a_payment_says_what_was_sent_and_what_to_do() {
-        let more = row(3_100_000, &[2_600_000], Some(Correction::SendMore(500_000)));
+        let owed = row(3_100_000, &[2_600_000], Some(Correction::SendMore(500_000)));
         let less = row(700_000, &[800_000], Some(Correction::GetBack(100_000)));
         let back = row(2_600_000, &[2_600_000, 0], None);
         let part = row(2_500_000, &[2_600_000, 2_500_000], None);
         let note = |row: &Payout| payment_note(row, "$");
         assert_eq!(
-            note(&more).unwrap(),
+            note(&owed).unwrap(),
             "$26,000 sent before. Send $5,000 more."
         );
         assert_eq!(
@@ -1261,13 +1263,19 @@ mod tests {
             note(&part).unwrap(),
             "$26,000 was sent before, and part of it came back."
         );
+        let more = Some(Correction::SendMore(100_000));
+        assert_eq!(
+            note(&row(700_000, &[800_000, 600_000], more)).unwrap(),
+            "$8,000 was sent before, and part of it came back. Now $6,000 counts as sent. Send \
+             $1,000 more."
+        );
         assert_eq!(note(&row(100, &[], None)), None);
         assert_eq!(note(&row(100, &[100], None)), None);
         // Sent more the second time: nothing came back.
         assert_eq!(note(&row(200, &[100, 200], None)), None);
         let kept = Payout {
             kept: 2_600_000,
-            ..more.clone()
+            ..owed.clone()
         };
         assert_eq!(
             note(&kept).unwrap(),
@@ -1275,7 +1283,7 @@ mod tests {
         );
 
         let line = |row: &Payout| payment(row, "Caro", "Ana");
-        assert_eq!(line(&more), ("Ana sends Caro".into(), 500_000));
+        assert_eq!(line(&owed), ("Ana sends Caro".into(), 500_000));
         assert_eq!(line(&less), ("Caro sends Ana".into(), 100_000));
         assert_eq!(line(&back), ("Ana sends Caro".into(), 2_600_000));
         assert_eq!(line(&part), ("Sent to Caro".into(), 2_500_000));

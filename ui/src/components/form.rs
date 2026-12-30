@@ -58,6 +58,9 @@ pub fn Actions(
     /// A line above the buttons, such as `Settings saved.`
     #[prop(optional, into)]
     status: Signal<Option<String>>,
+    /// What must be in view with the buttons, such as the sum they confirm.
+    #[prop(optional, into)]
+    above: ViewFn,
     children: Children,
 ) -> impl IntoView {
     let form = expect_context::<Form>();
@@ -65,6 +68,7 @@ pub fn Actions(
     on_cleanup(move || form.has_actions.set(false));
     view! {
         <div class="actions">
+            {above.run()}
             <ErrorNote form />
             <p class="status" role="status">{status}</p>
             <div class="buttons">{children()}</div>

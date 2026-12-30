@@ -1103,17 +1103,18 @@ const cases = {
     await inSheet("Save").click();
     await noSheet();
     await button("Close tourney").click();
-    await see("$24,000 was marked as sent. Send $6,000 more.");
-    await see("$12,000 was marked as sent. Ask for $6,000 back.");
+    await see("$24,000 sent before. Send $6,000 more.");
+    await see("$12,000 sent before. Ask for $6,000 back.");
     await see("$36,000 marked as sent. The payouts are $36,000 in all. Still to send: $6,000. To get back: $6,000.");
     for (const name of [/^Dani/, /^Caro/]) {
       assert.ok(!(await box(name).isChecked()));
       await box(name).click();
-      await inSheet("Mark as settled").click();
-      await noSheet();
+      await box(name).and(page.locator(":checked")).waitFor();
     }
     await see("$36,000 of $36,000 sent");
-    assert.equal(await page.getByText("was marked as sent").count(), 0, "all is settled");
+    assert.equal(await page.getByText(/Send .* more|Ask for .* back/).count(), 0, "all is settled");
+    // That less counts as sent now is no secret.
+    await see("$12,000 was sent before, and part of it came back.");
 
     // Without a third prize, what Caro got has to come back.
     await button("Reopen tourney").click();
@@ -1124,12 +1125,30 @@ const cases = {
     await inSheet("Save").click();
     await noSheet();
     await button("Close tourney").click();
-    await see("$6,000 was marked as sent. Ask for $6,000 back.");
+    const owes = "$12,000 was sent before, and part of it came back. Now $6,000 counts as sent. Ask for $6,000 back.";
+    await see(owes);
     await box(/^Caro/).click();
-    await inSheet("Mark as settled").click();
-    await noSheet();
-    await box(/^Caro/).waitFor({ state: "detached" });
     await see("$30,000 of $30,000 sent");
+    await see("$12,000 was sent before and came back.");
+    assert.ok(await box(/^Caro/).isChecked(), "it can still be unticked");
+    await box(/^Caro/).click();
+    await see(owes);
+
+    // Undoing what is no longer ticked is a button of its own, and asks first.
+    await button("Undo $6,000 sent").click();
+    await heading("Undo $6,000 sent to Caro?");
+    await sheet().getByText("Then $12,000 counts as sent to Caro, as before.").waitFor();
+    await inSheet("Cancel").click();
+    await noSheet();
+    const marks = async () =>
+      (await load()).eliminations[0].entrants.map((entrant) => entrant.prize_sent.length);
+    assert.equal(Math.max(...(await marks())), 2);
+    await doubleTap(page, button("Undo $6,000 sent"));
+    await page.waitForTimeout(600);
+    assert.equal(Math.max(...(await marks())), 2, "a double tap only asks");
+    await inSheet("Undo").click();
+    await noSheet();
+    await see("$12,000 sent before. Ask for $12,000 back.");
 
     await button("Edit").click();
     await inSheet("Delete tourney").click();

@@ -345,6 +345,8 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
     let is_bank = current.bank == player;
     let last = seat.cash_outs.last().cloned();
     let left = last.filter(|_| !seat.in_play());
+    // For someone who left, the game's list says it all.
+    let sent = sent.filter(|_| left.is_none());
     let row = move |buy_in: BuyIn| {
         let amount = move || state.money(buy_in.amount);
         let time = clock::time_of_day(buy_in.at_ms);

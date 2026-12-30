@@ -266,7 +266,7 @@ hr {
 .actions > .status {
   font-weight: 600;
 }
-.actions > .status:empty {
+.actions > :is(.status, div):empty {
   display: none;
 }
 .actions > .buttons {
@@ -445,6 +445,10 @@ a.card > .leader {
 /* A sum, with what comes of it last. */
 .figures > .row.yellow b {
   font-size: 20px;
+}
+/* Stays in view with the buttons, so it takes less room. */
+.actions .figures > .row.yellow b {
+  font-size: 17px;
 }
 .place {
   flex: none;

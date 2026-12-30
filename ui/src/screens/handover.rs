@@ -90,7 +90,7 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
         let tried = tried.get()?;
         let is_new = preview.get().is_ok_and(|preview| preview.amount != tried);
         (is_new && *state.error.read() == Some(error))
-            .then(|| view! { <p class="note">{text::was_before(&state.money(tried))}</p> })
+            .then(|| view! { <p>{text::was_before(&state.money(tried))}</p> })
     };
 
     let action = move |to, counts, amount| Action::HandOverBank {
@@ -143,9 +143,8 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
             .into_any(),
         })
     };
-    let holds = move || {
-        let HandoverPreview { held, kept, .. } = preview.get().ok()?;
-        Some(view! {
+    let holds = move || match preview.get() {
+        Ok(HandoverPreview { held, kept, .. }) => view! {
             <div class="card figures">
                 <Figure label=text::BANK_HOLDS amount=held />
                 <Figure
@@ -153,16 +152,26 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
                     amount=kept
                 />
             </div>
-        })
-    };
-    let sends = move || match preview.get() {
-        Ok(preview) => view! {
-            <div class="card figures">
-                <Sends from=name to=new_name amount=preview.amount />
-            </div>
         }
         .into_any(),
         Err(error) => view! { <CannotLeave error /> }.into_any(),
+    };
+    // Always in view, since the button says that this much was sent.
+    let sends = move || {
+        let amount = move || Some(preview.get().ok()?.amount);
+        let card = move || {
+            amount().map(|amount| {
+                view! {
+                    <div class="card figures">
+                        <Sends from=name to=new_name amount />
+                    </div>
+                }
+            })
+        };
+        view! {
+            <div aria-live="polite">{card}</div>
+            {changed}
+        }
     };
     let no_chips =
         move || (!in_play).then(|| view! { <p class="help">{text::not_playing(&name.read())}</p> });
@@ -205,9 +214,7 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
                     </Button>
                 </div>
             </Card>
-            <div aria-live="polite">{sends}</div>
-            {changed}
-            <Actions status>
+            <Actions status above=sends>
                 <Button
                     disabled=Signal::derive(move || new_bank.read().is_none())
                     wait=CONFIRM_DELAY
