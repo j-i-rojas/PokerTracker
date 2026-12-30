@@ -68,8 +68,7 @@ pub fn Notice() -> impl IntoView {
             let next = ticks.get(at + 1);
             let is_last_with_reason = next.is_none_or(|next| next.error != failed.error);
             let is_last_of_event = next.is_none_or(|next| next.tick.event != failed.tick.event);
-            let reason =
-                is_last_with_reason.then(|| text::error_message(&failed.error, &state.currency()));
+            let reason = is_last_with_reason.then(|| state.error_message(&failed.error));
             view! {
                 <p>
                     <b>{failed.tick.failed.clone()}</b>

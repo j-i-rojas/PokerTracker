@@ -28,6 +28,6 @@ pub use level_editor::{LevelDraft, LevelEditor, read_levels};
 pub use notice::{AppNotice, Notice, show_focused_field};
 pub use screen::{Screen, ScreenHandle, Section};
 pub use settle::{ignore_double_taps, view_changed};
-pub use sheet::{Confirm, Sheet, SheetHandle};
+pub use sheet::{CONFIRM_DELAY, Confirm, Sheet, SheetHandle};
 pub use split_editor::{SplitEditor, read_split, type_split};
 pub use tick_row::TickRow;

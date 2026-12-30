@@ -1,12 +1,13 @@
 use leptos::prelude::*;
 use poker_core::{
-    Action, Cents, Elimination, Id, Stage, Standing, elimination_payouts, pot, standings, winner,
+    Action, Cents, Elimination, Id, Payout, Stage, Standing, elimination_payouts, pot, standings,
+    winner,
 };
 
 use super::{
     elimination::{GoTo, Phase, phase},
     elimination_sheets::{EventSheet, EventSheets},
-    payouts::PayoutView,
+    payouts::{Marking, PayoutView},
     shared::{title_and_day, with_elimination},
 };
 use crate::{
@@ -76,19 +77,29 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
     let reopening = RwSignal::new(false);
     let bank = Signal::derive(move || state.player_name(event.read().bank));
     let payouts = Memo::new(move |_| elimination_payouts(&event.read()));
-    let mark = move |(player, paid)| Action::SetPrizePaid {
+    let undo = move |row: Payout| Action::UnmarkPrize {
         event: id,
-        player,
-        paid,
+        player: row.player,
+        marks: row.marks,
     };
-    let pay = move |(player, paid)| {
+    let pay = move |(row, paid): (Payout, bool)| {
+        let player = row.player;
         let event = event.read_untracked();
         let tick = Tick {
             of: (id, player),
             failed: text::prize_not_saved(&untrack(|| state.player_name(player)), paid),
             event: title_and_day(Some(&event.name), event.date),
         };
-        state.save_in_turn(mark((player, paid)), tick);
+        let action = if paid {
+            Action::MarkPrizePaid { event: id, player }
+        } else {
+            undo(row)
+        };
+        state.save_in_turn(action, tick);
+    };
+    let marking = Marking {
+        tick: Callback::new(pay),
+        undo: Callback::new(undo),
     };
     let reopen = move |sheet: SheetHandle| sheet.save(Action::ReopenElimination { event: id });
     let sheet = move || {
@@ -109,7 +120,7 @@ fn Closed(event: Memo<Elimination>) -> impl IntoView {
         <Results event open>
             <Prizes event />
             <h2>{move || text::pays_out(&bank.read())}</h2>
-            <PayoutView payouts bank on_paid=pay mark />
+            <PayoutView payouts bank marking />
             <Earnings event />
             <Actions>
                 <Button kind=ButtonKind::Plain on_click=move |_| reopening.set(true)>

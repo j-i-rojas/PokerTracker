@@ -197,6 +197,7 @@ fn cash_game(bank: Id, seats: Vec<Seat>) -> CashGame {
         chip_set: Settings::default().chip_set,
         usual_buy_in: 1_000_000,
         seats,
+        handovers: vec![],
         closed: false,
     }
 }
@@ -235,12 +236,13 @@ fn a_player_with_history_cannot_be_deleted() {
         player: id(1),
         buy_ins: vec![],
         count: None,
-        paid: None,
+        cash_outs: vec![],
+        sent: vec![],
     };
     let entrant = Entrant {
         player: id(1),
         buy_in_paid: false,
-        prize_paid: None,
+        prize_sent: vec![],
     };
     let refused = |data: &mut AppData| {
         let action = Action::DeletePlayer { id: id(1) };

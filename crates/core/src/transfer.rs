@@ -10,29 +10,33 @@ use std::{
 use chrono::NaiveDate;
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{MapAccess, SeqAccess, Visitor},
+    de::{DeserializeOwned, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::Value;
 
 use crate::{
-    AppData, CashGame, Elimination, Id, MAX_POT, MAX_TIME_MS, RuleError, Settings, Stage,
-    action::{check_date, take_settings},
-    cash::{check_closable, check_count, game_name, in_bank},
+    AppData, CashGame, Cents, Elimination, Id, MAX_POT, RuleError, Settings, Stage,
+    action::{check_date, check_time, take_settings},
+    cash::{check_cash_outs, check_closable, check_count, game_name, in_bank},
     elimination::{
         UNSTARTED_TIMER, check_stakes, check_start, check_timer, is_possible_prize, pot,
     },
+    handover::check_handovers,
     money::{check_buy_in, take_chip_set},
     players::{name_key, required_name},
+    v1,
 };
 
 /// The version of the export file written, and the newest one read.
 ///
 /// Any new stored field needs a higher version, and code that reads the older ones:
 /// `from_export` refuses a file of this version that lacks a field, and an older app
-/// would drop a field it doesn't know. `tests/data/export-v1.json` holds a file of
-/// version 1, which must be read for good. The same goes for `SCHEMA_VERSION` in
-/// the store.
-pub const FORMAT_VERSION: u32 = 1;
+/// would drop a field it doesn't know. `tests/data` holds a file of each version,
+/// which must be read for good. The same goes for `SCHEMA_VERSION` in the store.
+///
+/// Version 2 added cash-outs and handovers, and keeps every amount marked as sent.
+/// `v1` has what version 1 held.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The `app` of our export files.
 const APP: &str = "poker-tracker";
@@ -154,16 +158,36 @@ pub fn from_export(text: &str) -> Result<AppData, ImportError> {
         return Err(ImportError::NewerVersion { found: version });
     }
 
+    let data = match version {
+        1 => {
+            let (old, written, read) = read::<v1::AppData>(text)?;
+            let data = AppData::from(old);
+            if has_newer(&written, &read, &json(&data)) {
+                return Err(ImportError::NotOurFile);
+            }
+            data
+        }
+        _ => read(text)?.0,
+    };
+    validate(&data).map_err(ImportError::Damaged)?;
+    Ok(data)
+}
+
+/// The data as `T`, as it is written, and as `T` would write it.
+fn read<T: DeserializeOwned + Serialize>(text: &str) -> Result<(T, Json, Value), ImportError> {
     // Read straight into the data, which refuses a key written twice, and again
     // as plain JSON to see that nothing was filled in or reshaped on the way.
-    let data = parse::<Body<AppData>>(text)?.data;
+    let data = parse::<Body<T>>(text)?.data;
     let written = parse::<Body<Json>>(text)?.data;
-    let read = serde_json::to_value(&data).expect("the data has nothing JSON cannot hold");
+    let read = json(&data);
     if !holds(&written, &read) {
         return Err(ImportError::NotOurFile);
     }
-    validate(&data).map_err(ImportError::Damaged)?;
-    Ok(data)
+    Ok((data, written, read))
+}
+
+fn json(data: &impl Serialize) -> Value {
+    serde_json::to_value(data).expect("the data has nothing JSON cannot hold")
 }
 
 fn parse<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, ImportError> {
@@ -248,6 +272,28 @@ fn holds(written: &Json, ours: &Value) -> bool {
             written.len() == ours.len() && written.iter().zip(ours).all(|(w, o)| holds(w, o))
         }
         (Json::Scalar(written), ours) => written == ours,
+        _ => false,
+    }
+}
+
+/// `written`, a file of an older version read as `old`, also has a key that only came
+/// with `new`, the same data in today's version. It would be dropped without a word,
+/// unlike one that no version knows.
+fn has_newer(written: &Json, old: &Value, new: &Value) -> bool {
+    match (written, old, new) {
+        (Json::Object(written), Value::Object(old), Value::Object(new)) => {
+            new.iter().any(|(key, new)| {
+                let written = written.get(key);
+                written.is_some_and(|written| match old.get(key) {
+                    Some(old) => has_newer(written, old, new),
+                    None => true,
+                })
+            })
+        }
+        (Json::Array(written), Value::Array(old), Value::Array(new)) => {
+            let mut items = written.iter().zip(old).zip(new);
+            items.any(|((written, old), new)| has_newer(written, old, new))
+        }
         _ => false,
     }
 }
@@ -382,9 +428,7 @@ fn check_cash_game(
         known(players, seat.player)?;
         for buy_in in &seat.buy_ins {
             check_buy_in(&game.chip_set, buy_in.amount)?;
-            if !(0..=MAX_TIME_MS).contains(&buy_in.at_ms) {
-                return Err(RuleError::BadTime);
-            }
+            check_time(buy_in.at_ms)?;
         }
         if let Some(counts) = &seat.count {
             check_count(seat, game.chip_set.len(), counts)?;
@@ -392,15 +436,41 @@ fn check_cash_game(
         // Anyone's, and any amount one game can pay, whether it is open or closed:
         // since the money was sent, the game may have been reopened, and then its
         // chips, buy-ins, counts and bank can all have changed.
-        if seat.paid.is_some_and(|sent| !(1..=MAX_POT).contains(&sent)) {
+        check_sent(&seat.sent)?;
+        if !seat.sent.iter().all(|sent| (0..=MAX_POT).contains(sent)) {
             return Err(RuleError::BadPaidTick);
         }
     }
     if in_bank(game) > MAX_POT {
         return Err(RuleError::TooMuchMoney);
     }
+
+    let cash_outs = game.seats.iter().flat_map(|seat| &seat.cash_outs);
+    unique(cash_outs.map(|other| other.id), RuleError::DuplicateId)?;
+    check_cash_outs(game)?;
+    let handovers = game.handovers.iter();
+    unique(handovers.map(|other| other.id), RuleError::DuplicateId)?;
+    for handover in &game.handovers {
+        known(players, handover.from)?;
+        known(players, handover.to)?;
+        check_time(handover.at_ms)?;
+    }
+    check_handovers(game)?;
     if game.closed {
         check_closable(game)?;
+    }
+    Ok(())
+}
+
+/// Each amount marked as sent differs from the one before, and from nothing at
+/// first.
+fn check_sent(sent: &[Cents]) -> Result<(), RuleError> {
+    let mut before = 0;
+    for &sent in sent {
+        if sent == before {
+            return Err(RuleError::BadPaidTick);
+        }
+        before = sent;
     }
     Ok(())
 }
@@ -422,10 +492,10 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
         &event.split,
     )?;
 
-    let mut marked = event
-        .entrants
-        .iter()
-        .filter_map(|entrant| Some((entrant.player, entrant.prize_paid?)));
+    let mut marked = event.entrants.iter().flat_map(|entrant| {
+        let sent = entrant.prize_sent.iter();
+        sent.map(|&sent| (entrant.player, sent))
+    });
     if event.stage == Stage::Setup {
         if !event.knocked_out.is_empty() {
             return Err(RuleError::NotRunning);
@@ -464,10 +534,13 @@ fn check_elimination(event: &Elimination, players: &HashSet<Id>) -> Result<(), R
     // The bank, the players and the pot are fixed since the start, but the event may
     // have been reopened, and then the places and the split can have changed.
     let pot = pot(event);
-    let could_be =
-        |(player, sent)| player != event.bank && is_possible_prize(pot, event.entrants.len(), sent);
+    let players = event.entrants.len();
+    let could_be = |(player, sent)| {
+        player != event.bank && (sent == 0 || is_possible_prize(pot, players, sent))
+    };
     if !marked.all(could_be) {
         return Err(RuleError::BadPaidTick);
     }
-    Ok(())
+    let mut entrants = event.entrants.iter();
+    entrants.try_for_each(|entrant| check_sent(&entrant.prize_sent))
 }

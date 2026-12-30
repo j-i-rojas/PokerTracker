@@ -2,6 +2,7 @@
 // cases to run only those. It removes its files from the phone's Downloads.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import {
   PACKAGE,
@@ -124,7 +125,7 @@ async function fill() {
 }
 
 /** An export file of `data`. */
-const fileOf = (data, version = 1) =>
+const fileOf = (data, version = 2) =>
   JSON.stringify({ app: "poker-tracker", format_version: version, exported_at_ms: 1, data });
 
 /** `data` with only one of its players and none of its games. */
@@ -238,7 +239,7 @@ async function openPayouts() {
   };
 }
 
-const paidTick = (data) => data.cash_games[0].seats[1].paid;
+const paidTick = (data) => data.cash_games[0].seats[1].sent.at(-1) ?? null;
 
 /** Leaves the payouts for Settings, as fast as the app allows. */
 async function hurryToSettings() {
@@ -335,7 +336,7 @@ const cases = {
     const before = await fill();
     const text = fileOf(before);
     await put("t13-half.json", text.slice(0, text.length / 2));
-    await put("t13-newer.json", fileOf(before, 2));
+    await put("t13-newer.json", fileOf(before, 3));
     await put("t13-broken.json", fileOf({ ...before, players: [] }));
     await put("t13-image.png", Buffer.from(PNG, "base64"));
     await openSettings();
@@ -720,7 +721,7 @@ const cases = {
     await importOver(smaller(before));
     await forceStop(device);
     await android.shell(
-      `run-as ${PACKAGE} sh -c 'printf "\\002" | dd of=${path} bs=1 seek=63 conv=notrunc'`,
+      `run-as ${PACKAGE} sh -c 'printf "\\003" | dd of=${path} bs=1 seek=63 conv=notrunc'`,
     );
     await disconnect(device);
     ({ device, page } = await openApp({ fresh: false }));
@@ -823,6 +824,24 @@ const cases = {
     assert.deepEqual((await read(name)).data, before);
     assert.equal(await page.getByLabel("Currency symbol").inputValue(), "¥");
     await see("Not saved yet.");
+  },
+
+  /** A file of the first release, with what it says about money sent. */
+  async fileOfVersion1() {
+    const old = new URL("../crates/core/tests/data/export-v1.json", import.meta.url);
+    const text = readFileSync(old, "utf8");
+    assert.equal(JSON.parse(text).format_version, 1);
+    await put("t13-v1.json", text);
+    await openSettings();
+    await pick("t13-v1.json");
+    await button("Import this file").click();
+    await see("Import finished");
+    const { cash_games } = await load();
+    assert.deepEqual(cash_games[0].seats.map((seat) => seat.sent), [[], [800_000], [1_200_050]]);
+    await goTo("Games");
+    await page.getByRole("link", { name: /^Friday/ }).click();
+    await see("€8,000 sent before. Send €1 more.");
+    await see("€12,000.50 sent before. Ask for €1 back.");
   },
 
   /** An export, and the picker of an import, wait for changes still being saved. */

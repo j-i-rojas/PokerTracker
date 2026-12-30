@@ -67,10 +67,12 @@ impl AppData {
     }
 
     fn has_history(&self, id: Id) -> bool {
-        let in_cash_game = self
-            .cash_games
-            .iter()
-            .any(|game| game.bank == id || game.seats.iter().any(|seat| seat.player == id));
+        let in_cash_game = self.cash_games.iter().any(|game| {
+            let mut handovers = game.handovers.iter();
+            game.bank == id
+                || game.seats.iter().any(|seat| seat.player == id)
+                || handovers.any(|handover| handover.from == id || handover.to == id)
+        });
         let in_elimination = self.eliminations.iter().any(|event| {
             event.bank == id
                 || event.entrants.iter().any(|entrant| entrant.player == id)

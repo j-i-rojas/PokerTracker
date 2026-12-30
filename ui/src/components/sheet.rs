@@ -166,7 +166,7 @@ pub fn Sheet<V: IntoView + 'static>(
 
 /// How long `Confirm` ignores its button: less than it takes to read the
 /// question.
-const CONFIRM_DELAY: Duration = Duration::from_millis(500);
+pub const CONFIRM_DELAY: Duration = Duration::from_millis(500);
 
 /// Asks before something that cannot be undone. `children` say what will
 /// happen, and `on_confirm` does it with `sheet.save(...)`.

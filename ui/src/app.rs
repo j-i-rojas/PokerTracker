@@ -16,9 +16,10 @@ use crate::{
     },
     screen_lock,
     screens::{
-        CashGame, CashSetup, CashTourney, ConfirmRestore, CountEveryone, CountPlayer, EditCashGame,
-        EditElimination, Elimination, EliminationResults, Games, ImportPreview, LeaveOldData,
-        NewElimination, Player, Players, Settings, SettingsEdits, Tourneys,
+        CashGame, CashOut, CashSetup, CashTourney, ConfirmRestore, CountEveryone, CountPlayer,
+        EditCashGame, EditElimination, Elimination, EliminationResults, Games, HandOver,
+        ImportPreview, LeaveOldData, NewElimination, Player, Players, Settings, SettingsEdits,
+        Tourneys,
     },
     state::AppState,
     text,
@@ -117,6 +118,8 @@ fn Ready() -> impl IntoView {
                     <Route path=path!("/cash/:id/edit") view=EditCashGame />
                     <Route path=path!("/cash/:id/count") view=CountEveryone />
                     <Route path=path!("/cash/:id/count/:player") view=CountPlayer />
+                    <Route path=path!("/cash/:id/cash-out/:player") view=CashOut />
+                    <Route path=path!("/cash/:id/hand-over") view=HandOver />
                     // The same screen: what it shows depends on whether it is closed.
                     <Route path=path!("/cash/:id/payouts") view=CashGame />
                     <Route path=path!("/elimination/new") view=NewElimination />

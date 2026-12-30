@@ -187,6 +187,13 @@ small {
 .screen > main > * {
   flex: none;
 }
+/* The same with more above the buttons, also in large text. Below that height the
+   actions cover nothing. */
+@media (min-height: 601px) {
+  .screen > main.tall-actions {
+    scroll-padding-bottom: 400px;
+  }
+}
 .sub {
   font-weight: 600;
   margin-top: 5px;
@@ -266,7 +273,7 @@ hr {
 .actions > .status {
   font-weight: 600;
 }
-.actions > .status:empty {
+.actions > :is(.status, div):empty {
   display: none;
 }
 .actions > .buttons {
@@ -424,6 +431,34 @@ a.card > .leader {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* A player and their payment, as one item of a list. */
+.entry {
+  border-bottom: 3px solid var(--line);
+}
+.entry:last-child {
+  border-bottom: 0;
+}
+.entry > .row {
+  border-bottom: 0;
+}
+.entry > .undo {
+  padding: 0 14px 12px 50px;
+}
+.entry > .undo.no-tick {
+  padding-left: 14px;
+}
+.fields.below {
+  margin-top: 12px;
+  padding-right: 4px;
+}
+/* A sum, with what comes of it last. */
+.figures > .row.yellow b {
+  font-size: 20px;
+}
+/* Stays in view with the buttons, so it takes less room. */
+.actions .figures > .row.yellow b {
+  font-size: 17px;
 }
 .place {
   flex: none;
