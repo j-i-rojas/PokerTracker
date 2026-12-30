@@ -41,7 +41,10 @@ pub enum RuleError {
         over: Cents,
     },
     /// Without this buy-in, more chips would have left the table than came in.
-    LeftWithOthers,
+    MoreLeftThanCameIn {
+        /// Undoing cash-outs of other players makes enough room.
+        others: bool,
+    },
     /// The player left, or bought in again, after what would change.
     LeftSince,
     /// The latest handover of the bank came from this, or the bank would change
@@ -51,8 +54,14 @@ pub enum RuleError {
         /// The game has to be reopened to undo it.
         closed: bool,
     },
-    /// The player was marked as paid after what would change.
-    PaidSince,
+    /// The bank that handed over left, or bought in again, after that.
+    OldBankLeftSince {
+        from: Id,
+    },
+    /// The bank that handed over was marked as paid after that.
+    PaidSince {
+        from: Id,
+    },
     /// The bank that would leave isn't the bank, maybe since another handover.
     NotTheBank,
     /// The new bank is the bank already.

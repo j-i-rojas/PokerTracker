@@ -225,7 +225,8 @@ fn a_buy_in_stays_if_more_would_have_left_than_came_in() {
     let mut t = friday();
     t.cash_out("Caro", [0, 0, 5, 8]).unwrap(); // $45,000 of $50,000
     let betos = t.seat("Beto").buy_ins[1].id;
-    assert_eq!(t.delete_buy_in(betos), Err(RuleError::LeftWithOthers));
+    let more = Err(RuleError::MoreLeftThanCameIn { others: true });
+    assert_eq!(t.delete_buy_in(betos), more);
 
     // With exactly that much left it can go.
     t.buy_in("Dani", 500_000).unwrap();
@@ -243,7 +244,8 @@ fn a_wrong_cash_out_from_before_a_return_can_be_put_right() {
     t.count("Caro", [0, 0, 2, 0]);
     assert_eq!(t.undo_cash_out(wrong), Err(RuleError::LeftSince));
     t.set_count("Caro", None).unwrap();
-    assert_eq!(t.delete_buy_in(again), Err(RuleError::LeftWithOthers));
+    let more = Err(RuleError::MoreLeftThanCameIn { others: true });
+    assert_eq!(t.delete_buy_in(again), more);
     t.undo_cash_out(betos).unwrap();
     t.delete_buy_in(again).unwrap();
     t.undo_cash_out(wrong).unwrap();
@@ -257,6 +259,28 @@ fn a_wrong_cash_out_from_before_a_return_can_be_put_right() {
     t.close().unwrap();
 }
 
+/// The app then doesn't tell the host to undo the cash-outs of others.
+#[test]
+fn a_buy_in_that_stays_because_of_their_own_cash_out_needs_another() {
+    for others_leave in [false, true] {
+        let mut t = friday(); // $50,000 in
+        let wrong = t.cash_out("Beto", [2, 0, 0, 8]).unwrap(); // $40,200
+        let again = t.buy_in("Beto", 700_000).unwrap();
+        if others_leave {
+            // Without this $100 it is still too much.
+            t.cash_out("Caro", [1, 0, 0, 0]).unwrap();
+        }
+        let danis = t.seat("Dani").buy_ins[0].id;
+        t.delete_buy_in(danis).unwrap();
+        let more = Err(RuleError::MoreLeftThanCameIn { others: false });
+        assert_eq!(t.delete_buy_in(again), more);
+
+        t.buy_in("Dani", BUY_IN).unwrap();
+        t.delete_buy_in(again).unwrap();
+        t.undo_cash_out(wrong).unwrap();
+    }
+}
+
 #[test]
 fn undoing_after_a_payment_keeps_what_was_sent() {
     let mut t = friday();
@@ -266,7 +290,7 @@ fn undoing_after_a_payment_keeps_what_was_sent() {
     assert_eq!(t.seat("Caro").sent, [2_600_000]);
     let row = t.left("Caro");
     assert_eq!((row.amount, row.sent), (0, 2_600_000));
-    assert_eq!(row.correction, Some(Correction::GetBack(2_600_000)));
+    assert_eq!(row.correction, Some(Correction::WhenCounted));
 
     // Counted again, and it was $1,000 less.
     t.cash_out("Caro", [0, 0, 0, 5]).unwrap();
@@ -314,8 +338,7 @@ fn a_payment_settled_by_mistake_after_an_undo_comes_back() {
         t.unmark("Caro", 2).unwrap();
         assert_eq!(t.seat("Caro").sent, [2_600_000]);
     }
-    let back = Some(Correction::GetBack(2_600_000));
-    assert_eq!(t.left("Caro").correction, back);
+    assert_eq!(t.left("Caro").correction, Some(Correction::WhenCounted));
     t.cash_out("Caro", CAROS).unwrap();
     assert!(t.left("Caro").paid, "not to be paid again");
 }
@@ -444,6 +467,56 @@ fn a_reopened_game_asks_nobody_for_the_money_of_their_chips() {
     assert_eq!(t.left("Caro").correction, None);
     t.count("Caro", [0, 0, 0, 5]);
     let back = Some(Correction::GetBack(100_000));
+    assert_eq!(t.left("Caro").correction, back);
+}
+
+/// For a rebuy that was forgotten, say. Nobody knows yet what they should have.
+#[test]
+fn a_reopened_game_asks_for_money_only_once_it_is_counted() {
+    let mut t = reopened(); // Caro was sent $26,000
+    let holds = bank_holds(t.game());
+    let before = t.left("Caro");
+    t.set_count("Caro", None).unwrap();
+    let row = t.left("Caro");
+    assert_eq!(row.correction, Some(Correction::WhenCounted));
+    assert_eq!((row.sent, row.marks), (before.sent, before.marks));
+    assert!(row.can_undo && !row.paid);
+    assert_eq!(bank_holds(t.game()), holds);
+    t.buy_in("Caro", BUY_IN).unwrap();
+    assert_eq!(t.left("Caro").correction, Some(Correction::WhenCounted));
+    assert_eq!(bank_holds(t.game()), holds + BUY_IN);
+
+    let mut undone = t.clone();
+    undone.unmark("Caro", 1).unwrap();
+    assert!(undone.seat("Caro").sent.is_empty());
+
+    // Counted or gone, the right sum is asked for.
+    let back = Some(Correction::GetBack(100_000));
+    let mut counted = t.clone();
+    counted.count("Caro", [0, 0, 0, 5]);
+    assert_eq!(counted.left("Caro").correction, back);
+    t.cash_out("Caro", [0, 0, 0, 5]).unwrap();
+    assert_eq!(t.left("Caro").correction, back);
+
+    // Who came back after being paid too much waits too.
+    t.buy_in("Caro", BUY_IN).unwrap();
+    let row = t.left("Caro");
+    assert_eq!((row.amount, row.sent), (2_500_000, 2_600_000));
+    assert_eq!(row.correction, Some(Correction::WhenCounted));
+    // The bank has no count to wait for.
+    t.set_bank("Caro");
+    let all = Some(Correction::ReturnToBank(2_600_000));
+    assert_eq!(t.left("Caro").correction, all);
+}
+
+/// Without buy-ins there is nothing to count.
+#[test]
+fn money_sent_to_someone_without_buy_ins_is_asked_back_at_once() {
+    let mut t = reopened();
+    t.set_count("Caro", None).unwrap();
+    let buy_in = t.seat("Caro").buy_ins[0].id;
+    t.delete_buy_in(buy_in).unwrap();
+    let back = Some(Correction::GetBack(2_600_000));
     assert_eq!(t.left("Caro").correction, back);
 }
 

@@ -1937,7 +1937,7 @@ fn generated_actions_never_leave_invalid_data() {
     // Closed, then reopened, games and events.
     assert!(closed_games >= 100 && accepted[16] >= 50 && accepted[34] >= 20);
     assert_eq!(stages.len(), 3);
-    assert_eq!(corrections.len(), 3, "every kind of correction came up");
+    assert_eq!(corrections.len(), 4, "every kind of correction came up");
     assert!(refused >= 10_000);
 }
 

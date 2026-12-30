@@ -180,7 +180,7 @@ pub fn Sends(from: Signal<String>, to: Signal<String>, amount: Cents) -> impl In
 pub fn CannotLeave(error: RuleError) -> impl IntoView {
     let state = expect_context::<AppState>();
     let message = move || match &error {
-        RuleError::BadCount => text::WHOLE_NUMBERS.into(),
+        RuleError::BadCount => text::COUNT_UNREADABLE.into(),
         error => text::rule_message(error, &state.currency()),
     };
     view! {

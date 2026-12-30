@@ -66,6 +66,9 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
     // The amount that the host said was sent, the last time.
     let tried = RwSignal::new(None::<Cents>);
 
+    // What `NoChips` asks about: with the amount that was in view before it opened.
+    let asked = StoredValue::new(None::<Action>);
+
     let name = Signal::derive(move || state.player_name(from));
     let new_name = Signal::derive(move || match new_bank.get() {
         Some(id) => state.player_name(id),
@@ -118,19 +121,23 @@ fn Transfer(game: Memo<CashGame>) -> impl IntoView {
     };
     let send = move |_| match read() {
         // Maybe nobody counted yet.
-        Some(Ok((_, true))) => open.set(Some(Open::NoChips)),
+        Some(Ok((action, true))) => {
+            asked.set_value(Some(action));
+            open.set(Some(Open::NoChips));
+        }
         Some(Ok((action, false))) => screen.save_then(action, || go_back(1)),
         Some(Err(error)) => state.refuse(error),
         // The button is off.
         None => {}
     };
-    let send_empty = move |sheet: SheetHandle| match read() {
-        Some(Ok((action, _))) => sheet.save_then(action, || go_back(1)),
-        Some(Err(error)) => sheet.refuse(error),
-        None => {}
-    };
-
     let close = move |()| open.set(None);
+    // If the amount changed under the sheet, the screen shows it.
+    let send_empty = move |_: SheetHandle| {
+        close(());
+        if let Some(action) = asked.get_value() {
+            screen.save_then(action, || go_back(1));
+        }
+    };
     let sheet = move || {
         Some(match open.get()? {
             Open::NewPlayer => {

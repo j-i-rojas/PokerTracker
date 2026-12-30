@@ -289,7 +289,9 @@ fn a_bank_that_sent_too_much_is_short() {
     // Exactly nothing to transfer is fine.
     t.hand_over("Beto", Some([0, 0, 0, 2])).unwrap();
     assert_eq!(t.game().handovers[0].amount, 0);
-    // Beto may still ask Caro for it.
+    // Beto may still ask Caro for it, once it is known how much.
+    assert_eq!(t.left("Caro").correction, Some(Correction::WhenCounted));
+    t.count("Caro", [0; 4]);
     let back = Some(Correction::GetBack(4_000_000));
     assert_eq!(t.left("Caro").correction, back);
 }
@@ -470,7 +472,7 @@ fn only_the_latest_handover_is_undone() {
 fn a_handover_stays_once_the_old_bank_did_something() {
     let mut t = friday();
     let id = t.hand_over("Beto", Some(TWELVE)).unwrap();
-    let left = Err(RuleError::LeftSince);
+    let left = Err(RuleError::OldBankLeftSince { from: ANA });
     let rebuy = t.buy_in("Ana", BUY_IN).unwrap();
     assert_eq!(t.undo_handover(id), left);
     let cash_out = t.cash_out("Ana", [0, 0, 0, 1]).unwrap();
@@ -478,7 +480,7 @@ fn a_handover_stays_once_the_old_bank_did_something() {
     t.undo_cash_out(cash_out).unwrap();
     t.delete_buy_in(rebuy).unwrap();
     // Only the payment is left to undo.
-    assert_eq!(t.undo_handover(id), Err(RuleError::PaidSince));
+    assert_eq!(t.undo_handover(id), Err(RuleError::PaidSince { from: ANA }));
     t.pay("Ana", false).unwrap();
     t.undo_handover(id).unwrap();
 
@@ -489,6 +491,7 @@ fn a_handover_stays_once_the_old_bank_did_something() {
     let player = t.id("Eva");
     t.apply(Action::AddSeat { game: GAME, player }).unwrap();
     t.buy_in("Eva", BUY_IN).unwrap();
+    let left = Err(RuleError::OldBankLeftSince { from: player });
     assert_eq!(t.undo_handover(id), left);
 }
 

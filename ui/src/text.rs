@@ -216,14 +216,16 @@ pub fn left_at(time: &str, value: &str) -> String {
     format!("Left at {time} with {value}.")
 }
 
-/// For someone who came back: `buy_ins` is how many times they bought in since.
-pub fn undo_after_return(buy_ins: usize, counted: bool) -> String {
+/// For someone who came back: `buy_ins` is how many times they bought in since, and
+/// `several` if they left more than once.
+pub fn undo_after_return(buy_ins: usize, counted: bool, several: bool) -> String {
+    let which = if several { "the last" } else { "that" };
     let clear = if counted { "clear the count and " } else { "" };
     let last = match buy_ins {
         1 => "buy-in".into(),
         _ => format!("{buy_ins} buy-ins"),
     };
-    format!("To undo that cash-out, {clear}delete the last {last} first.")
+    format!("To undo {which} cash-out, {clear}delete the last {last} first.")
 }
 
 pub fn undo_cash_out(name: &str) -> String {
@@ -311,6 +313,15 @@ pub fn before_handover(from: &str, closed: bool) -> String {
         "Undo that transfer first."
     };
     format!("This was recorded before {from} handed over the bank. {first}")
+}
+
+/// Why a transfer can't be undone. `from` is the bank that left in it.
+pub fn old_bank_left_since(from: &str) -> String {
+    format!("{from} left or bought in again after that. Undo that first.")
+}
+
+pub fn old_bank_paid_since(from: &str) -> String {
+    format!("{from} was marked as paid after that. Undo that payment first.")
 }
 
 pub fn already_counted(name: &str) -> String {
@@ -456,6 +467,7 @@ pub const REOPEN_HELP: &str = "It leaves the results until you close it again. T
                                the money you marked as sent. If a payout is different after that, \
                                it says how much more to send, or how much to ask back.";
 pub const KEPT: &str = "Kept";
+pub const WHEN_COUNTED: &str = "Settled once their chips are counted.";
 pub const UNDO_CAME_BACK: &str = "Undo: money came back";
 
 pub fn pays_out(bank: &str) -> String {
@@ -523,6 +535,7 @@ pub fn payment_note(row: &Payout, currency: &str) -> Option<String> {
         Some(Correction::ReturnToBank(_)) => notes.push(format!(
             "{before} This player is the bank now, so it goes back to the bank's money."
         )),
+        Some(Correction::WhenCounted) => notes.push(WHEN_COUNTED.into()),
         None if row.kept > 0 && row.sent > row.kept => {
             notes.push(format!("{} of it kept as the bank.", money(row.kept)));
         }
@@ -537,25 +550,35 @@ pub fn payment(row: &Payout, name: &str, bank: &str) -> (String, Cents) {
         Some(Correction::SendMore(more)) => (sends(bank, name), more),
         Some(Correction::GetBack(less)) => (sends(name, bank), less),
         Some(Correction::ReturnToBank(all)) => (format!("{name} puts back in the bank"), all),
+        Some(Correction::WhenCounted) => (sent_to(name), row.sent),
         None if !row.paid => (sends(bank, name), row.amount),
         None if row.sent == 0 => (nothing_to_send(name), 0),
-        None => (format!("Sent to {name}"), row.sent),
+        None => (sent_to(name), row.sent),
     }
 }
 
-/// Takes back the latest mark, of `sent` in all.
-pub fn undo_sent(sent: Cents, currency: &str) -> String {
-    if sent == 0 {
+fn sent_to(name: &str) -> String {
+    format!("Sent to {name}")
+}
+
+/// Whether the latest mark says that money came back, all of it or a part.
+fn came_back(row: &Payout) -> bool {
+    row.earlier.last().is_some_and(|before| *before > row.sent)
+}
+
+/// Takes back the latest mark.
+pub fn undo_sent(row: &Payout, currency: &str) -> String {
+    if came_back(row) {
         return UNDO_CAME_BACK.into();
     }
-    format!("Undo {} sent", format_money(sent, currency))
+    format!("Undo {} sent", format_money(row.sent, currency))
 }
 
-pub fn undo_sent_title(sent: Cents, name: &str, currency: &str) -> String {
-    if sent == 0 {
+pub fn undo_sent_title(row: &Payout, name: &str, currency: &str) -> String {
+    if came_back(row) {
         return format!("Undo that {name}'s money came back?");
     }
-    format!("Undo {} sent to {name}?", format_money(sent, currency))
+    format!("Undo {} sent to {name}?", format_money(row.sent, currency))
 }
 
 /// `before` is what counts as sent then.
@@ -1179,17 +1202,21 @@ pub fn rule_message(error: &RuleError, currency: &str) -> String {
             "That is {} more than the chips on the table. Count again, or check the buy-ins.",
             money(*over)
         ),
-        RuleError::LeftWithOthers => {
-            "Others left with chips from this money. Undo one of their cash-outs first.".into()
+        RuleError::MoreLeftThanCameIn { others: true } => {
+            "More would have left the table than came in. Undo another player's cash-out, or add \
+             the missing buy-in first."
+                .into()
+        }
+        RuleError::MoreLeftThanCameIn { others: false } => {
+            "More would have left the table than came in. Add the missing buy-in first.".into()
         }
         RuleError::LeftSince => {
             "This player left or bought in again after that. Undo that first.".into()
         }
-        // `AppState::error_message` names them.
+        // `AppState::error_message` names the bank in these three.
         RuleError::BeforeHandover { closed, .. } => before_handover("the last bank", *closed),
-        RuleError::PaidSince => {
-            "This player was marked as paid after that. Undo that payment first.".into()
-        }
+        RuleError::OldBankLeftSince { .. } => old_bank_left_since("The old bank"),
+        RuleError::PaidSince { .. } => old_bank_paid_since("The old bank"),
         RuleError::NotTheBank => {
             "The bank has changed in the meantime. Check who it is and try again.".into()
         }
@@ -1311,6 +1338,11 @@ mod tests {
             "$8,000 was sent before, and part of it came back. Now $6,000 counts as sent. Send \
              $1,000 more."
         );
+        let waits = row(0, &[1_500_000], Some(Correction::WhenCounted));
+        assert_eq!(
+            note(&waits).unwrap(),
+            "Settled once their chips are counted."
+        );
         assert_eq!(note(&row(100, &[], None)), None);
         assert_eq!(note(&row(100, &[100], None)), None);
         // Sent more the second time: nothing came back.
@@ -1329,18 +1361,68 @@ mod tests {
         assert_eq!(line(&less), ("Caro sends Ana".into(), 100_000));
         assert_eq!(line(&back), ("Ana sends Caro".into(), 2_600_000));
         assert_eq!(line(&part), ("Sent to Caro".into(), 2_500_000));
+        assert_eq!(line(&waits), ("Sent to Caro".into(), 1_500_000));
     }
 
     #[test]
     fn someone_who_returned_has_to_undo_that_first() {
         assert_eq!(
-            undo_after_return(1, false),
+            undo_after_return(1, false, false),
             "To undo that cash-out, delete the last buy-in first."
         );
         assert_eq!(
-            undo_after_return(2, true),
+            undo_after_return(2, true, false),
             "To undo that cash-out, clear the count and delete the last 2 buy-ins first."
         );
+        // Below more than one, "that" could be any of them.
+        assert_eq!(
+            undo_after_return(1, false, true),
+            "To undo the last cash-out, delete the last buy-in first."
+        );
+    }
+
+    #[test]
+    fn a_transfer_that_stays_says_who_did_something() {
+        assert_eq!(
+            old_bank_left_since("Ana"),
+            "Ana left or bought in again after that. Undo that first."
+        );
+        assert_eq!(
+            old_bank_paid_since("Ana"),
+            "Ana was marked as paid after that. Undo that payment first."
+        );
+    }
+
+    #[test]
+    fn a_buy_in_that_stays_names_only_ways_out_that_exist() {
+        let says = |others| rule_message(&RuleError::MoreLeftThanCameIn { others }, "$");
+        assert_eq!(
+            says(true),
+            "More would have left the table than came in. Undo another player's cash-out, or add \
+             the missing buy-in first."
+        );
+        assert_eq!(
+            says(false),
+            "More would have left the table than came in. Add the missing buy-in first."
+        );
+    }
+
+    #[test]
+    fn undoing_a_mark_says_if_it_was_money_that_came_back() {
+        let texts = |sent: &[Cents]| {
+            let row = row(0, sent, None);
+            (undo_sent(&row, "$"), undo_sent_title(&row, "Caro", "$"))
+        };
+        for back in [&[1_200_000, 600_000][..], &[1_200_000, 0]] {
+            let (button, title) = texts(back);
+            assert_eq!(button, "Undo: money came back");
+            assert_eq!(title, "Undo that Caro's money came back?");
+        }
+        for sent in [&[1_200_000][..], &[600_000, 1_200_000]] {
+            let (button, title) = texts(sent);
+            assert_eq!(button, "Undo $12,000 sent");
+            assert_eq!(title, "Undo $12,000 sent to Caro?");
+        }
     }
 
     #[test]

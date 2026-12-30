@@ -334,10 +334,10 @@ impl AppData {
         if let Ok(seat) = seat_mut(game, last.from) {
             let now = mark(seat);
             if (now.buy_ins, now.cash_outs) != (then.buy_ins, then.cash_outs) {
-                return Err(RuleError::LeftSince);
+                return Err(RuleError::OldBankLeftSince { from: last.from });
             }
             if now.sent != then.sent {
-                return Err(RuleError::PaidSince);
+                return Err(RuleError::PaidSince { from: last.from });
             }
         }
         if current != Some(returns) {

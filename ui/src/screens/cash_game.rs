@@ -508,7 +508,8 @@ fn PlayerSheet(game: Memo<Game>, player: Id, open: RwSignal<Option<Open>>) -> im
             {cash_outs}
             {returned
                 .then(|| {
-                    view! { <p class="help">{text::undo_after_return(since, counted)}</p> }
+                    let help = text::undo_after_return(since, counted, has_earlier);
+                    view! { <p class="help">{help}</p> }
                 })}
             {buttons(sheet)}
         </Sheet>

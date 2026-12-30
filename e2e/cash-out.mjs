@@ -337,7 +337,9 @@ const cases = {
     await button("Cash out").click();
     await alert("That is $1,000 more than the chips on the table.");
     await field("Black chips").fill("x");
-    await see("Whole numbers only");
+    // In the place of the figures, and not only under the field.
+    const card = page.locator(".card.pink");
+    await card.getByText("Whole number, 100,000 at most", { exact: true }).waitFor();
     await button("Cash out").click();
     await alert("Type whole numbers of chips");
     await field("Black chips").fill("4");
@@ -556,7 +558,7 @@ const cases = {
     await noSheet();
     await button("Undo the transfer from Ana to Beto").click();
     await inSheet("Undo").click();
-    await seeIn("This player left or bought in again after that. Undo that first.");
+    await seeIn("Ana left or bought in again after that. Undo that first.");
     await inSheet("Cancel").click();
     await noSheet();
     assert.deepEqual((await game()).handovers, before.cash_games[0].handovers);
@@ -691,7 +693,9 @@ const cases = {
       await inSheet("Delete buy-in").click();
     };
     await deleteTheLast();
-    await seeIn("Others left with chips from this money. Undo one of their cash-outs first.");
+    await seeIn(
+      "More would have left the table than came in. Undo another player's cash-out, or add the missing buy-in first.",
+    );
     await inSheet("Cancel").click();
     await noSheet();
     await openPlayer("Beto");
@@ -716,6 +720,48 @@ const cases = {
     await page.reload();
     await button("Count chips").click();
     await see("All $60,000 match");
+    await button("Close game").click();
+    await heading("Ana pays out");
+  },
+
+  /** Nobody else left, so the way out is the buy-in that was deleted. */
+  async wrongCashOutWithoutABuyIn() {
+    const id = await startGame();
+    // $40,200 instead of $10,200.
+    await leaveAtOnce(id, "Beto", [2, 0, 0, 8]);
+    await buyIn(id, "Beto", 700_000);
+    const [danis] = (await seat("Dani")).buy_ins;
+    await send({ DeleteBuyIn: { game: id, buy_in: danis.id } });
+    await page.reload();
+    const deleteTheLast = async () => {
+      await openPlayer("Beto");
+      await seeIn("To undo that cash-out, delete the last buy-in first.");
+      await sheet().getByRole("button", { name: /^Delete \$7,000/ }).click();
+      await inSheet("Delete buy-in").click();
+    };
+    await deleteTheLast();
+    await seeIn("More would have left the table than came in. Add the missing buy-in first.");
+    await inSheet("Cancel").click();
+    await noSheet();
+    assert.equal((await seat("Beto")).buy_ins.length, 3);
+
+    // As it says.
+    await button("Add money for Dani").click();
+    await inSheet("Add $10,000").click();
+    await noSheet();
+    await deleteTheLast();
+    await noSheet();
+    await openPlayer("Beto");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
+    await cashOut("Beto", { White: 2, Black: 2 });
+    await setCount(id, "Ana", [0, 0, 2, 2]);
+    await setCount(id, "Caro", [0, 0, 1, 5]);
+    await setCount(id, "Dani", [3, 1, 1, 0]);
+    await page.reload();
+    await button("Count chips").click();
+    await see("All $50,000 match");
     await button("Close game").click();
     await heading("Ana pays out");
   },
@@ -842,7 +888,8 @@ const cases = {
     await send({ MarkPayoutPaid: { game: id, player: ids.Dani } });
     await page.reload();
     await see("−$4,000");
-    await see("$26,000 sent before. Ask for $26,000 back.");
+    // Caro has chips again, so nobody knows yet what has to come back.
+    await see("Settled once their chips are counted.");
     await button("Undo the transfer from Ana to Beto").click();
     await seeIn("Beto paid more than they got, so Ana has to send them the rest.");
     assert.equal(words(await sheet().locator(".figures").innerText()), "Ana sends Beto $4,000");
@@ -862,8 +909,17 @@ const cases = {
     await seeIn("The $26,000 marked as sent stays marked.");
     await inSheet("Undo cash-out").click();
     await noSheet();
+    await see("Settled once their chips are counted.");
+    await missing(page.getByText(/Ask for/));
+    // They leave with nothing, so all of it has to come back.
+    await leaveAtOnce(id, "Caro", [0, 0, 0, 0]);
+    await page.reload();
     await tick("Caro sends Ana $26,000 sent before. Ask for $26,000 back. $26,000").click();
     await see("$26,000 was sent before and came back.");
+    await openPlayer("Caro");
+    await inSheet("Undo cash-out").click();
+    await inSheet("Undo cash-out").click();
+    await noSheet();
     await cashOut("Caro", CAROS);
     await tick("Ana sends Caro $26,000 was sent before and came back. $26,000").waitFor();
     // It never came back.
@@ -926,6 +982,95 @@ const cases = {
     await button("Close game").click();
     await see("$5,000 sent before. Send $10,000 more.");
     await missing(page.getByRole("checkbox", { name: /^Beto/, checked: true }));
+  },
+
+  /** A rebuy was forgotten. What Dani was sent isn't asked back before they are counted. */
+  async rebuyInAReopenedGame() {
+    const id = await startGame();
+    await setCount(id, "Ana", [0, 0, 2, 2]);
+    await setCount(id, "Beto", [0, 0, 0, 0]);
+    await setCount(id, "Caro", [0, 0, 3, 4]);
+    await setCount(id, "Dani", [0, 0, 0, 3]);
+    await send({ CloseCashGame: { game: id } });
+    await send({ MarkPayoutPaid: { game: id, player: ids.Dani } });
+    await send({ ReopenCashGame: { game: id } });
+    await page.reload();
+    await tick("Sent to Dani $15,000").waitFor();
+    await see("$35,000");
+
+    // No money can be added before the count is cleared.
+    await button("Add money for Dani").click();
+    await inSheet("Clear count").click();
+    await sheet().getByRole("heading", { name: "Dani adds money" }).waitFor();
+    const says =
+      "Sent to Dani Settled once their chips are counted. $15,000 Undo $15,000 sent";
+    const waits = async (putIn) => {
+      await see("Settled once their chips are counted.");
+      assert.equal(await entry("Dani"), `Dani ${putIn} ${says}`);
+      await missing(page.getByText(/Ask for/));
+      await missing(page.locator("main").getByRole("checkbox"), "nothing to tick yet");
+    };
+    await inSheet("Close").click();
+    await noSheet();
+    await waits("$10,000 in");
+    await see("$35,000");
+    await button("Add money for Dani").click();
+    await inSheet("Add $10,000").click();
+    await noSheet();
+    await see("$45,000");
+    await waits("$20,000 in, 1 rebuy");
+    assert.deepEqual((await seat("Dani")).sent, [1_500_000]);
+
+    // It can be undone as before.
+    await button("Undo $15,000 sent").click();
+    await heading("Undo $15,000 sent to Dani?");
+    await seeIn("Then nothing counts as sent to Dani.");
+    await inSheet("Cancel").click();
+    await noSheet();
+
+    // Counted, the right sum is asked for.
+    await setCount(id, "Dani", [0, 0, 4, 2]);
+    await page.reload();
+    await tick("Dani sends Ana $15,000 sent before. Ask for $1,000 back. $1,000").waitFor();
+    await setCount(id, "Dani", [0, 0, 0, 5]);
+    await page.reload();
+    await tick("Sent to Dani $15,000").waitFor();
+    await button("Count chips").click();
+    await button("Close game").click();
+    await heading("Ana pays out");
+    await see("$15,000 sent before. Send $10,000 more.");
+  },
+
+  /** The amount changes while the question about no chips covers it. */
+  async changedWhileAsking() {
+    const id = await startGame();
+    await leaveAtOnce(id, "Caro", [0, 0, 1, 5]);
+    await page.reload();
+    await tick("Ana sends Caro $26,000").waitFor();
+    await changeSaves(page, { delay: 6_000 });
+    await tick("Ana sends Caro $26,000").click();
+    await goToHandOver("Ana");
+    await chooseBank("Beto");
+    await figures(["Bank holds $50,000", "Ana keeps $0", "Ana sends Beto $50,000"]);
+    await button("Money sent").click();
+    await heading("Does Ana leave with no chips?");
+    // Behind the sheet.
+    const sum = page.locator("main .actions .figures");
+    await sum.getByText("$24,000", { exact: true }).waitFor();
+    await changeSaves(page, {});
+    await inSheet("Money sent").click();
+    await noSheet();
+    await alert("The amount has changed in the meantime.");
+    await see("It was $50,000 when you tapped Money sent.");
+    await figures(["Bank holds $24,000", "Ana keeps $0", "Ana sends Beto $24,000"]);
+    assert.deepEqual((await game()).handovers, []);
+    await button("Money sent").click();
+    await heading("Does Ana leave with no chips?");
+    await inSheet("Money sent").click();
+    await heading("Friday night");
+    await see("Beto is the bank");
+    const { handovers } = await game();
+    assert.deepEqual([handovers.length, handovers[0].amount], [1, 2_400_000]);
   },
 
   /** Twelve players with the longest names and large sums, on a small screen too. */

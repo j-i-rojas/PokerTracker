@@ -1135,15 +1135,15 @@ const cases = {
     await see(owes);
 
     // Undoing what is no longer ticked is a button of its own, and asks first.
-    await button("Undo $6,000 sent").click();
-    await heading("Undo $6,000 sent to Caro?");
+    await button("Undo: money came back").click();
+    await heading("Undo that Caro's money came back?");
     await sheet().getByText("Then $12,000 counts as sent to Caro, as before.").waitFor();
     await inSheet("Cancel").click();
     await noSheet();
     const marks = async () =>
       (await load()).eliminations[0].entrants.map((entrant) => entrant.prize_sent.length);
     assert.equal(Math.max(...(await marks())), 2);
-    await doubleTap(page, button("Undo $6,000 sent"));
+    await doubleTap(page, button("Undo: money came back"));
     await page.waitForTimeout(600);
     assert.equal(Math.max(...(await marks())), 2, "a double tap only asks");
     await inSheet("Undo").click();

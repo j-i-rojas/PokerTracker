@@ -1,7 +1,8 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 use poker_core::{
-    Action, CashGame, EventRef, Id, LeaderRow, Payout, PayoutList, Scope, cash_payouts, leaderboard,
+    Action, CashGame, Correction, EventRef, Id, LeaderRow, Payout, PayoutList, Scope, cash_payouts,
+    leaderboard,
 };
 
 use super::{
@@ -164,6 +165,8 @@ fn offers_undo(row: &Payout) -> bool {
 enum Line {
     /// The player kept it as the bank, so there is nothing to tick.
     Kept,
+    /// Nor before the player is counted.
+    Waiting,
     Tick,
 }
 
@@ -195,7 +198,11 @@ pub fn Payment(
         let row = row.read();
         let row = row.as_ref()?;
         let kept = row.paid && row.kept > 0 && row.sent == row.kept;
-        Some(if kept { Line::Kept } else { Line::Tick })
+        Some(match row.correction {
+            Some(Correction::WhenCounted) => Line::Waiting,
+            _ if kept => Line::Kept,
+            _ => Line::Tick,
+        })
     });
     // Who, and how much.
     let says = move || {
@@ -217,9 +224,10 @@ pub fn Payment(
     };
     let undo = move || {
         let row = row.get().filter(offers_undo)?;
-        let label = text::undo_sent(row.sent, &state.currency());
+        let label = text::undo_sent(&row, &state.currency());
         Some(view! {
-            <div class="undo">
+            // Under the text of the row, which has no tick while it waits.
+            <div class="undo" class:no-tick=move || line.get() == Some(Line::Waiting)>
                 <Button
                     kind=ButtonKind::Plain
                     small=true
@@ -247,6 +255,16 @@ pub fn Payment(
                 </Row>
             }
             .into_any(),
+            Line::Waiting => view! {
+                <Row end=amount>
+                    <span>
+                        <b>{move || says().map(|(who, _)| who)}</b>
+                        {note}
+                    </span>
+                </Row>
+                {undo}
+            }
+            .into_any(),
             Line::Tick => view! {
                 <TickRow
                     checked=Signal::derive(move || row.read().as_ref().is_some_and(|row| row.paid))
@@ -271,13 +289,17 @@ pub fn UndoMarkSheet(
     #[prop(into)] on_close: Callback<()>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let name = move || state.player_name(row.player);
-    let sent = row.sent;
+    let player = row.player;
+    let name = move || state.player_name(player);
     let before = row.earlier.last().copied().unwrap_or(0);
+    let title = {
+        let row = row.clone();
+        Signal::derive(move || text::undo_sent_title(&row, &name(), &state.currency()))
+    };
     let undo = move |sheet: SheetHandle| sheet.save(marking.undo.run(row.clone()));
     view! {
         <Confirm
-            title=Signal::derive(move || text::undo_sent_title(sent, &name(), &state.currency()))
+            title
             action=text::UNDO
             on_confirm=undo
             on_close

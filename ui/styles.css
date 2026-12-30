@@ -445,6 +445,9 @@ a.card > .leader {
 .entry > .undo {
   padding: 0 14px 12px 50px;
 }
+.entry > .undo.no-tick {
+  padding-left: 14px;
+}
 .fields.below {
   margin-top: 12px;
   padding-right: 4px;

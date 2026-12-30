@@ -66,7 +66,8 @@ pub struct PayoutList {
     pub to_send: Cents,
     /// What the bank still has to send. It is `to_send - sent + to_get_back`.
     pub still_to_send: Cents,
-    /// What was sent and has to come back to the bank.
+    /// What was sent and has to come back to the bank, as far as is known: in an
+    /// open game also what waits for a count.
     pub to_get_back: Cents,
 }
 
@@ -100,6 +101,8 @@ pub enum Correction {
     GetBack(Cents),
     /// The player is the bank now, so this much goes with the bank's money.
     ReturnToBank(Cents),
+    /// More was sent than they left with, but they have chips that aren't counted.
+    WhenCounted,
 }
 
 impl Payout {
@@ -234,7 +237,8 @@ pub fn cash_payouts(game: &CashGame) -> PayoutList {
 /// came back, and what was sent to anyone else before the game was reopened.
 ///
 /// Counted chips are paid once the game is closed. But if they were paid before a
-/// reopening, that money isn't asked back.
+/// reopening, that money isn't asked back. While they aren't counted, nobody knows
+/// how much of it that is.
 pub fn left_payouts(game: &CashGame) -> PayoutList {
     let mut rows = Vec::new();
     let mut bank_keeps = None;
@@ -246,7 +250,15 @@ pub fn left_payouts(game: &CashGame) -> PayoutList {
         }
         let most = cashed_out.saturating_add(count_value(game, seat));
         let amount = latest(&seat.sent).clamp(cashed_out, most);
-        rows.extend(payout_row(game, seat, amount));
+        let mut row = payout_row(game, seat, amount);
+        if let Some(row) = &mut row
+            && matches!(row.correction, Some(Correction::GetBack(_)))
+            && seat.in_play()
+            && seat.count.is_none()
+        {
+            row.correction = Some(Correction::WhenCounted);
+        }
+        rows.extend(row);
     }
     PayoutList::new(rows, bank_keeps)
 }
@@ -646,7 +658,14 @@ impl AppData {
             return Err(RuleError::AlreadyCounted);
         }
         seat.buy_ins.remove(at);
-        check_left_table(on_table(game)).map_err(|_| RuleError::LeftWithOthers)
+        let on_table = on_table(game);
+        check_left_table(on_table).map_err(|_| {
+            let others = game.seats.iter().filter(|seat| seat.player != player);
+            let left = total(others.map(|seat| cashed_out(game, seat)));
+            RuleError::MoreLeftThanCameIn {
+                others: on_table.saturating_add(left) >= 0,
+            }
+        })
     }
 
     /// Records that `player` leaves. Sending a recorded one again changes nothing.

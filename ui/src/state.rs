@@ -307,6 +307,12 @@ impl AppState {
             CommandError::Rule(RuleError::BeforeHandover { from, closed }) => {
                 text::before_handover(&self.player_name(*from), *closed)
             }
+            CommandError::Rule(RuleError::OldBankLeftSince { from }) => {
+                text::old_bank_left_since(&self.player_name(*from))
+            }
+            CommandError::Rule(RuleError::PaidSince { from }) => {
+                text::old_bank_paid_since(&self.player_name(*from))
+            }
             _ => text::error_message(error, &self.currency()),
         }
     }
