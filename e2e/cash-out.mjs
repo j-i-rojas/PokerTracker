@@ -1024,7 +1024,9 @@ const cases = {
     // It can be undone as before.
     await button("Undo $15,000 sent").click();
     await heading("Undo $15,000 sent to Dani?");
-    await seeIn("Then nothing counts as sent to Dani.");
+    await seeIn(
+      "Only if it was marked by mistake, or the money came back. Then nothing counts as sent to Dani.",
+    );
     await inSheet("Cancel").click();
     await noSheet();
 

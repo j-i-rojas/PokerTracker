@@ -581,15 +581,21 @@ pub fn undo_sent_title(row: &Payout, name: &str, currency: &str) -> String {
     format!("Undo {} sent to {name}?", format_money(row.sent, currency))
 }
 
-/// `before` is what counts as sent then.
-pub fn undo_sent_help(before: Cents, name: &str, currency: &str) -> String {
+pub fn undo_sent_help(row: &Payout, name: &str, currency: &str) -> String {
+    let before = row.earlier.last().copied().unwrap_or(0);
+    // Without a tick for it yet, undoing is how returned money is recorded.
+    let when = if row.correction == Some(Correction::WhenCounted) && !came_back(row) {
+        "Only if it was marked by mistake, or the money came back."
+    } else {
+        "Only if it was marked by mistake."
+    };
     let then = if before == 0 {
         format!("Then nothing counts as sent to {name}.")
     } else {
         let before = format_money(before, currency);
         format!("Then {before} counts as sent to {name}, as before.")
     };
-    format!("Only if it was marked by mistake. {then}")
+    format!("{when} {then}")
 }
 
 /// Money marked as sent to a player of an open game.
@@ -1422,6 +1428,29 @@ mod tests {
             let (button, title) = texts(sent);
             assert_eq!(button, "Undo $12,000 sent");
             assert_eq!(title, "Undo $12,000 sent to Caro?");
+        }
+    }
+
+    #[test]
+    fn undoing_a_mark_says_when_it_is_right() {
+        let help =
+            |sent: &[Cents], correction| undo_sent_help(&row(0, sent, correction), "Caro", "$");
+        let waiting = Some(Correction::WhenCounted);
+        assert_eq!(
+            help(&[2_600_000], waiting),
+            "Only if it was marked by mistake, or the money came back. Then nothing counts as sent \
+             to Caro."
+        );
+        for other in [
+            help(&[2_600_000], None),
+            help(&[2_600_000], Some(Correction::GetBack(2_600_000))),
+            // Here the undo takes back that money came back.
+            help(&[2_600_000, 1_000_000], waiting),
+        ] {
+            assert!(
+                other.starts_with("Only if it was marked by mistake. Then"),
+                "{other}"
+            );
         }
     }
 

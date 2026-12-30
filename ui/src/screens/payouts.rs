@@ -291,7 +291,10 @@ pub fn UndoMarkSheet(
     let state = expect_context::<AppState>();
     let player = row.player;
     let name = move || state.player_name(player);
-    let before = row.earlier.last().copied().unwrap_or(0);
+    let help = {
+        let row = row.clone();
+        move || text::undo_sent_help(&row, &name(), &state.currency())
+    };
     let title = {
         let row = row.clone();
         Signal::derive(move || text::undo_sent_title(&row, &name(), &state.currency()))
@@ -304,7 +307,7 @@ pub fn UndoMarkSheet(
             on_confirm=undo
             on_close
         >
-            {move || text::undo_sent_help(before, &name(), &state.currency())}
+            {help}
         </Confirm>
     }
 }
