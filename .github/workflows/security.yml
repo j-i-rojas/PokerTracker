@@ -1,0 +1,126 @@
+# Audits every pull request, and `main` every week, because vulnerabilities are found
+# in code that hasn't changed. README.md says how to accept a finding.
+name: Security
+
+on:
+  pull_request:
+    branches: [dev, pre-release, main]
+    types: [opened, reopened, synchronize, edited]
+  schedule:
+    # Mondays. GitHub runs it on the default branch, which is `main`.
+    - cron: "23 7 * * 1"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Also stops when something fails before a `|`, unlike the one GitHub picks.
+    shell: bash
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-deny
+        run: >-
+          scripts/ci/download.sh
+          https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+          cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
+      - name: Audit the Rust dependencies
+        run: scripts/ci/dependencies.sh
+      - name: Audit the test dependencies
+        if: ${{ !cancelled() }}
+        run: npm audit
+        working-directory: e2e
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: >-
+          scripts/ci/download.sh
+          https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          gitleaks
+      - name: Look for key files
+        run: |
+          names=$(git -c core.quotePath=false log --full-history --diff-merges=first-parent \
+              --name-only --format= HEAD)
+          files=$(grep -iE '\.(jks|keystore|p12|pfx)"?$' <<<"$names" | sort -u || true)
+          if [[ $files ]]; then
+              echo "These are or were in the repository, and look like keys:" "$files" >&2
+              exit 1
+          fi
+      # Every commit that this one has behind it, and what merges themselves changed.
+      # What it finds is hidden, because anyone can read this log.
+      - run: gitleaks git --no-banner --verbose --redact --log-opts="--full-history --diff-merges=first-parent HEAD"
+
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        run: >-
+          scripts/ci/download.sh
+          https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+          zizmor
+      # The token lets it look up the actions we use, such as whether one has a known
+      # vulnerability.
+      - run: zizmor --strict-collection --min-severity medium .
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write # to report what it finds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # CodeQL reads Rust with a Cargo of its own, older than ours, that refuses the
+      # whole project over this setting. It matters only for releases.
+      - run: sed -i '/^trim-paths = /d' Cargo.toml
+      # None of these languages needs a build.
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: rust, javascript-typescript, actions
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        id: analyze
+      # If CodeQL can't make sense of the Rust code, it finds nothing and still passes.
+      - name: Check that the Rust code was understood
+        run: |
+          jq -e '
+              [.runs[].properties.metricResults[]?] as $metrics
+              | def files($id): [$metrics[] | select(.ruleId == $id) | .value] | add // 0;
+              files("rust/summary/number-of-successfully-extracted-files") as $good
+              | files("rust/summary/number-of-files-extracted-with-errors") as $bad
+              | "\($good) files understood, \($bad) with errors", $good > 0 and $bad == 0
+          ' "$SARIF/rust.sarif"
+        env:
+          SARIF: ${{ steps.analyze.outputs.sarif-output }}

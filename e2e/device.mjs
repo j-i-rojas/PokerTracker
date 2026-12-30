@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { _android } from "playwright-core";
 
-const PACKAGE = "io.pokertracker.mobile";
+/** Which app: stable, or the debug build of PRE if the environment says so. */
+export const PACKAGE = process.env.APP_PACKAGE || "io.pokertracker.mobile";
+/** Its screen, which has the same name in both. */
+export const ACTIVITY = `${PACKAGE}/io.pokertracker.mobile.MainActivity`;
 const AVD = "poker_beta";
 const TIMEOUT = 15_000;
 /** For each step of stopping and opening the app, which have no limit of their
@@ -29,7 +32,8 @@ export async function openApp({ fresh }) {
       throw new Error(`Could not clear the app's data. Is it installed? ${result}`);
     }
   }
-  await inTime("start the app", shell(device, `am start -W -n ${PACKAGE}/.MainActivity`));
+  await inTime("take the app off the network", goOffline(device));
+  await inTime("start the app", shell(device, `am start -W -n ${ACTIVITY}`));
   // By process, because the page of a killed one can still be listed.
   const pid = await inTime("find the app's process", shell(device, `pidof ${PACKAGE}`));
   const socketName = `webview_devtools_remote_${pid}`;
@@ -140,6 +144,18 @@ export async function doubleTap(page, locator, { gap = 120, across = 0.5 } = {})
   await page.mouse.click(...spot);
 }
 
+/**
+ * Keeps the app from the network, so that no test depends on what GitHub has
+ * published. Its page still gets the answers that a script makes up. It lasts
+ * until the emulator restarts or the app is installed again.
+ */
+async function goOffline(device) {
+  await shell(device, "cmd connectivity set-chain3-enabled true");
+  await shell(device, `cmd connectivity set-package-networking-enabled false ${PACKAGE}`);
+  const state = await shell(device, `cmd connectivity get-package-networking-enabled ${PACKAGE}`);
+  if (!state.endsWith(":deny")) throw new Error(`The app is still on the network: ${state}`);
+}
+
 /** Kills the app, as Android or the user might. */
 export async function forceStop(device) {
   await inTime("stop the app", shell(device, `am force-stop ${PACKAGE}`));
@@ -218,7 +234,7 @@ export async function connect() {
       home: () => shell(device, "input keyevent KEYCODE_HOME"),
       back: () => shell(device, "input keyevent KEYCODE_BACK"),
       /** Brings the app back to the front. */
-      app: () => shell(device, `am start -W -n ${PACKAGE}/.MainActivity`),
+      app: () => shell(device, `am start -W -n ${ACTIVITY}`),
       at: ({ x, y }) => shell(device, `input tap ${x} ${y}`),
     },
   };
@@ -261,7 +277,7 @@ export function phone(device) {
     const end = Date.now() + STEP_LIMIT;
     while (Date.now() < end) {
       const top = await shell(device(), "dumpsys activity activities | grep topResumedActivity");
-      if (top.includes(PACKAGE)) return;
+      if (top.includes(`${PACKAGE}/`)) return;
     }
     throw new Error("The app is not in front.");
   };

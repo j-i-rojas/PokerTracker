@@ -6,7 +6,9 @@ set -eu
 cd "$(dirname "$0")"
 key="$HOME/.config/poker-tracker"
 if [ "${TAURI_ENV_DEBUG:-false}" != true ]; then
-    if ! { [ -f "$key/release.jks" ] && [ -f "$key/keystore.properties" ]; }; then
+    # Only `release.sh --unsigned` sets it.
+    if [ "${UNSIGNED_RELEASE:-}" != yes ] &&
+        ! { [ -f "$key/release.jks" ] && [ -f "$key/keystore.properties" ]; }; then
         cat no-signing-key.txt >&2
         exit 1
     fi

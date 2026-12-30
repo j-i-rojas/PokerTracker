@@ -7,7 +7,7 @@ use poker_core::{
 };
 use web_sys::ScrollLogicalPosition;
 
-use super::{import::IMPORT, restore::ConfirmRestore};
+use super::{channel::ThisApp, import::IMPORT, restore::ConfirmRestore};
 use crate::{
     backend, clock,
     components::{
@@ -136,7 +136,7 @@ fn CurrentSettings() -> impl IntoView {
     };
 
     view! {
-        <Screen section=Section::Cash title=text::SETTINGS nav=true>
+        <Screen section=Section::Cash title=text::SETTINGS main_place=true>
             {replaced.map(|by| view! { <Replaced by /> })}
             <ThemeChoice theme=draft.theme />
             <Card pad=true>
@@ -156,6 +156,7 @@ fn CurrentSettings() -> impl IntoView {
                     kept.0.set_value(unsaved.get_untracked().then(|| draft.edits()));
                 }
             />
+            <ThisApp />
             <Actions status>
                 <Button on_click=save>{text::SAVE_SETTINGS}</Button>
             </Actions>

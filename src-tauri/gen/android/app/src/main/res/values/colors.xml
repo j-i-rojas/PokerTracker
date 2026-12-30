@@ -2,4 +2,6 @@
 <resources>
     <!-- The green of cash games in ui/styles.css. -->
     <color name="ic_launcher_background">#19B36B</color>
+    <!-- Purple tells the PRE app apart. -->
+    <color name="ic_launcher_pre_background">#8B3DE8</color>
 </resources>

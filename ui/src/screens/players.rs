@@ -116,7 +116,7 @@ pub fn Players() -> impl IntoView {
     };
 
     view! {
-        <Screen section=Section::Board title=text::PLAYERS subtitle=text::ALL_TIME nav=true>
+        <Screen section=Section::Board title=text::PLAYERS subtitle=text::ALL_TIME main_place=true>
             {list}
             <Actions>
                 <Button on_click=move |_| open.set(Some(Open::Add))>{text::ADD_PLAYER}</Button>

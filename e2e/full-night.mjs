@@ -57,7 +57,7 @@ async function saveCount(name, counts) {
 
 /** The rows of the leaderboard on the screen, whose names and amounts are `rows`. */
 async function seeBoard(rows) {
-  const expected = rows.map((row) => row.replace("$", currency));
+  const expected = rows.map((row) => row.replaceAll("$", currency));
   const read = async () => {
     const rows = await page.locator("main .card").nth(1).locator(".row").allInnerTexts();
     return rows.map((row) => row.replace(/\s+/g, " ").replace(/ Edit$/, "").trim());

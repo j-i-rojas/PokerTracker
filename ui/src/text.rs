@@ -15,6 +15,44 @@ pub const TOURNEYS: &str = "Tourneys";
 pub const PLAYERS: &str = "Players";
 pub const SETTINGS: &str = "Settings";
 
+// Updates, and the two apps
+/// Beside the title of the main screens of that app.
+pub const PRE: &str = "PRE";
+pub const DOWNLOAD: &str = "Download";
+pub const LATER: &str = "Later";
+pub const UPDATE_HELP: &str =
+    "Your browser downloads it; open the file and choose Update. Your data stays.";
+pub const NO_BROWSER: &str = "Your browser couldn't be opened. Try again.";
+pub const THIS_APP: &str = "This app";
+pub const TRY_PRE: &str = "Try the pre-release";
+pub const DOWNLOAD_PRE: &str = "Download PRE";
+pub const PRE_MAY_BREAK: &str = "This version may break.";
+pub const PRE_MAY_BREAK_HELP: &str = "It is where new things are tested, and it can lose what you \
+                                      record in it. It installs as a separate app, Poker Tracker \
+                                      PRE, with its own data. This app and your history stay as \
+                                      they are. Record real nights here. To try it with your \
+                                      games, export here and import there.";
+pub const LOOKING: &str = "Looking for the download…";
+pub const NO_PRE: &str =
+    "There is no pre-release to download right now. Check your connection, or try later.";
+pub const THIS_IS_PRE: &str = "This is the pre-release.";
+pub const THIS_IS_PRE_HELP: &str = "To go back, open Poker Tracker: it still has its own data. You \
+                                    can uninstall this app; that erases only what you recorded \
+                                    here. To take games with you, export here and import there. \
+                                    That replaces everything there, and works only if that \
+                                    version can already read them.";
+pub const DOWNLOAD_STABLE: &str = "Download the stable app";
+pub const NO_STABLE: &str =
+    "There is no stable app to download right now. Check your connection, or try later.";
+
+pub fn version(version: &str) -> String {
+    format!("Version {version}")
+}
+
+pub fn version_available(version: &str) -> String {
+    format!("Version {version} is available.")
+}
+
 // Shared
 pub const ADD: &str = "Add";
 pub const CANCEL: &str = "Cancel";

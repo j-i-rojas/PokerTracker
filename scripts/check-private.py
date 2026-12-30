@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fails if a file has the home folder, the login name or a /home/ path in it.
+On GitHub's machines the login name alone is let through.
 
 Takes files and folders. Looks inside the files that an APK or another zip
 holds, uncompressed, and also at their names.
@@ -13,7 +14,10 @@ import zipfile
 from pathlib import Path
 
 repo = str(Path(__file__).resolve().parent.parent)
-private = {str(Path.home()), repo, getpass.getuser(), "/home/", "/Users/"}
+private = {str(Path.home()), repo, "/home/", "/Users/"}
+# The build machine's login name is `runner`, an ordinary word that code has too.
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    private.add(getpass.getuser())
 # Android's own files may have two bytes for each letter.
 needles = {text: [text.lower().encode(code) for code in ("utf-8", "utf-16-le")] for text in private}
 found = []
