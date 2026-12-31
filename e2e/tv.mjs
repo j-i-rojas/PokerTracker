@@ -27,6 +27,60 @@ const TYPES = {
 const LONG = "Maximiliana Alejandrina von Hohenzollern"; // 40 letters
 assert.equal(LONG.length, 40);
 
+const NAMESPACE = "urn:x-cast:io.pokertracker";
+
+/** Stands in for Google's library, which works only on a TV. */
+const PLAY_CAST = `(${() => {
+  const tv = { phones: [], sent: [], closed: 0, listeners: {}, status: null, options: null };
+  window.playedTv = tv;
+  window.close = () => tv.closed++;
+  const context = {
+    addCustomMessageListener: (namespace, listener) => (tv.listeners[namespace] = listener),
+    addEventListener: (type, listener) => (tv.listeners[type] = listener),
+    getSenders: () => tv.phones.map((id) => ({ id })),
+    sendCustomMessage: (namespace, to, data) => tv.sent.push([to ?? "all", data]),
+    setApplicationState: (status) => (tv.status = status),
+    start: (options) => (tv.options = { ...options }),
+  };
+  window.cast = {
+    framework: {
+      CastReceiverContext: { getInstance: () => context },
+      CastReceiverOptions: class {},
+      system: {
+        EventType: { SENDER_CONNECTED: "connected", SENDER_DISCONNECTED: "disconnected" },
+        MessageType: { JSON: "JSON" },
+      },
+    },
+  };
+}})()`;
+
+/** What happens to the TV that `PLAY_CAST` makes. */
+const playedTv = (page) => ({
+  join: (id) =>
+    page.evaluate((id) => {
+      window.playedTv.phones.push(id);
+      window.playedTv.listeners.connected({ senderId: id });
+    }, id),
+  leave: (id, reason) =>
+    page.evaluate(
+      ([id, reason]) => {
+        window.playedTv.phones = window.playedTv.phones.filter((other) => other !== id);
+        window.playedTv.listeners.disconnected({ senderId: id, reason });
+      },
+      [id, reason],
+    ),
+  message: (id, data) =>
+    page.evaluate(
+      ([namespace, id, data]) => window.playedTv.listeners[namespace]({ senderId: id, data }),
+      [NAMESPACE, id, data],
+    ),
+  /** Since the last time. */
+  sent: () => page.evaluate(() => window.playedTv.sent.splice(0)),
+  status: () => page.evaluate(() => window.playedTv.status),
+  options: () => page.evaluate(() => window.playedTv.options),
+  closed: () => page.evaluate(() => window.playedTv.closed),
+});
+
 const sample = (name) => JSON.parse(readFileSync(`${SAMPLES}${name}.json`, "utf8"));
 
 /** Each case gets `page`, already open, and `say`, which plays the phone. */
@@ -331,6 +385,63 @@ const cases = {
     await fits(page);
   },
 
+  async tellsWhoseCast({ open }) {
+    const { page, tv } = await open({ before: PLAY_CAST });
+    await tv.join("a");
+    assert.deepEqual(await tv.sent(), [["a", { cast: null }]]);
+    await tv.message("a", { ...sample("elimination"), cast: "1234" });
+    assert.deepEqual(await tv.sent(), [["all", { cast: "1234" }]]);
+    assert.equal(await tv.status(), "Poker Tracker 1234");
+    await tv.join("b");
+    assert.deepEqual(await tv.sent(), [["b", { cast: "1234" }]]);
+    await tv.message("b", { ...sample("end"), cast: "5678" });
+    assert.deepEqual(await tv.sent(), [["all", { cast: "5678" }]]);
+    assert.equal(await tv.status(), "Poker Tracker 5678");
+    await tv.message("b", { ...sample("elimination"), cast: "5678" });
+    assert.deepEqual(await tv.sent(), []);
+    // In case the phone wasn't listening yet when it joined.
+    await tv.message("a", { ask: "cast" });
+    assert.deepEqual(await tv.sent(), [["a", { cast: "5678" }]]);
+    await page.getByText("Level 3", { exact: true }).waitFor();
+    assert.deepEqual(await tv.options(), { disableIdleTimeout: true, skipPlayersLoad: true, customNamespaces: { [NAMESPACE]: "JSON" } });
+    await page.context().close();
+  },
+
+  async staysWithoutPhone({ open }) {
+    const { page, tv } = await open({ before: PLAY_CAST });
+    await tv.join("a");
+    await tv.join("b");
+    await tv.message("a", sample("elimination"));
+    await tv.leave("a", "REQUESTED_BY_SENDER");
+    await tv.leave("b", "ERROR");
+    const before = await seconds(page);
+    await page.waitForTimeout(1_500);
+    assert.ok((await seconds(page)) < before);
+    assert.equal(await tv.closed(), 0);
+    await page.context().close();
+  },
+
+  async closesAlone({ open }) {
+    const { page, tv } = await open({ before: PLAY_CAST, clock: true });
+    const hours = (count) => page.clock.fastForward(count * 3_600_000);
+    await tv.join("a");
+    await tv.join("b");
+    await hours(5);
+    await tv.leave("a", "ERROR");
+    await hours(5);
+    assert.equal(await tv.closed(), 0, "with a phone");
+    await tv.leave("b", "ERROR");
+    await hours(3.98);
+    assert.equal(await tv.closed(), 0, "before its time");
+    await tv.join("a");
+    await hours(5);
+    assert.equal(await tv.closed(), 0, "with a phone back");
+    await tv.leave("a", "ERROR");
+    await hours(4.01);
+    assert.equal(await tv.closed(), 1);
+    await page.context().close();
+  },
+
   async tooOld({ open }) {
     const { page } = await open({ block: "**/*.wasm" });
     await page.getByText("This TV is too old to show Poker Tracker").waitFor({ state: "visible", timeout: 10_000 });
@@ -453,7 +564,7 @@ async function runAll(viewport) {
   const at = `${viewport.width}x${viewport.height}`;
   for (const [name, test] of Object.entries(cases)) {
     if (chosen.length && !chosen.includes(name)) continue;
-    const open = async ({ before, block } = {}) => {
+    const open = async ({ before, block, clock } = {}) => {
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
       page.setDefaultTimeout(5_000);
@@ -462,6 +573,7 @@ async function runAll(viewport) {
       if (block) await page.route(block, (route) => route.abort());
       const errors = [];
       if (!block) page.on("pageerror", (error) => errors.push(error));
+      if (clock) await page.clock.install();
       if (before) await page.addInitScript(before);
       await page.goto(address);
       if (!block) await page.locator("#not-started").waitFor({ state: "detached" });
@@ -470,7 +582,7 @@ async function runAll(viewport) {
       const see = (text) => page.getByText(text, { exact: true }).first().waitFor();
       const shot = (part) =>
         page.screenshot({ path: `${SHOTS}tv-${name}${part ? `-${part}` : ""}-${at}.png` });
-      return { page, say, see, shot, errors };
+      return { page, say, see, shot, errors, tv: playedTv(page) };
     };
     const opened = await open();
     await test({ ...opened, open });
