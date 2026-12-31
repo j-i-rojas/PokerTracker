@@ -162,7 +162,7 @@ the game.
 ## Publishing
 
 - **Two pages and two Cast app IDs**, for Poker Tracker and for PRE, so that trying PRE can't break
-  the stable one. The stable ID is `B29D1E8A`. The version says which one a build uses, as it already
+  the stable one. The stable ID is `0E32A4C9`. The version says which one a build uses, as it already
   does for its name and icon.
 - **GitHub Pages** hosts both. It isn't turned on yet. Deploy publishes the page of its branch and
   leaves the other alone, before it publishes the app.
