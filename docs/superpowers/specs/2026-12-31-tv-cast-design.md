@@ -149,9 +149,9 @@ of its own. It knows about TVs, connecting and sending text, and nothing about p
 what it shows are remembered outside the saved games, so exports don't change.
 
 **Reconnecting must not take over a TV.** The phone may go back only while our page is still running
-there, with this phone's cast. Google's library documents no simple way to ask that. So the first task is to find one, such
-as the status that a TV announces. If there is none, the app doesn't go back by itself: the bar gets
-a **Reconnect** button instead.
+there, with this phone's cast. The page puts that cast in the status that the TV announces, and the
+phone can read it without connecting. The first answers can be old, so the phone looks for 8 seconds
+before it decides (tried on a real TV; the plan's Task 1 has the results).
 
 **The page closes itself** after four hours without a phone, so that a forgotten TV doesn't show it
 all night.
@@ -224,7 +224,6 @@ TV; no automatic switching between ranking and awards; only the TV chimes while 
 - The last phone to cast has the TV, and the first one doesn't take it back.
 - Stop forgets the TV even when it can't reach it.
 - The button waits for Google to publish the stable page.
-- A Reconnect button if the phone can't tell whether our page is still on the TV.
 
 ## Left to the builder
 
