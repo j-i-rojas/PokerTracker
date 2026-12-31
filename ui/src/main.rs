@@ -10,6 +10,7 @@ mod screens;
 mod sound;
 mod state;
 mod text;
+mod tv_screen;
 mod updates;
 
 fn main() {

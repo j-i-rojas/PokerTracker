@@ -33,6 +33,7 @@ pub use cash_setup::CashSetup;
 pub use cash_tourney::CashTourney;
 pub use count::{CountEveryone, CountPlayer};
 pub use elimination::Elimination;
+pub use elimination_list::still_in;
 pub use elimination_results::EliminationResults;
 pub use elimination_setup::{EditElimination, NewElimination};
 pub use games::Games;

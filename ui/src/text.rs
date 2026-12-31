@@ -979,6 +979,18 @@ pub fn prize_not_saved(name: &str, sent: bool) -> String {
     format!("{name}'s prize couldn't be {marked} as sent")
 }
 
+// On the TV
+pub const TV_NOT_STARTED: &str = "Not started";
+
+/// Ends a list that is too long.
+pub fn and_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
+pub fn played(players: usize) -> String {
+    format!("{players} played")
+}
+
 // Players
 pub const ALL_TIME: &str = "All-time results";
 pub const NO_PLAYERS: &str = "No players yet";

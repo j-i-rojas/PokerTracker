@@ -171,10 +171,8 @@ fn without_oldest(message: &Message, nights: usize) -> Message {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one at a time, and almost always a message"
-)]
+// One at a time, and almost always a message.
+#[allow(clippy::large_enum_variant)]
 pub enum Read {
     Message(Message),
     /// From an app newer than this page.
