@@ -3044,6 +3044,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "poker-tv"
+version = "0.1.0"
+dependencies = [
+ "poker-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "poker-update"
 version = "0.1.0"
 dependencies = [
@@ -4631,6 +4640,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "tv-page"
+version = "0.1.0"
+dependencies = [
+ "leptos",
+ "poker-core",
+ "poker-tv",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "typed-builder"
 version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4682,9 +4703,11 @@ dependencies = [
  "leptos",
  "leptos_router",
  "poker-core",
+ "poker-tv",
  "poker-update",
  "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

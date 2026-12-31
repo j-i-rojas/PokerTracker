@@ -330,9 +330,7 @@ impl AppState {
     }
 
     pub fn player_name(&self, id: Id) -> String {
-        let data = self.data.read();
-        let player = data.players.iter().find(|player| player.id == id);
-        player.map(|player| player.name.clone()).unwrap_or_default()
+        name_of(&self.data.read(), id)
     }
 
     pub fn tourney_name(&self, id: Id) -> Option<String> {
@@ -369,6 +367,11 @@ impl AppState {
     pub fn currency(&self) -> String {
         self.data.read().settings.currency.clone()
     }
+}
+
+pub fn name_of(data: &AppData, player: Id) -> String {
+    let player = data.players.iter().find(|other| other.id == player);
+    player.map(|player| player.name.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]

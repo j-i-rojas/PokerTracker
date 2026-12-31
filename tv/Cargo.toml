@@ -1,0 +1,23 @@
+[package]
+name = "tv-page"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+leptos = { version = "0.8", features = ["csr"] }
+poker-core = { path = "../crates/core" }
+poker-tv = { path = "../crates/tv" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "FontFaceSet",
+    "GainNode",
+    "NodeList",
+    "OscillatorNode",
+    "OscillatorType",
+] }

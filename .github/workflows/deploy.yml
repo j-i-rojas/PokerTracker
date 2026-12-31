@@ -151,10 +151,53 @@ jobs:
         env:
           SUM: ${{ needs.sign.outputs.sum }}
 
-  # The only job that can change something on GitHub. It never sees the key.
+  # The page that the app opens on a TV. It is made of the same code, so no key here either.
+  tv-build:
+    name: Page for the TV
+    needs: [path, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci/setup-android.sh
+      - run: trunk build --release --locked
+        working-directory: tv
+      - run: scripts/check-private.py tv/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tv-page
+          path: tv/dist
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # Before the app, so that no app opens a page that isn't there. The page understands the
+  # apps that are out, so it does no harm if the app isn't published after all.
+  tv-publish:
+    name: Publish the page for the TV
+    needs: [tv-build, check-app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to change the branch gh-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tv-page
+          path: ${{ runner.temp }}/tv-page
+      - run: scripts/ci/publish-tv.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/tv-page"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The only job that can publish an app. It never sees the key.
   publish:
     name: Publish
-    needs: [sign, check-app]
+    needs: [sign, check-app, tv-publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

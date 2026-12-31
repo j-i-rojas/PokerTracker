@@ -653,6 +653,42 @@ pub fn delete_tourney(name: &str) -> String {
     format!("Delete {name}?")
 }
 
+// The TV
+/// What a screen reader says of the Cast button.
+pub const SHOW_ON_TV: &str = "Show on a TV";
+pub const WHAT_TV_SHOWS: &str = "What the TV shows";
+pub const STOP: &str = "Stop";
+pub const SHOW_THIS: &str = "Show this";
+pub const RANKING: &str = "Ranking";
+pub const CANT_FIND_TVS: &str = "Poker Tracker can't find TVs without access to nearby devices. \
+                                 Allow it in Android's settings, under Apps.";
+
+pub fn on_tv(tv: &str) -> String {
+    format!("On {tv}")
+}
+
+/// `name` is that of a tourney.
+pub fn tv_shows(tv: &str, name: &str) -> String {
+    format!("{tv} shows {name}")
+}
+
+pub fn connecting_to(tv: &str) -> String {
+    format!("Connecting to {tv}")
+}
+
+pub fn reconnecting_to(tv: &str, has_clock: bool) -> String {
+    let clock = if has_clock {
+        " Its clock keeps running."
+    } else {
+        ""
+    };
+    format!("Reconnecting to {tv}.{clock}")
+}
+
+pub fn tv_not_reached(tv: &str) -> String {
+    format!("{tv} couldn't be reached. If it still shows the game, close it with the TV's remote.")
+}
+
 // The stats of a cash tourney
 pub const BOARD: &str = "Board";
 pub const STATS: &str = "Stats";
@@ -977,6 +1013,33 @@ pub fn each(amount: &str) -> String {
 pub fn prize_not_saved(name: &str, sent: bool) -> String {
     let marked = if sent { "marked" } else { "unmarked" };
     format!("{name}'s prize couldn't be {marked} as sent")
+}
+
+// On the TV
+pub const TV_NOT_STARTED: &str = "Not started";
+
+/// Ends a list that is too long.
+pub fn and_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
+pub fn played(players: usize) -> String {
+    format!("{players} played")
+}
+
+pub fn after_games(count: usize) -> String {
+    format!("After {}", games(count))
+}
+
+pub fn awards_after(count: usize) -> String {
+    format!("Awards after {}", games(count))
+}
+
+pub fn best_night(day: Option<&str>) -> String {
+    match day {
+        Some(day) => format!("{BEST_NIGHT}, {day}"),
+        None => BEST_NIGHT.into(),
+    }
 }
 
 // Players

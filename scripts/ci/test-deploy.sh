@@ -608,5 +608,83 @@ touch "$scratch/files/more"
 publish main 1 "poker-tracker.apk"
 did ""
 
+# The TV's page -------------------------------------------------------------
+
+# site <branch> <exit code> <words> [folder]
+site() { run publish-tv.sh "$1" "$2" "$3" "$1" "${4:-$scratch/page}"; }
+# page <text>: a page as Trunk leaves it, whose files have other names each time.
+page() {
+    rm -rf "$scratch/page"
+    mkdir -p "$scratch/page/fonts"
+    echo "page $1" >"$scratch/page/index.html"
+    echo "code $1" >"$scratch/page/tv-page-$1_bg.wasm"
+    echo font >"$scratch/page/fonts/Archivo.woff2"
+}
+in_site() { git --git-dir "$server" show "gh-pages:$1" 2>/dev/null; }
+# has <folder> <text>: that page, and no file of another one
+has() {
+    local files
+    files=$(git --git-dir "$server" ls-tree -r --name-only gh-pages "$1/" | xargs)
+    [[ $files == "$1/fonts/Archivo.woff2 $1/index.html $1/tv-page-$2_bg.wasm" ]] ||
+        fail "$name: $1 should have the files of $2, but it has: $files"
+    [[ $(in_site "$1/index.html") == "page $2" ]] || fail "$name: $1 isn't $2"
+}
+commits() { git --git-dir "$server" rev-list --count gh-pages; }
+no_site() { git --git-dir "$server" update-ref -d refs/heads/gh-pages; }
+
+name="the first page is of PRE"
+page one; site pre-release 0 "tv-pre"
+has tv-pre one; has tv one
+in_site .nojekyll >/dev/null || fail "$name: there is no .nojekyll"
+name="the stable page alone"
+page two; site main 0 "tv"
+has tv two; has tv-pre one
+name="the page of PRE alone"
+page three; site pre-release 0 "tv-pre"
+has tv two; has tv-pre three
+name="the same page again"
+before=$(commits)
+site pre-release 0 "already"
+[[ $(commits) == "$before" ]] || fail "$name: it makes another commit"
+name="other branches stay"
+[[ $(git --git-dir "$server" rev-parse main) == "$sha" ]] || fail "$name: main has moved"
+name="the first page is the stable one"
+no_site
+page one; site main 0 "tv"
+has tv one
+[[ -z $(in_site tv-pre/index.html) ]] || fail "$name: PRE has a page too"
+
+before=$(git --git-dir "$server" rev-parse gh-pages)
+name="another branch"
+page two; site dev 1 "dev"
+name="no page"
+page two; rm "$scratch/page/index.html"; site main 1 "index.html"
+name="no code"
+page two; rm "$scratch"/page/*.wasm; site main 1 ".wasm"
+name="a link to elsewhere"
+page two; ln -s /etc/hostname "$scratch/page/more"; site main 1 "link"
+name="no folder"
+site main 1 "index.html" "$scratch/nothing"
+name="GitHub refuses the page"
+page two
+printf '#!/bin/sh\necho "refused"; exit 1\n' >"$server/hooks/pre-receive"
+chmod +x "$server/hooks/pre-receive"
+site main 1 "NOT PUBLISHED"
+rm "$server/hooks/pre-receive"
+[[ $(git --git-dir "$server" rev-parse gh-pages) == "$before" ]] || fail "after what was refused, the site has changed"
+name="the other Deploy publishes at the same time"
+# Once: the other page gets there first.
+cat >"$server/hooks/pre-receive" <<HOOK
+#!/bin/sh
+rm "\$0"
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+other=\$(git commit-tree -p gh-pages -m other "gh-pages^{tree}")
+git update-ref refs/heads/gh-pages "\$other"
+HOOK
+chmod +x "$server/hooks/pre-receive"
+site main 0 "tv"
+has tv two
+[[ $(git --git-dir "$server" log --format=%s gh-pages) == *other* ]] || fail "$name: the other one is lost"
+
 [[ ! $failed ]] || exit 1
 echo "Deploy's scripts work."

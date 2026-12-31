@@ -1,5 +1,7 @@
 target/
+tv/dist/
 ui/dist/
+e2e/shots/
 node_modules/
 *.jks
 keystore.properties
