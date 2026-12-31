@@ -58,7 +58,7 @@ android {
         manifestPlaceholders["appRoundIcon"] =
             if (pre) "@mipmap/ic_launcher_pre_round" else "@mipmap/ic_launcher_round"
         // What Google's Cast console calls the TV's page. PRE has its own page.
-        buildConfigField("String", "CAST_APP_ID", if (pre) "\"B29D1E8A\"" else "\"B29D1E8A\"")
+        buildConfigField("String", "CAST_APP_ID", if (pre) "\"65600B24\"" else "\"B29D1E8A\"")
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
