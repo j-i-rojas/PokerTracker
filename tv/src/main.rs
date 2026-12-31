@@ -11,10 +11,11 @@ use web_sys::js_sys::{Date, Reflect};
 mod chime;
 mod clock;
 mod fit;
+mod race;
 mod screens;
 
 use clock::Seen;
-use screens::{Elimination, Empty, TheEnd, TooNew};
+use screens::{Awards, Elimination, Empty, League, TheEnd, TooNew};
 
 /// How often the time left is worked out again.
 const REFRESH: Duration = Duration::from_millis(250);
@@ -99,8 +100,8 @@ fn App() -> impl IntoView {
             view! { <Elimination playing now /> }.into_any()
         }
         Shown::Screen(Screen::End(end)) => view! { <TheEnd end /> }.into_any(),
-        // Drawn from the next task on.
-        Shown::Screen(Screen::Ranking(_) | Screen::Awards(_)) => view! { <Empty /> }.into_any(),
+        Shown::Screen(Screen::Ranking(ranking)) => view! { <League ranking /> }.into_any(),
+        Shown::Screen(Screen::Awards(awards)) => view! { <Awards awards /> }.into_any(),
     }
 }
 

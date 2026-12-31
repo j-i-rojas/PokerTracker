@@ -195,12 +195,153 @@ const cases = {
     await fits(page);
   },
 
+  async ranking({ page, say, see, shot }) {
+    const message = sample("ranking");
+    await say(message);
+    for (const text of ["Winter league", "After 8 games", "+$18,500", "−$23,500", "+$20K", "$0"]) await see(text);
+    const color = (element) => getComputedStyle(element).backgroundColor;
+    const swatches = await page.locator(".swatch").evaluateAll((all, color) => all.map(eval(color)), `(${color})`);
+    assert.equal(new Set(swatches).size, 6);
+    const lines = await page.locator("polyline").evaluateAll((all) => all.map((one) => getComputedStyle(one).stroke));
+    assert.deepEqual([...lines].sort(), [...swatches].sort());
+    assert.deepEqual(await numbers(page), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(await page.locator(".row .place").allInnerTexts(), ["1", "2", "3", "4", "5", "6"]);
+    await shot();
+    message.screen.rows[5].color = null;
+    await say(message);
+    await page.waitForFunction(() => document.querySelectorAll(".swatch").length === 5);
+  },
+
+  async longRace({ page, say, see, shot }) {
+    const message = sample("ranking");
+    message.screen.race.first = 41;
+    for (const line of message.screen.race.lines) {
+      line.amounts = Array.from({ length: 200 }, (_, n) => Math.round(Math.sin(n / 9 + line.color) * 2_000_000));
+      line.played = line.amounts.map(() => true);
+    }
+    await say(message);
+    await see("Winter league");
+    const shown = await numbers(page);
+    assert.ok(shown.length >= 6 && shown.length <= 12, `${shown}`);
+    assert.deepEqual([shown[0], shown.at(-1)], [41, 240]);
+    assert.equal(await page.locator("circle").count(), 0);
+    await shot();
+    await fits(page);
+  },
+
+  async oneNight({ page, say, see, shot }) {
+    const message = sample("ranking");
+    message.screen.race.lines.pop();
+    for (const line of message.screen.race.lines) {
+      line.amounts = [line.color * 300_000];
+      line.played = [true];
+    }
+    await say(message);
+    await see("Winter league");
+    assert.deepEqual(await numbers(page), [1]);
+    const places = await page.locator("circle").evaluateAll((all) => all.map((one) => one.cx.baseVal.value));
+    assert.equal(places.length, 5);
+    const [left, right] = await page
+      .locator("line.zero")
+      .evaluate((line) => [line.x1.baseVal.value, line.x2.baseVal.value]);
+    for (const at of places) assert.equal(at, (left + right) / 2);
+    await shot();
+  },
+
+  /** Nobody won or lost, and a race that only has nights before a player's first. */
+  async flatRace({ page, say, see }) {
+    const message = sample("ranking");
+    message.screen.race.ticks = [[0, "$0"]];
+    message.screen.race.lines = [
+      { color: 0, amounts: [0, 0], played: [true, true] },
+      { color: 1, amounts: [null, null], played: [false, false] },
+    ];
+    await say(message);
+    await see("Winter league");
+    await fits(page);
+    assert.ok(!(await page.locator("svg").innerHTML()).includes("NaN"));
+  },
+
+  async awards({ page, say, see, shot }) {
+    const message = sample("awards");
+    await say(message);
+    for (const text of ["Awards after 8 games", "Best night, 13 Nov", "Diego +$14,000", "Ahead on 5 of 8"]) await see(text);
+    assert.equal(await page.locator(".award").count(), 6);
+    await shot();
+    /** How many there are in each line, from the top. Each line must fill the width. */
+    const layout = () =>
+      page.locator(".award").evaluateAll((all) => {
+        const lines = new Map();
+        for (const one of all) {
+          const { top, left, right } = one.getBoundingClientRect();
+          const line = lines.get(Math.round(top)) ?? { count: 0, left, right };
+          lines.set(Math.round(top), { count: line.count + 1, left: Math.min(line.left, left), right: Math.max(line.right, right) });
+        }
+        for (const { left, right } of lines.values()) {
+          if (Math.abs(left - innerWidth * 0.04) > 2 || Math.abs(right - innerWidth * 0.96) > 2) return "a gap";
+        }
+        return [...lines.values()].map((line) => line.count);
+      });
+    const all = message.screen.cards;
+    const expected = { 5: [1, 3, 2], 4: [1, 2, 2], 3: [1, 3], 2: [1, 2], 1: [1, 1], 0: [1] };
+    for (const [count, lines] of Object.entries(expected)) {
+      message.screen.cards = all.slice(0, Number(count));
+      await say(message);
+      await page.waitForFunction((count) => document.querySelectorAll(".award").length === count, Number(count) + 1);
+      assert.deepEqual(await layout(), lines);
+      await fits(page);
+    }
+    message.screen.best = null;
+    message.screen.cards = all;
+    await say(message);
+    await page.waitForFunction(() => document.querySelectorAll(".award").length === 5);
+    assert.deepEqual(await layout(), [3, 2]);
+    const { top, bottom } = await page.locator(".award").evaluateAll((all) => ({
+      top: Math.min(...all.map((one) => one.getBoundingClientRect().top)) / innerWidth,
+      bottom: Math.max(...all.map((one) => one.getBoundingClientRect().bottom)) / innerWidth,
+    }));
+    assert.ok(top < 0.13 && bottom > 0.52, `from ${top} to ${bottom}`);
+  },
+
+  async longestLeague({ page, say, see, shot }) {
+    const ranking = sample("ranking");
+    const row = (n) => ({ place: `${n + 1}`, color: n < 6 ? n : null, name: LONG, amount: "+$9,999,999,999", net: 999_999_999_900 });
+    Object.assign(ranking.screen, { name: LONG, after: "After 1,000 games", rows: Array.from({ length: 20 }, (_, n) => row(n)), more: "and 4 more" });
+    ranking.screen.race.ticks = ranking.screen.race.ticks.map(([at]) => [at, "−R$999T"]);
+    await say(ranking);
+    await see("and 4 more");
+    await shot("ranking");
+    await fits(page);
+
+    const awards = sample("awards");
+    const three = [LONG, LONG, LONG].join(", ");
+    Object.assign(awards.screen, { name: LONG, after: "Awards after 1,000 games" });
+    awards.screen.best = { title: "Best night, 13 Nov 2025", who: `${three} +$9,999,999,999`, about: null };
+    // Only one who holds it alone has the long text about a comeback.
+    for (const card of awards.screen.cards) {
+      const isComeback = card.title === "Biggest comeback";
+      card.who = isComeback ? LONG : three;
+      card.about = isComeback
+        ? "From −$9,999,999,999 after game 999 to +$9,999,999,999 after game 1000"
+        : "−$9,999,999,999, 13 Nov 2025";
+    }
+    await say(awards);
+    await see("Awards after 1,000 games");
+    await shot("awards");
+    await fits(page);
+  },
+
   async tooOld({ open }) {
     const { page } = await open({ block: "**/*.wasm" });
     await page.getByText("This TV is too old to show Poker Tracker").waitFor({ state: "visible", timeout: 10_000 });
     await page.context().close();
   },
 };
+
+/** The numbers of the games below the chart. */
+async function numbers(page) {
+  return (await page.locator("text.game").allTextContents()).map(Number);
+}
 
 /** What the clock says, in seconds. */
 async function seconds(page) {
@@ -236,6 +377,13 @@ async function fits(page) {
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
       const node = walk.currentNode;
+      if (node.parentElement.closest("svg")) {
+        const at = node.parentElement.getBoundingClientRect();
+        const size = parseFloat(getComputedStyle(node.parentElement).fontSize) * node.parentElement.getScreenCTM().a;
+        if (!inside(at, node.parentElement.closest("svg").getBoundingClientRect())) problems.push(`"${node.data}" leaves the chart`);
+        if (size < innerWidth * 0.018) problems.push(`"${node.data}" is only ${size} high`);
+        continue;
+      }
       if (!node.data.trim() || ["SCRIPT", "STYLE"].includes(node.parentElement.tagName)) continue;
       let place = node.parentElement;
       while (getComputedStyle(place).display === "inline") place = place.parentElement;
@@ -326,7 +474,7 @@ async function runAll(viewport) {
     };
     const opened = await open();
     await test({ ...opened, open });
-    if (["elimination", "notStarted", "end", "empty"].includes(name)) await fits(opened.page);
+    if (["elimination", "notStarted", "end", "empty", "ranking", "oneNight", "awards"].includes(name)) await fits(opened.page);
     assert.deepEqual(opened.errors, []);
     await opened.page.context().close();
     console.log(`tv: ${name} at ${at} passed`);

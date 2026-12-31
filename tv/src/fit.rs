@@ -7,14 +7,17 @@ use web_sys::HtmlElement;
 
 /// How much smaller each try is.
 const STEP: f64 = 0.95;
-/// A long word is broken rather than made smaller than this share of the screen's
-/// width.
-const SMALLEST_WHOLE: f64 = 0.05;
-/// Nothing gets smaller than this.
-const SMALLEST: f64 = 0.012;
+/// A long word is broken rather than made smaller than this share of its size.
+const SMALLEST_WHOLE: f64 = 0.45;
+/// Text that prefers one line gets smaller for it, down to this share of its size.
+const SMALLEST_LINE: f64 = 0.7;
+/// Nothing gets smaller than this share of the screen's width.
+const SMALLEST: f64 = 0.0121;
 
 /// Makes the text of every element with the class `fit` as large as its styles
-/// say, or smaller until it fits. Call it after the page has changed.
+/// say, or smaller until it fits: in its own width, and in the height of what has the
+/// class `fit-in` around it, if anything. With `prefers-one-line` it has several only
+/// when it would get too small. Call it after the page has changed.
 pub fn fit_all() {
     // Once what has changed is in the page, and has its font.
     request_animation_frame(|| {
@@ -42,27 +45,53 @@ fn now() {
 
 fn fit(element: &HtmlElement) {
     let style = element.style();
-    // These only fail for something that is no size.
-    let _ = style.remove_property("font-size");
-    let _ = style.set_property("overflow-wrap", "normal");
+    // These only fail for something that is no size or no such style.
+    let set = |name, value: &str| {
+        let _ = style.set_property(name, value);
+    };
+    let reset = || {
+        for name in ["font-size", "white-space", "overflow-wrap"] {
+            let _ = style.remove_property(name);
+        }
+    };
+    reset();
     let screen = f64::from(document().body().map_or(0, |body| body.client_width()));
-    let Some(mut size) = font_size(element) else {
+    let Some(largest) = font_size(element) else {
         return;
     };
-    while size > screen * SMALLEST && !fits(element) {
-        size *= STEP;
-        if size < screen * SMALLEST_WHOLE {
-            let _ = style.set_property("overflow-wrap", "anywhere");
+    let shrink = |smallest: f64| {
+        let mut size = largest;
+        while !fits(element) {
+            size *= STEP;
+            if size < smallest {
+                return false;
+            }
+            set("font-size", &format!("{size}px"));
         }
-        let _ = style.set_property("font-size", &format!("{size}px"));
+        true
+    };
+    if element.class_list().contains("prefers-one-line") {
+        set("white-space", "nowrap");
+        if shrink(largest * SMALLEST_LINE) {
+            return;
+        }
+        reset();
+    }
+    let smallest = screen * SMALLEST;
+    if !shrink(smallest.max(largest * SMALLEST_WHOLE)) {
+        reset();
+        set("overflow-wrap", "anywhere");
+        shrink(smallest);
     }
 }
 
 fn fits(element: &HtmlElement) -> bool {
-    let place = element.parent_element();
-    let height = place.map_or(0, |place| place.client_height());
-    element.scroll_width() <= element.client_width()
-        && (height == 0 || element.scroll_height() <= height)
+    let around = element.closest(".fit-in").ok().flatten();
+    let fits_around = around.is_none_or(|place| {
+        place.scroll_height() <= place.client_height()
+            && place.scroll_width() <= place.client_width()
+    });
+    element.scroll_width() <= element.client_width() && fits_around
 }
 
 fn font_size(element: &HtmlElement) -> Option<f64> {

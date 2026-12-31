@@ -2,9 +2,12 @@
 
 use leptos::prelude::*;
 use poker_core::timer_view;
-use poker_tv::{End, EndRow, PlayerRow, Playing};
+use poker_tv::{Award, AwardCards, End, EndRow, PlayerRow, Playing, RankRow, Ranking};
 
-use crate::clock::time_left;
+use crate::{
+    clock::time_left,
+    race::{RaceChart, line_color},
+};
 
 const NAME: &str = "Poker Tracker";
 const CHOOSE: &str = "Choose what to show on the phone";
@@ -128,7 +131,7 @@ pub fn TheEnd(end: End) -> impl IntoView {
         <main class="screen elimination end">
             <section class="box won yellow">
                 <p class="small line">{name}</p>
-                <div class="place-for-winner">
+                <div class="place-for-winner fit-in">
                     <h1 class="winner wide fit">{winner}</h1>
                 </div>
                 <p class="prize wide fit">{prize}</p>
@@ -141,22 +144,140 @@ pub fn TheEnd(end: End) -> impl IntoView {
     }
 }
 
-/// `count` rows, below a line about them. `more` ends a list that is cut.
+/// The race of a cash tourney, beside who is ahead.
+#[component]
+pub fn League(ranking: Ranking) -> impl IntoView {
+    let Ranking {
+        name,
+        after,
+        race,
+        rows,
+        more,
+    } = ranking;
+    let count = rows.len();
+    // Without a line in the chart there is no color, but the names stay in line.
+    let swatch = |color: Option<usize>| match color {
+        Some(color) => {
+            view! { <i class="swatch" style:background=line_color(color)></i> }.into_any()
+        }
+        None => view! { <i class="no-swatch"></i> }.into_any(),
+    };
+    let rows = rows.into_iter().map(|row| {
+        let RankRow {
+            place,
+            color,
+            name,
+            amount,
+            net,
+        } = row;
+        view! {
+            <div class="row">
+                <span class="place">{place}</span>
+                {swatch(color)}
+                <span class="line">{name}</span>
+                <span class="amount" class:green=(net > 0) class:red=(net < 0)>
+                    {amount}
+                </span>
+            </div>
+        }
+    });
+    let rows = rows.collect_view();
+    view! {
+        <main class="screen league ranking">
+            <Title name after />
+            <section class="box">
+                <RaceChart race />
+            </section>
+            <List count more>
+                {rows}
+            </List>
+        </main>
+    }
+}
+
+/// The awards of a cash tourney. However many there are, they fill the screen.
+#[component]
+pub fn Awards(awards: AwardCards) -> impl IntoView {
+    let AwardCards {
+        name,
+        after,
+        best,
+        mut cards,
+    } = awards;
+    let in_first_line = match cards.len() {
+        5 => 3,
+        4 => 2,
+        all => all,
+    };
+    let second = cards.split_off(in_first_line);
+    let best = best.map(|Award { title, who, about }| {
+        view! {
+            <section class="box award best yellow">
+                <div class="fit-in">
+                    <span>{title}</span>
+                    <b class="wide fit prefers-one-line">{who}</b>
+                    {about.map(|about| view! { <span>{about}</span> })}
+                </div>
+            </section>
+        }
+    });
+    let line = |cards: Vec<Award>| {
+        let card = |Award { title, who, about }| {
+            view! {
+                <section class="box award">
+                    <div class="fit-in">
+                        <span>{title}</span>
+                        <b class="wide fit prefers-one-line">{who}</b>
+                        <span class="fit prefers-one-line">{about}</span>
+                    </div>
+                </section>
+            }
+        };
+        let cards = cards.into_iter().map(card).collect_view();
+        view! { <div class="cards">{cards}</div> }
+    };
+    let lines = [cards, second].into_iter().filter(|line| !line.is_empty());
+    let lines = lines.map(line).collect_view();
+    view! {
+        <main class="screen league awards">
+            <Title name after />
+            {best}
+            {lines}
+        </main>
+    }
+}
+
+#[component]
+fn Title(name: String, after: String) -> impl IntoView {
+    view! {
+        <header class="title">
+            <h1 class="wide line">{name}</h1>
+            <span>{after}</span>
+        </header>
+    }
+}
+
+/// `count` rows, below a line about them, if any. `more` ends a list that is cut.
 #[component]
 fn List(
-    #[prop(into)] head: String,
+    #[prop(optional, into)] head: Option<String>,
     count: usize,
     more: Option<String>,
     children: Children,
 ) -> impl IntoView {
-    let rows = count + 1 + usize::from(more.is_some());
+    let rows = count + usize::from(head.is_some()) + usize::from(more.is_some());
     // With places of two digits.
     let is_long = count >= 10;
     view! {
         <section class="box list" class:long=is_long style=format!("--rows: {rows}")>
-            <div class="row head">
-                <span class="line">{head}</span>
-            </div>
+            {head
+                .map(|head| {
+                    view! {
+                        <div class="row head">
+                            <span class="line">{head}</span>
+                        </div>
+                    }
+                })}
             {children()}
             {more
                 .map(|more| {

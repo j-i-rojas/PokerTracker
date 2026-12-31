@@ -40,6 +40,10 @@ body {
   --ground: var(--elimination);
   --shadow: var(--elimination-shadow);
 }
+.league {
+  --ground: var(--board);
+  --shadow: var(--board-shadow);
+}
 .box {
   min-width: 0;
   min-height: 0;
@@ -239,7 +243,6 @@ body {
 }
 .won .winner {
   width: 100%;
-  max-height: 100%;
   font-size: 11.5vw;
   line-height: 0.98;
 }
@@ -253,4 +256,138 @@ body {
 }
 .end .amount {
   flex: none;
+}
+
+/* A cash tourney ---------------------------------------------------------- */
+
+.title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3vw;
+  font-size: 2.5vw;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.title h1 {
+  font-size: 4.2vw;
+}
+.ranking {
+  display: grid;
+  grid-template: 4.2vw minmax(0, 1fr) / minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: 1.8vw 2.4vw;
+}
+.ranking .title {
+  grid-column: 1 / -1;
+}
+.ranking .list {
+  --most: 2.35vw;
+  --room: 42.8vw;
+}
+.swatch,
+.no-swatch {
+  flex: none;
+  width: 0.65em;
+  height: 0.65em;
+}
+.swatch {
+  border: 0.085em solid var(--line);
+}
+.ranking .amount {
+  flex: none;
+  padding: 0.2em 0.3em;
+}
+.green {
+  background: var(--green);
+  color: #000;
+}
+.red {
+  background: var(--red);
+  color: #000;
+}
+
+.race {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.race text {
+  fill: var(--fg);
+  font-size: 38px;
+  font-weight: 700;
+}
+.race .grid {
+  stroke: #444;
+  stroke-width: 2;
+}
+.race .grid.zero {
+  stroke: var(--line);
+  stroke-width: 5;
+}
+.race polyline {
+  fill: none;
+  stroke-width: 9;
+  stroke-linejoin: round;
+}
+.race circle {
+  stroke: var(--card);
+  stroke-width: 4;
+}
+
+.awards {
+  display: flex;
+  flex-direction: column;
+  gap: 1.8vw;
+}
+.awards .title {
+  flex: none;
+  height: 4.2vw;
+}
+.cards {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 2.2vw;
+}
+.award {
+  flex: 1;
+  padding: 0.4vw 2vw;
+  font-size: 2.1vw;
+  font-weight: 600;
+}
+.award div {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 0.5vw;
+}
+/* In the middle, but never past the top, as with `justify-content`. */
+.award span:first-child {
+  margin-top: auto;
+}
+.award span:last-child {
+  margin-bottom: auto;
+}
+.award b {
+  margin: 0.2vw 0;
+  font-size: 3.7vw;
+}
+.award.best {
+  flex: 1.1;
+}
+.award.best div {
+  flex-direction: row;
+  align-items: center;
+  gap: 3vw;
+}
+.award.best span {
+  flex: none;
+  margin: auto 0;
+}
+.award.best b {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 6vw;
+  text-align: right;
 }
