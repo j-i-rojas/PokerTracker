@@ -111,7 +111,7 @@ pub fn Screen(
                         {subtitle.map(|subtitle| view! { <p class="sub">{subtitle}</p> })}
                         {move || detail.get().map(|detail| view! { <p class="sub">{detail}</p> })}
                     </div>
-                    {corner.run()}
+                    <div class="corner">{corner.run()}</div>
                 </div>
                 {main_place.then(|| view! { <UpdateNotice /> })}
                 <Provider value=form>{children()}</Provider>

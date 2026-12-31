@@ -11,6 +11,7 @@ use wasm_bindgen::JsValue;
 
 use crate::{
     backend,
+    cast::Cast,
     components::{
         AppNotice, Button, ButtonKind, ignore_double_taps, show_focused_field, view_changed,
     },
@@ -37,6 +38,7 @@ pub fn App() -> impl IntoView {
     provide_context(state);
     let updates = Updates::new();
     provide_context(updates);
+    provide_context(Cast::new());
     // Beside the data, which doesn't wait for it.
     spawn_local(async move {
         if let Ok(app) = backend::app_info().await {
@@ -88,6 +90,7 @@ enum Shown {
 fn Ready() -> impl IntoView {
     let state = expect_context::<AppState>();
     provide_context(SettingsEdits::default());
+    expect_context::<Cast>().follow(state.data);
     Effect::new(move || show_theme(state.data.read().settings.theme));
     let updates = expect_context::<Updates>();
     Effect::new(move || {

@@ -13,11 +13,12 @@ use super::{
 use crate::{
     clock,
     components::{
-        Actions, Amount, Button, ButtonKind, Card, Confirm, Empty, LinkRow, Row, Screen, Section,
-        Sheet, SheetHandle, TextInput, view_changed,
+        Actions, Amount, Button, ButtonKind, Card, CastBar, CastButton, Confirm, Empty, LinkRow,
+        Row, Screen, Section, Sheet, SheetHandle, TextInput, view_changed,
     },
     state::AppState,
     text,
+    tv_screen::Shown,
 };
 
 /// The leaderboard and the games of one cash tourney, or its stats.
@@ -53,6 +54,8 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
     let has_nights = Memo::new(move |_| !nights.read().is_empty());
     let shows_stats = Memo::new(move |_| wants_stats.get() && has_nights.get());
 
+    let shows = Signal::derive(move || has_nights.get().then_some(Shown::Ranking(id)));
+
     let close = move |()| open.set(None);
     let sheet = move || {
         Some(match open.get()? {
@@ -86,6 +89,7 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
     };
     let edit = move || {
         view! {
+            <CastButton shows />
             <Button
                 kind=ButtonKind::Plain
                 small=true
@@ -103,6 +107,7 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
             corner=edit
             nav=true
         >
+            <CastBar shows />
             {move || has_nights.get().then(|| view! { <Tabs wants_stats /> })}
             {move || {
                 if shows_stats.get() {

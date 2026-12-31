@@ -1,5 +1,4 @@
 //! What the TV shows, from the saved data.
-#![allow(dead_code, reason = "nothing casts yet")]
 
 use poker_core::{
     AppData, Elimination, Id, Night, Scope, Stage, format_money, format_signed, leaderboard, pot,
@@ -28,6 +27,15 @@ pub enum Shown {
     Elimination(Id),
     Ranking(Id),
     Awards(Id),
+}
+
+impl Shown {
+    /// Of the elimination or the cash tourney.
+    pub fn id(self) -> Id {
+        match self {
+            Self::Elimination(id) | Self::Ranking(id) | Self::Awards(id) => id,
+        }
+    }
 }
 
 /// `Screen::Empty` if it no longer exists or has nothing to show.

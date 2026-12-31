@@ -14,11 +14,12 @@ use super::{
 };
 use crate::{
     components::{
-        Actions, Big, Button, ButtonKind, Card, Row, RowColor, Screen, ScreenHandle, Section,
-        TickRow, view_changed,
+        Actions, Big, Button, ButtonKind, Card, CastBar, CastButton, Row, RowColor, Screen,
+        ScreenHandle, Section, TickRow, view_changed,
     },
     state::{AppState, Tick},
     text,
+    tv_screen::Shown,
 };
 
 /// How long the players' buttons do nothing after a knockout or undo: long
@@ -72,6 +73,7 @@ fn BeforeStart(event: Memo<Event>) -> impl IntoView {
     let screen = ScreenHandle::new();
     let id = event.read_untracked().id;
     let open = RwSignal::new(None::<EventSheet>);
+    let shows = Signal::stored(Some(Shown::Elimination(id)));
 
     let has_paid = move |player: Id| {
         let event = event.read();
@@ -131,6 +133,7 @@ fn BeforeStart(event: Memo<Event>) -> impl IntoView {
     let edit = move || {
         let navigate = navigate.clone();
         view! {
+            <CastButton shows />
             <Button
                 kind=ButtonKind::Plain
                 small=true
@@ -149,6 +152,7 @@ fn BeforeStart(event: Memo<Event>) -> impl IntoView {
             })
             corner=edit
         >
+            <CastBar shows />
             <Card pad=true>
                 <p>{text::POT}</p>
                 <Big text=Signal::derive(move || state.money(pot(&event.read()))) />
@@ -189,6 +193,7 @@ fn Playing(event: Memo<Event>) -> impl IntoView {
     let screen = ScreenHandle::new();
     let id = event.read_untracked().id;
     let open = RwSignal::new(None::<EventSheet>);
+    let shows = Signal::stored(Some(Shown::Elimination(id)));
 
     // Knocking out and undoing move the rows, and the timer's own buttons take
     // each other's place. On a page scrolled to its end, a shorter reason for a
@@ -230,6 +235,7 @@ fn Playing(event: Memo<Event>) -> impl IntoView {
     };
     let edit = move || {
         view! {
+            <CastButton shows />
             <Button
                 kind=ButtonKind::Plain
                 small=true
@@ -249,6 +255,7 @@ fn Playing(event: Memo<Event>) -> impl IntoView {
             })
             corner=edit
         >
+            <CastBar shows />
             <div class="table">
                 <BlindTimer event screen />
                 <Card>

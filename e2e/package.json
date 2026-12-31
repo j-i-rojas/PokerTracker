@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "cash": "node cash.mjs",
+    "cast": "node cast.mjs",
     "elimination": "node elimination.mjs",
     "players": "node players.mjs",
     "sheets": "node sheets.mjs",

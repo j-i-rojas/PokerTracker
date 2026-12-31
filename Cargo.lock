@@ -4707,6 +4707,7 @@ dependencies = [
  "poker-update",
  "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

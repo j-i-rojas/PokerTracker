@@ -168,8 +168,66 @@ small {
   justify-content: space-between;
   gap: 12px;
 }
-.top > button {
+/* The buttons go below the title, still at the right, rather than split a word of
+   it: `break-word` keeps the longest one in the basis. */
+.top {
+  flex-wrap: wrap;
+}
+.top > :first-child {
+  flex: 1 1 min-content;
+  overflow-wrap: break-word;
+}
+.corner {
   flex: none;
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.corner:empty {
+  display: none;
+}
+.cast > svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 0 auto;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.6;
+}
+
+/* What the TV shows. Black in both themes, like a TV. While there is none, it
+   leaves no gap, but is there for screen readers to notice what it will say. */
+.cast-bar {
+  padding: 8px 9px;
+  border: 3px solid var(--line);
+  background: #000;
+  color: #fff;
+  font-weight: 700;
+}
+.cast-bar.silent {
+  margin-top: -14px;
+  padding: 0;
+  border: 0;
+}
+.cast-bar > * {
+  --line: #000;
+  --card: #fff;
+  --fg: #000;
+  --shadow: transparent;
+  --focus: #7cc4ff;
+}
+.cast-bar > .ends > p {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.cast-bar button {
+  flex: none;
+}
+.cast-bar > .tabs {
+  margin-top: 8px;
+  border-color: #fff;
+  color: #000;
 }
 .figure .big {
   margin-top: 4px;

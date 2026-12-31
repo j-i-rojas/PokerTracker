@@ -12,11 +12,12 @@ use super::{
 };
 use crate::{
     components::{
-        Actions, Amount, Button, ButtonKind, Card, Confirm, Row, RowColor, Screen, ScreenHandle,
-        Section, SheetHandle,
+        Actions, Amount, Button, ButtonKind, Card, CastBar, CastButton, Confirm, Row, RowColor,
+        Screen, ScreenHandle, Section, SheetHandle,
     },
     state::{AppState, Tick},
     text,
+    tv_screen::Shown,
 };
 
 /// Who won what, once one player is left. It can be put right until it is
@@ -140,12 +141,14 @@ fn Results(
     children: Children,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
+    let shows = Signal::stored(Some(Shown::Elimination(event.read_untracked().id)));
     let title = move || {
         let winner = winner(&event.read()).map(|winner| state.player_name(winner));
         text::wins(&winner.unwrap_or_default())
     };
     let edit = move || {
         view! {
+            <CastButton shows />
             <Button
                 kind=ButtonKind::Plain
                 small=true
@@ -169,6 +172,7 @@ fn Results(
             })
             corner=edit
         >
+            <CastBar shows />
             {children()}
             <EventSheets event open />
         </Screen>

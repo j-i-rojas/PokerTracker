@@ -3,6 +3,7 @@ use leptos::prelude::document;
 mod app;
 mod awards;
 mod backend;
+mod cast;
 mod chart;
 mod clock;
 mod components;
