@@ -168,7 +168,7 @@ owner's account, by an ID that is in the app's `build.gradle.kts`:
 
 | App | ID | Page |
 |---|---|---|
-| Poker Tracker, also its debug build | `B29D1E8A` | `https://j-i-rojas.github.io/PokerTracker/tv/` |
+| Poker Tracker, also its debug build | `0E32A4C9` | `https://j-i-rojas.github.io/PokerTracker/tv/` |
 | Poker Tracker PRE | `65600B24` | `https://j-i-rojas.github.io/PokerTracker/tv-pre/` |
 
 Until Google has published an ID, only TVs registered in the console by their serial number
