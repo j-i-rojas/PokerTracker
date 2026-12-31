@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Poker Tracker on the TV</title>
+    <link data-trunk rel="css" href="../ui/colors.css" />
+    <link data-trunk rel="css" href="styles.css" />
+    <link data-trunk rel="copy-dir" href="../ui/assets/fonts" />
+    <script data-trunk src="../ui/start.js"></script>
+    <script data-trunk src="cast.js"></script>
+    <link data-trunk rel="rust" />
+  </head>
+  <body>
+    <!-- Shown when the page doesn't start, as in a TV that can't run its
+         WebAssembly. The page removes it. -->
+    <div id="not-started" role="alert">This TV is too old to show Poker Tracker</div>
+  </body>
+</html>

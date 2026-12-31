@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Most lines in the race. More can't be told apart, and there is a color for
-/// each in `styles.css`.
+/// each in `colors.css`.
 const MAX_LINES: usize = 6;
 
 /// Who is in the race, each at the number of their color.
