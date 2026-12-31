@@ -152,7 +152,7 @@ fn BeforeStart(event: Memo<Event>) -> impl IntoView {
             })
             corner=edit
         >
-            <CastBar shows />
+            <CastBar of=id shows />
             <Card pad=true>
                 <p>{text::POT}</p>
                 <Big text=Signal::derive(move || state.money(pot(&event.read()))) />
@@ -255,7 +255,7 @@ fn Playing(event: Memo<Event>) -> impl IntoView {
             })
             corner=edit
         >
-            <CastBar shows />
+            <CastBar of=id shows />
             <div class="table">
                 <BlindTimer event screen />
                 <Card>

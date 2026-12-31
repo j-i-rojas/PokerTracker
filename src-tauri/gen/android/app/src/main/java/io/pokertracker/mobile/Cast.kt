@@ -212,11 +212,8 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
       if (isGoingBack) {
         askWhose(session)
       } else {
-        val route = router?.selectedRoute?.id.orEmpty()
-        val chosen = Tv(route, nameOf(session), (1_000..9_999).random().toString())
-        keep(chosen)
-        listen(session)
-        tell(event("on", chosen.name, chosen.cast))
+        // Or the app would say for ever that it is connecting.
+        safely { isChosen(session) } ?: letGo()
       }
     }
 
@@ -245,6 +242,14 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
       Log.i(TAG, "ended: $error")
       isLost()
     }
+  }
+
+  private fun isChosen(session: CastSession) {
+    val route = router?.selectedRoute?.id.orEmpty()
+    val chosen = Tv(route, nameOf(session), (1_000..9_999).random().toString())
+    keep(chosen)
+    listen(session)
+    tell(event("on", chosen.name, chosen.cast))
   }
 
   private fun nameOf(session: CastSession): String =
@@ -293,7 +298,7 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
     when {
       shown == ours.cast -> {
         handler.removeCallbacks(noAnswer)
-        val isBack = isGoingBack || !state.contains("\"on\"")
+        val isBack = isGoingBack || !isOn()
         isGoingBack = false
         isConfirmed = true
         if (isBack) tell(event("on", ours.name, ours.cast))
@@ -301,12 +306,15 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
       // A TV that was just chosen can still show an earlier cast, or none. It shows
       // ours with the first message.
       !isConfirmed && state == event("on", ours.name, ours.cast) -> Unit
-      else -> isSomeoneElses()
+      else -> letGo()
     }
   }
 
-  /** The last one to cast has the TV. Nothing on it changes. */
-  private fun isSomeoneElses() {
+  /**
+   * Casting is over, and nothing on the TV changes: the last one to cast has it, or
+   * connecting failed.
+   */
+  private fun letGo() {
     forget()
     safely { context?.sessionManager?.endCurrentSession(false) }
     tell(event("off"))
@@ -328,7 +336,12 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
   private fun lookForTv() {
     if (!isAvailable || !isStarted || isLooking || tv == null) return
     val selector = load().mergedSelector ?: return
-    if (session() != null) return
+    session()?.let {
+      // Android made the activity again, such as for another text size, and the
+      // connection outlived it. Nobody else would say so to this new object.
+      if (it.isConnected && !isOn()) askWhose(it)
+      return
+    }
     isLooking = true
     inSightSince = null
     router?.addCallback(selector, routes, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
@@ -359,7 +372,7 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
       if (route.isSelected) router?.unselect(MediaRouter.UNSELECT_REASON_DISCONNECTED)
       route.select()
     } else {
-      isSomeoneElses()
+      letGo()
     }
   }
 
@@ -401,6 +414,8 @@ class Cast(private val activity: AppCompatActivity, private val webView: WebView
 
   private fun event(state: String, tv: String? = null, cast: String? = null): String =
     JSONObject().put("state", state).putOpt("tv", tv).putOpt("cast", cast).toString()
+
+  private fun isOn() = tv?.let { state == event("on", it.name, it.cast) } == true
 
   private fun tell(event: String) {
     state = event

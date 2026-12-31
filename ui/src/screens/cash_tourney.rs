@@ -107,7 +107,7 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
             corner=edit
             nav=true
         >
-            <CastBar shows />
+            <CastBar of=id shows />
             {move || has_nights.get().then(|| view! { <Tabs wants_stats /> })}
             {move || {
                 if shows_stats.get() {

@@ -307,6 +307,28 @@ const cases = {
     await see("Den TV shows Winter league");
   },
 
+  /** A league without a closed game has nothing to show, and isn't what is on the TV. */
+  async anotherWithoutGames() {
+    const league = await makeLeague();
+    const event = await makeEvent();
+    const empty = await makeTourney("New league");
+    await reload();
+    await open(`/tourneys/cash/${league}`);
+    await cast();
+    await sent(1);
+    await open(`/tourneys/cash/${empty}`);
+    await see("Den TV shows Winter league");
+    assert.equal(await radio("Ranking").count(), 0);
+    assert.equal(await button("Stop").count(), 0);
+    assert.equal(await button("Show this").count(), 0);
+    await open(`/elimination/${event}`);
+    await button("Show this").click();
+    await sent(2);
+    await open(`/tourneys/cash/${empty}`);
+    await see("Den TV shows Holiday knockout");
+    assert.equal(await button("Stop").count(), 0);
+  },
+
   async stop() {
     await makeEvent();
     await reload();

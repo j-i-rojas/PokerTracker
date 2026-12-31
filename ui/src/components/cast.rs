@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use poker_core::{AppData, Stage, winner};
+use poker_core::{AppData, Id, Stage, winner};
 
 use super::{Button, ButtonKind, view_changed};
 use crate::{
@@ -26,7 +26,7 @@ pub fn CastButton(#[prop(into)] shows: Signal<Option<Shown>>) -> impl IntoView {
         };
         match cast.link.get_untracked() {
             Link::On { .. } => {
-                if !is_same_thing(cast.shown.get_untracked(), Some(shows)) {
+                if cast.shown.get_untracked().map(Shown::id) != Some(shows.id()) {
                     cast.show(shows);
                 }
             }
@@ -66,17 +66,19 @@ enum BarButton {
 
 /// Under the title: what the TV shows, and its controls. Nothing without a TV.
 #[component]
-pub fn CastBar(#[prop(into)] shows: Signal<Option<Shown>>) -> impl IntoView {
+pub fn CastBar(
+    /// The elimination or cash tourney of this screen.
+    of: Id,
+    /// What of it the TV can show, if anything.
+    #[prop(into)]
+    shows: Signal<Option<Shown>>,
+) -> impl IntoView {
     let state = expect_context::<AppState>();
     let cast = expect_context::<Cast>();
     let Cast { link, shown, .. } = cast;
 
-    // The TV shows something else, which can be replaced with this.
-    let instead = Memo::new(move |_| {
-        let is_on = matches!(*link.read(), Link::On { .. });
-        let shows = shows.get()?;
-        (is_on && !is_same_thing(shown.get(), Some(shows))).then_some(shows)
-    });
+    let is_on = Memo::new(move |_| matches!(*link.read(), Link::On { .. }));
+    let is_other = Memo::new(move |_| is_on.get() && shown.get().map(Shown::id) != Some(of));
     let message = Memo::new(move |_| {
         let data = state.data.read();
         Some(match &*link.read() {
@@ -84,7 +86,7 @@ pub fn CastBar(#[prop(into)] shows: Signal<Option<Shown>>) -> impl IntoView {
             Link::Connecting { tv } => text::connecting_to(tv),
             Link::On { tv, .. } => {
                 let name = shown.get().and_then(|shown| name_of(&data, shown));
-                match name.filter(|_| instead.read().is_some()) {
+                match name.filter(|_| is_other.get()) {
                     Some(name) => text::tv_shows(tv, &name),
                     None => text::on_tv(tv),
                 }
@@ -94,18 +96,18 @@ pub fn CastBar(#[prop(into)] shows: Signal<Option<Shown>>) -> impl IntoView {
             Link::Unreachable { tv } => text::tv_not_reached(tv),
         })
     });
-    let button = Memo::new(move |_| match (&*link.read(), instead.get()) {
-        (_, Some(shows)) => Some(BarButton::ShowThis(shows)),
-        (Link::Off | Link::Refused | Link::Unreachable { .. }, _) => None,
+    let button = Memo::new(move |_| match &*link.read() {
+        Link::Off | Link::Refused | Link::Unreachable { .. } => None,
+        _ if is_other.get() => shows.get().map(BarButton::ShowThis),
         _ => Some(BarButton::Stop),
     });
-    let league = Memo::new(move |_| {
-        let is_on = matches!(*link.read(), Link::On { .. });
-        match shown.get().filter(|_| is_on && instead.read().is_none())? {
-            Shown::Ranking(id) | Shown::Awards(id) => Some(id),
-            Shown::Elimination(_) => None,
-        }
-    });
+    let league =
+        Memo::new(
+            move |_| match shown.get().filter(|_| is_on.get() && !is_other.get())? {
+                Shown::Ranking(id) | Shown::Awards(id) => Some(id),
+                Shown::Elimination(_) => None,
+            },
+        );
 
     // It pushes down what is below it, whenever the TV says so.
     let layout = Memo::new(move |_| (message.get(), button.get(), league.get()));
@@ -172,11 +174,6 @@ pub fn CastBar(#[prop(into)] shows: Signal<Option<Shown>>) -> impl IntoView {
             }}
         </div>
     }
-}
-
-/// The ranking and the awards are of the same thing: their tourney.
-fn is_same_thing(one: Option<Shown>, other: Option<Shown>) -> bool {
-    one.map(Shown::id) == other.map(Shown::id)
 }
 
 /// None if it no longer exists.
