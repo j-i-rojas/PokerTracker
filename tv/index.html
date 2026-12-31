@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Poker Tracker on the TV</title>
+    <link rel="stylesheet" href="./colors-65f32903fad9283d.css" integrity="sha384-PKqBEPfkukLL3y5R+6mQisHAjjW0DKBrMi9DUPI3Q+Jz2Hl4BHsI+0UoXDz74JTn"/>
+    <link rel="stylesheet" href="./styles-36d9f4a642f127cc.css" integrity="sha384-tRIojvzPskgvigmzyb6yCcKW8kdWbf2jQQPg5i93cBbrAZRonUEZantx10ql09CG"/>
+    
+    <script src="./start-28062be3841b49e0.js" integrity="sha384-nqASzKj/lqclwjUwUjBcoWCKJXAgUKslHkow+dZ+Fp0AY+2/sTYBLisUpP3kcOco"></script>
+    <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+    <script src="./cast-23d255a878cbb492.js" integrity="sha384-/Y5KnZbwFMjuPJjuYQUTPhl7E4gEmJWwW97d2LiUX4CNZea4tywuuu5d86bg2ISl"></script>
+    
+<script type="module">
+import init, * as bindings from './tv-page-e9c7206d521fbe3b.js';
+
+window.wasmBindings = bindings;
+
+let wasm;
+try {
+
+    wasm = await init({ module_or_path: './tv-page-c136057da9118ace_bg.wasm' });
+} catch (error) {
+    dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
+    throw error;
+}
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+  <link rel="modulepreload" href="./tv-page-e9c7206d521fbe3b.js" crossorigin="anonymous" integrity="sha384-vg9hSI66ZGNhqRP5cUJxWaDm+WIsiy9relmunT89bVp6FGA6Tcu+M2t2g2Tfhhpf"><link rel="preload" href="./tv-page-c136057da9118ace_bg.wasm" crossorigin="anonymous" integrity="sha384-CJxSxXkl02MkwDvv6QALsTXGyKTOp7CDAnmk/IL4BCfZEmO//03+9R1I3CRRDCD1" as="fetch" type="application/wasm"></head>
+  <body>
+    <!-- Shown when the page doesn't start, as in a TV that can't run its
+         WebAssembly. The page removes it. -->
+    <div id="not-started" role="alert">This TV is too old to show Poker Tracker</div>
+  </body>
+</html>
