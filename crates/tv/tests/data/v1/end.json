@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "cast": "1234",
+  "now_ms": 1798750000000,
+  "screen": {
+    "kind": "end",
+    "name": "Holiday knockout",
+    "winner": "Lucia wins",
+    "prize": "$30,000",
+    "pot": "$60,000 pot, split 50 / 30 / 20",
+    "played": "6 played",
+    "rows": [
+      { "place": "1", "name": "Lucia", "prize": "$30,000" },
+      { "place": "2", "name": "Sofia", "prize": "$18,000" },
+      { "place": "3", "name": "Mateo", "prize": "$12,000" },
+      { "place": "4", "name": "Diego", "prize": null },
+      { "place": "5", "name": "Camila", "prize": null },
+      { "place": "6", "name": "Tomas", "prize": null }
+    ],
+    "more": null
+  }
+}

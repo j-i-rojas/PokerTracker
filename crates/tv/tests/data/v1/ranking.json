@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "cast": "1234",
+  "now_ms": 1798750000000,
+  "screen": {
+    "kind": "ranking",
+    "name": "Winter league",
+    "after": "After 8 games",
+    "race": {
+      "first": 1,
+      "ticks": [[-3000000, "−$30K"], [-2000000, "−$20K"], [-1000000, "−$10K"], [0, "$0"], [1000000, "+$10K"], [2000000, "+$20K"]],
+      "lines": [
+        {"color": 0, "amounts": [800000, 200000, 1200000, 100000, 850000, 1350000, 950000, 1850000], "played": [true, true, true, true, true, true, true, true]},
+        {"color": 1, "amounts": [-500000, 700000, -100000, 500000, -500000, 850000, 550000, 950000], "played": [true, true, true, true, true, true, true, true]},
+        {"color": 2, "amounts": [400000, 0, 600000, 1400000, 1100000, 500000, 1600000, 900000], "played": [true, true, true, true, true, true, true, true]},
+        {"color": 4, "amounts": [300000, 300000, -200000, 200000, -650000, -400000, -400000, 200000], "played": [true, false, true, true, true, true, false, true]},
+        {"color": 5, "amounts": [null, -700000, -500000, -1200000, -1200000, -1800000, -1000000, -1550000], "played": [false, true, true, true, false, true, true, true]},
+        {"color": 3, "amounts": [-1000000, -500000, -1000000, -1000000, 400000, -500000, -1700000, -2350000], "played": [true, true, true, false, true, true, true, true]}
+      ]
+    },
+    "rows": [
+      {"place": "1", "color": 0, "name": "Sofia", "amount": "+$18,500", "net": 1850000},
+      {"place": "2", "color": 1, "name": "Mateo", "amount": "+$9,500", "net": 950000},
+      {"place": "3", "color": 2, "name": "Lucia", "amount": "+$9,000", "net": 900000},
+      {"place": "4", "color": 4, "name": "Camila", "amount": "+$2,000", "net": 200000},
+      {"place": "5", "color": 5, "name": "Tomas", "amount": "−$15,500", "net": -1550000},
+      {"place": "6", "color": 3, "name": "Diego", "amount": "−$23,500", "net": -2350000}
+    ],
+    "more": null
+  }
+}

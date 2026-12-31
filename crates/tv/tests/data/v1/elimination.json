@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "cast": "1234",
+  "now_ms": 1798750000000,
+  "screen": {
+    "kind": "elimination",
+    "levels": [
+      { "level": { "small": 100, "big": 200, "minutes": 15 }, "title": "Level 1", "blinds": "Blinds 100 / 200", "next": "Next 200 / 400" },
+      { "level": { "small": 200, "big": 400, "minutes": 15 }, "title": "Level 2", "blinds": "Blinds 200 / 400", "next": "Next 300 / 600" },
+      { "level": { "small": 300, "big": 600, "minutes": 15 }, "title": "Level 3", "blinds": "Blinds 300 / 600", "next": "Next 500 / 1,000" },
+      { "level": { "small": 500, "big": 1000, "minutes": 15 }, "title": "Level 4", "blinds": "Blinds 500 / 1,000", "next": "Last level" }
+    ],
+    "timer": { "level": 2, "elapsed_ms": 0, "running_since": 1798749822000 },
+    "tag": null,
+    "still_in": "4 of 6 still in",
+    "players": [
+      { "name": "Sofia", "place": null },
+      { "name": "Mateo", "place": null },
+      { "name": "Lucia", "place": null },
+      { "name": "Diego", "place": null },
+      { "name": "Camila", "place": "5th" },
+      { "name": "Tomas", "place": "6th" }
+    ],
+    "more": null
+  }
+}

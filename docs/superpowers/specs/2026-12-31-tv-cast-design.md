@@ -129,8 +129,8 @@ Phone: page (Leptos) → bridge (Kotlin, Google's Cast library) → Wi-Fi → TV
 ```
 
 **The page for the TV** is a new crate, built by Trunk like `ui`. It uses `poker-core` for the
-clock. The arithmetic of the chart, now in `ui/src/chart.rs`, moves to where both can use it. Colors
-and font come from the same files as the app's.
+clock. The phone sends the chart's round amounts with their labels, so its arithmetic
+stays in `ui/src/chart.rs`. Colors and font come from the same files as the app's.
 
 **Messages.** The phone sends all that a screen needs, each time, never only what changed. So a lost
 message heals with the next, and a new connection needs nothing special.
