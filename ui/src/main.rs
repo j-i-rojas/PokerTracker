@@ -1,7 +1,9 @@
 use leptos::prelude::document;
 
 mod app;
+mod awards;
 mod backend;
+mod cast;
 mod chart;
 mod clock;
 mod components;
@@ -10,6 +12,7 @@ mod screens;
 mod sound;
 mod state;
 mod text;
+mod tv_screen;
 mod updates;
 
 fn main() {

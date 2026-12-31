@@ -57,6 +57,8 @@ android {
             if (pre) "@mipmap/ic_launcher_pre" else "@mipmap/ic_launcher"
         manifestPlaceholders["appRoundIcon"] =
             if (pre) "@mipmap/ic_launcher_pre_round" else "@mipmap/ic_launcher_round"
+        // What Google's Cast console calls the TV's page. PRE has its own page.
+        buildConfigField("String", "CAST_APP_ID", if (pre) "\"65600B24\"" else "\"0E32A4C9\"")
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -123,6 +125,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // Tried on a real TV with this version. Emulators can't cast.
+    implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
+    implementation("androidx.mediarouter:mediarouter:1.8.1")
 }
 
 apply(from = file("tauri.build.gradle.kts"))

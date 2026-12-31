@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "cast": "1234",
+  "now_ms": 1798750000000,
+  "screen": {
+    "kind": "awards",
+    "name": "Winter league",
+    "after": "Awards after 8 games",
+    "best": { "title": "Best night, 13 Nov", "who": "Diego +$14,000", "about": null },
+    "cards": [
+      { "title": "Worst night", "who": "Diego", "about": "−$12,000, 11 Dec" },
+      { "title": "Most rebuys", "who": "Diego", "about": "7 rebuys" },
+      { "title": "Most nights won", "who": "Sofia", "about": "Ahead on 5 of 8" },
+      { "title": "Winning streak", "who": "Sofia, Lucia, Camila", "about": "2 nights in a row" },
+      { "title": "Biggest comeback", "who": "Mateo", "about": "From −$5,000 after game 1 to +$9,500 after game 8" }
+    ]
+  }
+}
