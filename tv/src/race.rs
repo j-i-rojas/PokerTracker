@@ -72,19 +72,37 @@ pub fn RaceChart(race: Race) -> impl IntoView {
             .enumerate()
             .filter_map(|(at, &amount)| Some((at, x(at), y(amount?))))
             .collect();
-        let path: Vec<String> = points
-            .iter()
-            .map(|(_, x, y)| format!("{x:.1},{y:.1}"))
-            .collect();
+        let played = |at: usize| played.get(at) == Some(&true);
+        // Each step leads to its night. Those to a night that the player missed are
+        // away, and those of a kind in a row are drawn as one.
+        let steps = points.get(1..).unwrap_or_default();
+        let mut start = 0;
+        let mut path = Vec::new();
+        for stretch in steps.chunk_by(|a, b| played(a.0) == played(b.0)) {
+            let end = start + stretch.len();
+            let places: Vec<String> = points[start..=end]
+                .iter()
+                .map(|(_, x, y)| format!("{x:.1},{y:.1}"))
+                .collect();
+            let is_away = !played(points[end].0);
+            path.push(view! {
+                <polyline
+                    class:away=is_away
+                    style:stroke=color.clone()
+                    points=places.join(" ")
+                />
+            });
+            start = end;
+        }
         let dot = |&(at, x, y): &(usize, f64, f64)| {
             let is_last = at + 1 == nights;
-            let is_shown = nights <= MAX_DOTS && (is_last || played.get(at) == Some(&true));
+            let is_shown = nights <= MAX_DOTS && (is_last || played(at));
             let r = if is_last { 15 } else { 10 };
             is_shown.then(|| view! { <circle style:fill=color.clone() cx=x cy=y r=r /> })
         };
         let dots = points.iter().map(dot).collect_view();
         view! {
-            <polyline style:stroke=color.clone() points=path.join(" ") />
+            {path}
             {dots}
         }
     });

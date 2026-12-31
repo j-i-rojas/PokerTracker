@@ -257,7 +257,10 @@ const cases = {
     const swatches = await page.locator(".swatch").evaluateAll((all, color) => all.map(eval(color)), `(${color})`);
     assert.equal(new Set(swatches).size, 6);
     const lines = await page.locator("polyline").evaluateAll((all) => all.map((one) => getComputedStyle(one).stroke));
-    assert.deepEqual([...lines].sort(), [...swatches].sort());
+    assert.deepEqual([...new Set(lines)].sort(), [...swatches].sort());
+    // Dashed over the games that a player missed, as on the phone: three of them did.
+    assert.equal(await page.locator("polyline.away").count(), 4);
+    assert.equal(await page.locator("polyline:not(.away)").count(), 9);
     assert.deepEqual(await numbers(page), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual(await page.locator(".row .place").allInnerTexts(), ["1", "2", "3", "4", "5", "6"]);
     await shot();
