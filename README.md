@@ -105,9 +105,10 @@ the places and prizes.
 | <img src="docs/screenshots/league.png" width="240" alt="Winter league: the ranking of six players and the games in it"> | <img src="docs/screenshots/elimination.png" width="240" alt="The blind timer at level 3, with the players still in and the ones knocked out"> | <img src="docs/screenshots/elimination-results.png" width="240" alt="Lucia wins $35,000 of a $50,000 pot, and Camila gets $15,000"> |
 
 **Stats.** Once a game of a cash tourney is closed, tap **Stats** at its top. The chart shows
-how each player's winnings went up and down from game to game. Tap a player to take their
-line off or put it back, and tap a game to see its amounts below. Under them are the awards:
-best and worst night, most rebuys, winning streak, most nights won and biggest comeback.
+how each player's winnings went up and down from game to game, with a dashed line over the
+games they missed. Tap a player to take their line off or put it back, and tap a game to see
+its amounts below. Under them are the awards: best and worst night, most rebuys, winning
+streak, most nights won and biggest comeback.
 
 | The race | The awards |
 |:---:|:---:|
