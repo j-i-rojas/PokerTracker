@@ -1,12 +1,12 @@
 //! The race of a cash tourney, and its awards.
 
+use chrono::Datelike;
 use leptos::{either::Either, prelude::*};
-use poker_core::{
-    Awards, Cents, Comeback, Id, Night, awards, format_signed, leaderboard, running_totals,
-};
+use poker_core::{AppData, Cents, Id, Night, leaderboard, running_totals};
 
 use super::shared::title_and_day;
 use crate::{
+    awards::{AwardCard, AwardTexts, BestNight, award_texts},
     chart::{shorten, spread, tick_label, ticks},
     clock,
     components::{Amount, Button, ButtonKind, Card, Row},
@@ -19,7 +19,7 @@ use crate::{
 const MAX_LINES: usize = 6;
 
 /// Who is in the race, each at the number of their color.
-type Lines = [Option<Id>; MAX_LINES];
+pub type Lines = [Option<Id>; MAX_LINES];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shown {
@@ -41,7 +41,10 @@ fn Race(tourney: Id, nights: Signal<Vec<Night>>) -> impl IntoView {
     let state = expect_context::<AppState>();
     let shown = RwSignal::new(Shown::Total);
     let players = Memo::new(move |_| players(state, tourney));
-    let lines = RwSignal::new(first_lines(state, &players.read_untracked()));
+    let lines = RwSignal::new(first_lines(
+        &state.data.read_untracked(),
+        &players.read_untracked(),
+    ));
     let last = move || nights.read().len().saturating_sub(1);
     let chosen = RwSignal::new(usize::MAX);
     let night = Memo::new(move |_| chosen.get().min(last()));
@@ -201,9 +204,8 @@ fn players(state: AppState, tourney: Id) -> Vec<Id> {
 /// The leading `players`, as many as there are lines. Their colors follow the
 /// order in which they were added to the app, so a color doesn't change with who
 /// is ahead.
-fn first_lines(state: AppState, players: &[Id]) -> Lines {
+pub fn first_lines(data: &AppData, players: &[Id]) -> Lines {
     let leading = &players[..players.len().min(MAX_LINES)];
-    let data = state.data.read_untracked();
     let mut added = data.players.iter().map(|player| player.id);
     let mut added = added.by_ref().filter(|id| leading.contains(id));
     std::array::from_fn(|_| added.next())
@@ -418,27 +420,19 @@ fn Chart(
 #[component]
 fn AwardCards(nights: Vec<Night>) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let currency = state.currency();
-    let signed = |cents| format_signed(cents, &currency);
-    let day = |night: usize| nights.get(night).map(|night| clock::day(night.date));
-    let Awards {
+    let texts = award_texts(&state.data.read(), &nights, clock::today().year());
+    if texts == AwardTexts::default() {
+        return None;
+    }
+    let AwardTexts {
         best,
         worst,
         rebuys,
         streak,
         won,
         comeback,
-    } = awards(&nights);
-    let who = |players: Vec<Id>| holders(state, players);
-    // The day only if it is the same for all.
-    let one_night = |all: &[poker_core::OneNight]| {
-        let first = all.first()?;
-        let names = who(all.iter().map(|one| one.player).collect());
-        let same = all.iter().all(|one| one.night == first.night);
-        let day = day(first.night).filter(|_| same);
-        Some((names, signed(first.net), day))
-    };
-    let best = one_night(&best).map(|(names, net, day)| {
+    } = texts;
+    let best = best.map(|BestNight { names, net, day }| {
         view! {
             <div class="card award wide yellow">
                 <small>{text::BEST_NIGHT}</small>
@@ -447,74 +441,20 @@ fn AwardCards(nights: Vec<Night>) -> impl IntoView {
             </div>
         }
     });
-    let mut cards: Vec<(&str, String, String)> = Vec::new();
-    if let Some((names, net, day)) = one_night(&worst) {
-        let about = day.map_or(net.clone(), |day| format!("{net}, {day}"));
-        cards.push((text::WORST_NIGHT, names, about));
-    }
-    if let Some(first) = rebuys.first() {
-        let names = who(rebuys.iter().map(|one| one.player).collect());
-        cards.push((text::MOST_REBUYS, names, text::rebuys(first.count)));
-    }
-    if let Some(first) = streak.first() {
-        let names = who(streak.iter().map(|one| one.player).collect());
-        cards.push((text::WINNING_STREAK, names, text::in_a_row(first.nights)));
-    }
-    if let Some(first) = won.first() {
-        let names = who(won.iter().map(|one| one.player).collect());
-        let about = match &won[..] {
-            [one] => text::ahead_on(one.won, one.played),
-            _ => text::nights_each(first.won),
-        };
-        cards.push((text::MOST_NIGHTS_WON, names, about));
-    }
-    let comeback = comeback.first().map(|first| {
-        let names = who(comeback.iter().map(|one| one.player).collect());
-        let about = match &comeback[..] {
-            [
-                Comeback {
-                    from,
-                    from_night,
-                    to,
-                    to_night,
-                    ..
-                },
-            ] => text::climbed(&signed(*from), from_night + 1, &signed(*to), to_night + 1),
-            _ => text::each(&signed(first.to.saturating_sub(first.from))),
-        };
+    let card = |card: AwardCard, wide: bool| {
         view! {
-            <div class="card award wide">
-                <small>{text::BIGGEST_COMEBACK}</small>
-                <b>{names}</b>
-                <small>{about}</small>
+            <div class="card award" class:wide=wide>
+                <small>{card.title}</small>
+                <b>{card.names}</b>
+                <small>{card.about}</small>
             </div>
         }
-    });
-    if best.is_none() && cards.is_empty() && comeback.is_none() {
-        return None;
-    }
-    let cards = cards.into_iter().map(|(title, names, about)| {
-        view! {
-            <div class="card award">
-                <small>{title}</small>
-                <b>{names}</b>
-                <small>{about}</small>
-            </div>
-        }
-    });
+    };
+    let cards = [worst, rebuys, streak, won].into_iter().flatten();
+    let cards = cards.map(|one| card(one, false)).collect_view();
+    let comeback = comeback.map(|one| card(one, true));
     Some(view! {
         <h2>{text::AWARDS}</h2>
-        <div class="awards">{best} {cards.collect_view()} {comeback}</div>
+        <div class="awards">{best} {cards} {comeback}</div>
     })
-}
-
-/// The names of who holds an award, each once, or how many if they are many.
-fn holders(state: AppState, mut players: Vec<Id>) -> String {
-    // Those of one player are together.
-    players.dedup();
-    if players.len() > 3 {
-        return text::many_players(players.len());
-    }
-    let names: Vec<String> = players.iter().map(|&id| state.player_name(id)).collect();
-    names.join(", ")
 }

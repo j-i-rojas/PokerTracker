@@ -43,4 +43,5 @@ pub use player::Player;
 pub use players::Players;
 pub use restore::ConfirmRestore;
 pub use settings::{Settings, SettingsEdits};
+pub use tourney_stats::{Lines, first_lines};
 pub use tourneys::Tourneys;

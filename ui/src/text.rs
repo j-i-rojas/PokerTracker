@@ -991,6 +991,21 @@ pub fn played(players: usize) -> String {
     format!("{players} played")
 }
 
+pub fn after_games(count: usize) -> String {
+    format!("After {}", games(count))
+}
+
+pub fn awards_after(count: usize) -> String {
+    format!("Awards after {}", games(count))
+}
+
+pub fn best_night(day: Option<&str>) -> String {
+    match day {
+        Some(day) => format!("{BEST_NIGHT}, {day}"),
+        None => BEST_NIGHT.into(),
+    }
+}
+
 // Players
 pub const ALL_TIME: &str = "All-time results";
 pub const NO_PLAYERS: &str = "No players yet";

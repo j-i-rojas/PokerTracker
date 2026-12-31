@@ -1,6 +1,7 @@
 use leptos::prelude::document;
 
 mod app;
+mod awards;
 mod backend;
 mod chart;
 mod clock;
