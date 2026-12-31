@@ -19,6 +19,7 @@ It never moves money itself. Your data stays on your phone, with no account and 
   players who leave early
 - [Changing the bank](#when-someone-leaves-early) in the middle of a game
 - [Tourneys](#tourneys): a league of cash games, or an elimination with a blind timer
+- [The clock on a TV](#on-a-tv), with the blinds and who is still in, controlled from the phone
 - [Results](#results) for each game, each league and all time
 - [Copies of your data](#your-data) that you can move to another phone
 
@@ -113,6 +114,33 @@ best and worst night, most rebuys, winning streak, most nights won and biggest c
 |:---:|:---:|
 | <img src="docs/screenshots/stats.png" width="240" alt="The stats of Winter league: a line for each of six players over eight games, with Sofia ending ahead"> | <img src="docs/screenshots/awards.png" width="240" alt="The awards: Diego has the best night, the worst night and the most rebuys, and Mateo the biggest comeback"> |
 
+## On a TV
+
+Show an elimination or the results of a league on a TV with Google Cast, such as one with
+Google TV or a Chromecast.
+
+<img src="docs/screenshots/tv.png" width="720" alt="The clock of an elimination on a TV, with the level, the blinds, the next blinds and the players">
+
+1. Open the tourney on the phone and tap the button with a screen, beside **Edit**.
+2. Choose the TV. What is open on the phone is now on the TV, and a black bar on the phone
+   says so.
+3. Go on as always. When you pause, change the level or knock someone out, the TV follows.
+
+The TV plays the sound when the blinds go up, and the phone's screen may turn off. In a league,
+choose **Ranking** or **Awards** in the black bar. To show another tourney, open it and tap
+**Show this**. **Stop** closes it on the TV.
+
+**The clock doesn't depend on the phone.** If the phone sleeps, loses the Wi-Fi or leaves, the TV
+goes on. Open the app again, and it goes back to the TV by itself.
+
+**If you don't see your TV:**
+
+- The phone and the TV must be on the same Wi-Fi, and the TV needs internet.
+- From Android 17 on, the phone asks whether the app may find nearby devices. If you said no,
+  allow it in Android's settings, under Apps.
+- Without the button, your phone doesn't have the Google Play services that casting needs. In a
+  league, the button comes once a game is closed.
+
 ## Results
 
 **Players** shows who is ahead over all your closed games and tourneys. Settings has a light
@@ -148,9 +176,15 @@ phone; don't uninstall it.
 
 ## Your data
 
-Your games are only on your phone. The app uses the internet for one thing: asking GitHub
-whether there is a new version. It sends nothing about you or your games, though GitHub sees
-your internet address, as any website does. Everything else works without a connection.
+Your games are only on your phone. By itself the app uses the internet for one thing: asking
+GitHub whether there is a new version. It sends nothing about you or your games, though GitHub
+sees your internet address, as any website does. Everything else but the TV works without a
+connection.
+
+**When you use a TV,** the names and results it shows go from the phone to the TV over your Wi-Fi,
+encrypted. The TV keeps none of them. It loads its page from GitHub and Google, who see its
+internet address and that the page was opened, but get no names or results from the app. Google's
+part of the app, which does the casting, also tells Google how it is used.
 
 **Make a copy now and then.** In Settings, tap **Export data**, then **Share file** to send it
 somewhere safe.
