@@ -1,23 +1,26 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-use poker_core::{Action, CashGame, CashTourney as Tourney, Id, LeaderRow, Scope, leaderboard};
+use poker_core::{
+    Action, CashGame, CashTourney as Tourney, Id, LeaderRow, Scope, leaderboard, tourney_nights,
+};
 
 use super::{
     board::{LeaderCard, PlayerLine},
     cash_setup::setup_in,
     shared::{GameLine, GameRow, ItemPage, day_below, game_title, newest_first, with_tourney},
+    tourney_stats::TourneyStats,
 };
 use crate::{
     clock,
     components::{
         Actions, Amount, Button, ButtonKind, Card, Confirm, Empty, LinkRow, Row, Screen, Section,
-        Sheet, SheetHandle, TextInput,
+        Sheet, SheetHandle, TextInput, view_changed,
     },
     state::AppState,
     text,
 };
 
-/// The leaderboard and the games of one cash tourney.
+/// The leaderboard and the games of one cash tourney, or its stats.
 #[component]
 pub fn CashTourney() -> impl IntoView {
     with_tourney(|tourney| view! { <Page tourney /> })
@@ -43,6 +46,12 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
         games.retain(|game| game.tourney == Some(id));
         games
     });
+
+    let nights = Memo::new(move |_| tourney_nights(&state.data.read(), id));
+    let wants_stats = RwSignal::new(false);
+    // Nothing to show before a game counts.
+    let has_nights = Memo::new(move |_| !nights.read().is_empty());
+    let shows_stats = Memo::new(move |_| wants_stats.get() && has_nights.get());
 
     let close = move |()| open.set(None);
     let sheet = move || {
@@ -94,13 +103,48 @@ fn Page(tourney: Memo<Tourney>) -> impl IntoView {
             corner=edit
             nav=true
         >
-            <Board tourney=id />
-            {move || view! { <Games games=games.get() /> }}
-            <Actions>
-                <Button on_click=move |_| open.set(Some(Open::Add))>{text::ADD_A_GAME}</Button>
-            </Actions>
+            {move || has_nights.get().then(|| view! { <Tabs wants_stats /> })}
+            {move || {
+                if shows_stats.get() {
+                    return view! { <TourneyStats tourney=id nights /> }.into_any();
+                }
+                view! {
+                    <Board tourney=id />
+                    {move || view! { <Games games=games.get() /> }}
+                    <Actions>
+                        <Button on_click=move |_| {
+                            open.set(Some(Open::Add))
+                        }>{text::ADD_A_GAME}</Button>
+                    </Actions>
+                }
+                    .into_any()
+            }}
             {sheet}
         </Screen>
+    }
+}
+
+/// Switches between the leaderboard with the games, and the stats.
+#[component]
+fn Tabs(wants_stats: RwSignal<bool>) -> impl IntoView {
+    let tab = move |stats, name| {
+        let is_chosen = move || wants_stats.get() == stats;
+        let choose = move |_| {
+            wants_stats.set(stats);
+            view_changed();
+        };
+        view! {
+            <label class:chosen=is_chosen>
+                <input type="radio" name="tab" prop:checked=is_chosen on:change=choose />
+                {name}
+            </label>
+        }
+    };
+    view! {
+        <div class="choices tabs" role="radiogroup" aria-label=text::BOARD_OR_STATS>
+            {tab(false, text::BOARD)}
+            {tab(true, text::STATS)}
+        </div>
     }
 }
 

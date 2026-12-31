@@ -653,6 +653,78 @@ pub fn delete_tourney(name: &str) -> String {
     format!("Delete {name}?")
 }
 
+// The stats of a cash tourney
+pub const BOARD: &str = "Board";
+pub const STATS: &str = "Stats";
+pub const BOARD_OR_STATS: &str = "What to show";
+pub const WINNINGS_BY_GAME: &str = "Winnings by game";
+pub const RUNNING_TOTAL: &str = "Running total";
+pub const EACH_NIGHT: &str = "Each night";
+pub const WHO_IS_SHOWN: &str = "Players in the chart";
+pub const PREVIOUS_GAME: &str = "Previous game";
+pub const NEXT_GAME: &str = "Next game";
+/// Before the first game of a player.
+pub const NOT_YET: &str = "No games yet";
+pub const DID_NOT_PLAY: &str = "Didn't play";
+pub const AWARDS: &str = "Awards";
+pub const MOST_REBUYS: &str = "Most rebuys";
+pub const WINNING_STREAK: &str = "Winning streak";
+pub const MOST_NIGHTS_WON: &str = "Most nights won";
+pub const BIGGEST_COMEBACK: &str = "Biggest comeback";
+
+pub fn up_to_lines(most: usize) -> String {
+    format!("The chart fits {most} players. Take one off to add another.")
+}
+
+/// What a screen reader says instead of the drawing.
+pub fn race_chart<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+    format!(
+        "Chart of {}. The amounts of each game are below.",
+        names.join(", ")
+    )
+}
+
+pub fn after_game(number: usize, when: &str) -> String {
+    format!("After game {number}: {when}")
+}
+
+pub fn game_number(number: usize, when: &str) -> String {
+    format!("Game {number}: {when}")
+}
+
+pub fn rebuys(count: usize) -> String {
+    match count {
+        1 => "1 rebuy".into(),
+        _ => format!("{count} rebuys"),
+    }
+}
+
+pub fn in_a_row(nights: usize) -> String {
+    format!("{nights} nights in a row")
+}
+
+pub fn ahead_on(won: usize, played: usize) -> String {
+    format!("Ahead on {won} of {played}")
+}
+
+/// Too many hold an award to name them.
+pub fn many_players(count: usize) -> String {
+    format!("{count} players")
+}
+
+/// What several people won alike.
+pub fn nights_each(nights: usize) -> String {
+    match nights {
+        1 => "1 night each".into(),
+        _ => format!("{nights} nights each"),
+    }
+}
+
+pub fn climbed(from: &str, from_game: usize, to: &str, to_game: usize) -> String {
+    format!("From {from} after game {from_game} to {to} after game {to_game}")
+}
+
 // Elimination tourneys in lists
 pub const ELIMINATION_TOURNEY: &str = "Elimination tourney";
 pub const NOT_STARTED: &str = "not started";

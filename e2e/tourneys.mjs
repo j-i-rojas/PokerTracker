@@ -242,6 +242,86 @@ const cases = {
     await heading("Caro");
   },
 
+  async stats() {
+    const summer = await makeTourney("Summer");
+    await makeGame("Friday night", "06-05", FRIDAY, { tourney: summer, open: true });
+    await openTourney("Summer");
+    const tab = (name) => page.getByRole("radio", { name, exact: true });
+    // Nothing counts yet.
+    await see("Open games count once they are closed.");
+    assert.equal(await tab("Stats").count(), 0);
+
+    const { cash_games } = await load();
+    await send({ CloseCashGame: { game: cash_games[0].id } });
+    // Caro misses this one, and Beto comes back from −$20,000 to $4,000.
+    const pool = { Ana: [10_000, 0], Beto: [10_000, 34_000], Dani: [20_000, 6_000] };
+    await makeGame("Pool night", "06-12", pool, { tourney: summer });
+    await makeGame("Other night", "06-13", FRIDAY);
+    await openTourney("Summer");
+    await tab("Stats").check();
+    await see("Winnings by game");
+    await missing("Add a game");
+    // The card before has the choice of the running total, and the next the chart.
+    await see("After game 2: Pool night, 12 Jun");
+    await seeRows(2, ["Caro +$16,000", "Beto +$4,000", "Ana −$8,000", "Dani −$12,000"]);
+    assert.equal(await page.locator(".chart polyline").count(), 4);
+    // Caro has no dot for the night they missed.
+    assert.equal(await page.locator(".chart circle").count(), 7);
+
+    await page.getByRole("radio", { name: "Each night" }).check();
+    await see("Game 2: Pool night, 12 Jun");
+    await seeRows(2, ["Beto +$24,000", "Ana −$10,000", "Dani −$14,000", "Caro Didn't play"]);
+    await button("Previous game").click();
+    await see("Game 1: Friday night, 5 Jun");
+    assert.equal((await rows(2))[0], "Caro +$16,000");
+    assert.ok(await button("Previous game").isDisabled());
+    await page.locator('.chart [data-night="2"]').click();
+    await see("Game 2: Pool night, 12 Jun");
+    assert.ok(await button("Next game").isDisabled());
+
+    await button("Beto").click();
+    await seeRows(2, ["Ana −$10,000", "Dani −$14,000", "Caro Didn't play"]);
+    assert.equal(await page.locator(".chart polyline").count(), 3);
+    await button("Beto").click();
+    assert.equal((await rows(2))[0], "Beto +$24,000");
+
+    const awards = await page.locator(".award").allInnerTexts();
+    assert.deepEqual(awards.map((text) => text.replace(/\s+/g, " ").trim()), [
+      "Best night Beto +$24,000 12 Jun",
+      "Worst night Beto −$20,000, 5 Jun",
+      "Most nights won 4 players 1 night each",
+      "Biggest comeback Beto From −$20,000 after game 1 to +$4,000 after game 2",
+    ]);
+    await tab("Board").check();
+    await see("Caro leads with");
+    await button("Add a game").waitFor();
+  },
+
+  async statsOfMany() {
+    const names = ["Eva", "Fede", "Gabi", "Maximiliano José de la Fuente"];
+    for (const name of names) await send({ AddPlayer: { id: randomUUID(), name } });
+    const summer = await makeTourney("Summer");
+    const everyone = ["Ana", "Beto", "Caro", "Dani", ...names];
+    // The later in the list, the more they win.
+    const seats = everyone.map((name, at) => [name, [10_000, 3_000 + at * 2_000]]);
+    await makeGame("Big night", "06-05", Object.fromEntries(seats), { tourney: summer });
+    await openTourney("Summer");
+    await page.getByRole("radio", { name: "Stats" }).check();
+    await see("The chart fits 6 players. Take one off to add another.");
+    assert.equal(await page.locator(".chart circle").count(), 6);
+    assert.ok(await button("Ana").isDisabled());
+    const color = (name) =>
+      button(name).locator(".swatch").evaluate((one) => getComputedStyle(one).backgroundColor);
+    const before = await color("Fede");
+    await button("Dani").click();
+    await button("Ana").click();
+    await see("−$7,000");
+    assert.equal(await color("Fede"), before, "the others keep their colors");
+    assert.ok(await button("Dani").isDisabled());
+    const wide = await page.evaluate(() => document.querySelector("main").scrollWidth - innerWidth);
+    assert.ok(wide <= 0, "nothing is wider than the screen");
+  },
+
   async list() {
     const winter = await makeTourney("Winter");
     await makeTourney("Spring");

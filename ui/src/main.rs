@@ -2,6 +2,7 @@ use leptos::prelude::document;
 
 mod app;
 mod backend;
+mod chart;
 mod clock;
 mod components;
 mod screen_lock;

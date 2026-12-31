@@ -8,6 +8,7 @@ mod error;
 mod handover;
 mod model;
 mod money;
+mod nights;
 mod players;
 mod stats;
 mod transfer;
@@ -30,6 +31,10 @@ pub use model::*;
 pub use money::{
     check_buy_in, check_chip_set, format_money, format_signed, parse_count, parse_money,
     parse_whole, quick_amounts, smallest_chip,
+};
+pub use nights::{
+    Awards, Comeback, Night, NightResult, NightsWon, OneNight, Rebuys, Streak, awards,
+    running_totals, tourney_nights,
 };
 pub use stats::{
     EventRef, HistoryRow, LeaderRow, PlayerHistory, Scope, leaderboard, player_history,
