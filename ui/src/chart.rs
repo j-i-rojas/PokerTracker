@@ -64,6 +64,32 @@ pub fn spread(at: &mut [f64], gap: f64, top: f64, bottom: f64) {
     }
 }
 
+/// Part of a line, through these nights.
+#[derive(Debug, PartialEq)]
+pub struct Stretch {
+    /// The player missed games in it.
+    pub away: bool,
+    pub nights: Vec<usize>,
+}
+
+/// Splits a line through `nights`, where it has a point, into stretches. A step
+/// is away if it skips a night, or if it ends on one that was not `played`. Each
+/// stretch starts where the one before ends.
+pub fn stretches(nights: &[usize], played: &[bool]) -> Vec<Stretch> {
+    let mut all: Vec<Stretch> = Vec::new();
+    for step in nights.windows(2) {
+        let away = step[1] - step[0] > 1 || !played[step[1]];
+        match all.last_mut() {
+            Some(last) if last.away == away => last.nights.push(step[1]),
+            _ => all.push(Stretch {
+                away,
+                nights: step.to_vec(),
+            }),
+        }
+    }
+    all
+}
+
 /// The start of `name`, if all of it is longer than `most` characters.
 pub fn shorten(name: &str, most: usize) -> String {
     if name.chars().count() <= most {
@@ -135,6 +161,32 @@ mod tests {
         let mut at = [10.0, 12.0, 50.0, 98.0, 99.0];
         spread(&mut at, 14.0, 0.0, 100.0);
         assert_eq!(at, [10.0, 24.0, 50.0, 86.0, 100.0]);
+    }
+
+    #[test]
+    fn a_line_is_away_over_the_games_a_player_missed() {
+        let at = |away, nights: &[usize]| Stretch {
+            away,
+            nights: nights.to_vec(),
+        };
+        let played = [true, true, false, false, true, true, false];
+        // Night by night, there is no point for a missed one.
+        assert_eq!(
+            stretches(&[0, 1, 4, 5], &played),
+            [at(false, &[0, 1]), at(true, &[1, 4]), at(false, &[4, 5])]
+        );
+        // A running total has one, also after the last game they played.
+        assert_eq!(
+            stretches(&[0, 1, 2, 3, 4, 5, 6], &played),
+            [
+                at(false, &[0, 1]),
+                at(true, &[1, 2, 3]),
+                at(false, &[3, 4, 5]),
+                at(true, &[5, 6])
+            ]
+        );
+        assert_eq!(stretches(&[4], &played), []);
+        assert_eq!(stretches(&[], &played), []);
     }
 
     #[test]

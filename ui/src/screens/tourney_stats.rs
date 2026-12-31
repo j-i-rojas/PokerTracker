@@ -7,7 +7,7 @@ use poker_core::{
 
 use super::shared::title_and_day;
 use crate::{
-    chart::{shorten, spread, tick_label, ticks},
+    chart::{shorten, spread, stretches, tick_label, ticks},
     clock,
     components::{Amount, Button, ButtonKind, Card, Row},
     state::AppState,
@@ -341,7 +341,13 @@ fn Chart(
         .into_iter()
         .zip(places)
         .map(|((end, color, name), place)| {
-            let from = x(last_of(color).unwrap_or(0)) + 6.0;
+            let last = x(last_of(color).unwrap_or(0)) + 6.0;
+            // Far from the last dot, a line up to the name would look like results.
+            let from = if last < right - 12.0 {
+                right - 2.0
+            } else {
+                last
+            };
             view! {
                 <line
                     class="lead"
@@ -366,10 +372,24 @@ fn Chart(
             .enumerate()
             .filter_map(|(at, &amount)| Some((at, y(amount?))))
             .collect();
-        let path: Vec<String> = points
-            .iter()
-            .map(|&(at, y)| format!("{:.1},{y:.1}", x(at)))
-            .collect();
+        let nights_of: Vec<usize> = points.iter().map(|point| point.0).collect();
+        let place = |night: usize| {
+            let (_, y) = points.iter().find(|point| point.0 == night)?;
+            Some(format!("{:.1},{y:.1}", x(night)))
+        };
+        let path = stretches(&nights_of, &line.played)
+            .into_iter()
+            .map(|stretch| {
+                let places: Vec<String> = stretch.nights.into_iter().filter_map(place).collect();
+                view! {
+                    <polyline
+                        class:away=stretch.away
+                        style:stroke=line_color(line.color)
+                        points=places.join(" ")
+                    />
+                }
+            })
+            .collect_view();
         let dots = points
             .into_iter()
             .filter(|&(at, _)| line.played[at] && (nights <= MAX_DOTS))
@@ -377,7 +397,7 @@ fn Chart(
                 view! { <circle style:fill=line_color(line.color) cx=x(at) cy=y r="4.5" /> }
             });
         view! {
-            <polyline style:stroke=line_color(line.color) points=path.join(" ") />
+            {path}
             {dots.collect_view()}
         }
     });
