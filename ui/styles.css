@@ -866,6 +866,12 @@ input::selection {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+/* Over the games that a player missed. */
+.chart polyline.away {
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+  stroke-linecap: butt;
+}
 .chart circle {
   stroke: var(--card);
   stroke-width: 1.5;
