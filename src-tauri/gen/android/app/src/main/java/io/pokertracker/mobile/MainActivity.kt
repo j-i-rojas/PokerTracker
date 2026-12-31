@@ -13,6 +13,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var cast: Cast? = null
+  private var isStarted = false
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light system bar icons, because the area behind the bars is black.
     enableEdgeToEdge(
@@ -39,6 +42,28 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     webView.addJavascriptInterface(SheetBack(webView), "AndroidSheet")
     webView.addJavascriptInterface(ScreenLock(), "AndroidScreen")
+    cast?.onDestroy()
+    cast = Cast(this, webView).also {
+      webView.addJavascriptInterface(it, "AndroidCast")
+      if (isStarted) it.onStart()
+    }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    isStarted = true
+    cast?.onStart()
+  }
+
+  override fun onStop() {
+    isStarted = false
+    cast?.onStop()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    cast?.onDestroy()
+    super.onDestroy()
   }
 
   /** Lets the page keep the screen on. `ui/src/screen_lock.rs` calls it. */

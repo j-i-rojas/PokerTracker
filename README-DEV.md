@@ -323,8 +323,12 @@ Deploy does this by itself. By hand it also works, with the key on your computer
      b85d914ffff500a487419794e40f594c63746195bca008337ab8a9dcd4973e64
      ```
 
-   - its only permissions are the internet, for asking about updates, and one that
-     Android's own library adds for messages inside the app;
+   - its only permissions are these:
+     - `INTERNET`, for asking about updates and for Google Cast,
+     - `ACCESS_LOCAL_NETWORK`, to find TVs on the Wi-Fi. Android 17 and newer ask the user,
+       the first time they tap the Cast button,
+     - `ACCESS_NETWORK_STATE`, with which Google's library knows when there is Wi-Fi,
+     - one that Android's own library adds for messages inside the app;
    - it is signed in the way v2 alone, the one for Android 7 and newer;
    - it can't be debugged and isn't backed up by Android;
    - it runs on phones that need libraries aligned to 16 KB;
