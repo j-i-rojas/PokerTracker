@@ -264,13 +264,22 @@ const cases = {
     // The card before has the choice of the running total, and the next the chart.
     await see("After game 2: Pool night, 12 Jun");
     await seeRows(2, ["Caro +$16,000", "Beto +$4,000", "Ana −$8,000", "Dani −$12,000"]);
-    assert.equal(await page.locator(".chart polyline").count(), 4);
-    // Caro has no dot for the night they missed.
+    // Caro has no dot for the night they missed, and the line there is dashed.
+    const lines = async () => [
+      await page.locator(".chart polyline:not(.away)").count(),
+      await page.locator(".chart polyline.away").count(),
+    ];
+    assert.deepEqual(await lines(), [3, 1]);
     assert.equal(await page.locator(".chart circle").count(), 7);
 
     await page.getByRole("radio", { name: "Each night" }).check();
     await see("Game 2: Pool night, 12 Jun");
     await seeRows(2, ["Beto +$24,000", "Ana −$10,000", "Dani −$14,000", "Caro Didn't play"]);
+    // Caro never came back, so the line ends, and only a dash is beside the name.
+    assert.deepEqual(await lines(), [3, 0]);
+    const dash = (at) =>
+      page.locator(".chart .lead").nth(at).evaluate((one) => one.x2.baseVal.value - one.x1.baseVal.value);
+    for (let at = 0; at < 4; at++) assert.ok((await dash(at)) <= 24, `name line ${at} is short`);
     await button("Previous game").click();
     await see("Game 1: Friday night, 5 Jun");
     assert.equal((await rows(2))[0], "Caro +$16,000");
@@ -281,7 +290,7 @@ const cases = {
 
     await button("Beto").click();
     await seeRows(2, ["Ana −$10,000", "Dani −$14,000", "Caro Didn't play"]);
-    assert.equal(await page.locator(".chart polyline").count(), 3);
+    assert.deepEqual(await lines(), [2, 0]);
     await button("Beto").click();
     assert.equal((await rows(2))[0], "Beto +$24,000");
 
@@ -292,6 +301,18 @@ const cases = {
       "Most nights won 4 players 1 night each",
       "Biggest comeback Beto From −$20,000 after game 1 to +$4,000 after game 2",
     ]);
+
+    // Once Caro is back, the way there from their last game is dashed.
+    await makeGame("Late night", "06-19", FRIDAY, { tourney: summer });
+    await openTourney("Summer");
+    await tab("Stats").check();
+    await page.getByRole("radio", { name: "Each night" }).check();
+    await see("Game 3: Late night, 19 Jun");
+    assert.deepEqual(await lines(), [3, 1]);
+    await page.getByRole("radio", { name: "Running total" }).check();
+    await see("After game 3: Late night, 19 Jun");
+    assert.deepEqual(await lines(), [4, 1]);
+
     await tab("Board").check();
     await see("Caro leads with");
     await button("Add a game").waitFor();
