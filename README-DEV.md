@@ -193,7 +193,8 @@ afterwards.
 **Before each release that touches casting,** try it with PRE on a real TV:
 
 1. Cast a running elimination, lock the phone for 25 minutes, and hear each level.
-2. Unlock it: it goes back to the TV by itself, and Knock out shows there.
+2. Unlock it: it goes back to the TV by itself, and Knock out shows there. Change the phone's
+   text size, go back to the app, and Knock out still shows there.
 3. Start YouTube on the TV: the phone's bar goes, and the phone doesn't take the TV back.
 4. Cast from a second phone: the first one's bar goes.
 5. Finish the elimination, undo the last knockout, and finish it again.
