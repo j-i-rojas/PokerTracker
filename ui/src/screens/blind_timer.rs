@@ -7,6 +7,7 @@ use web_sys::{HtmlElement, ResizeObserver};
 
 use super::elimination_list::still_in;
 use crate::{
+    cast::Cast,
     clock,
     components::{Button, ButtonKind, ScreenHandle, view_changed},
     screen_lock, sound, text,
@@ -18,10 +19,12 @@ const REFRESH: Duration = Duration::from_millis(250);
 /// The current level with its clock and blinds, and the next ones. What it shows
 /// always comes from the saved times and the phone's clock, so it is right
 /// however long the app was away. While it is on screen and running, the phone's
-/// screen stays on and each new level makes a sound.
+/// screen stays on and each new level makes a sound, unless a TV has the clock.
 #[component]
 pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoView {
     let id = event.read_untracked().id;
+    let cast = expect_context::<Cast>();
+    let tv_has_it = Memo::new(move |_| cast.has_clock_of(id));
     let now = RwSignal::new(clock::now_ms());
     let is_visible = RwSignal::new(!document().hidden());
     // Away, the levels wait: they are caught up with, all at once, on return.
@@ -44,7 +47,9 @@ pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoVi
     let at = Memo::new(move |_| shown.read().level);
     let is_running = Memo::new(move |_| timer.read().running_since.is_some());
 
-    Effect::new(move || screen_lock::keep_on(is_running.get() && is_visible.get()));
+    Effect::new(move || {
+        screen_lock::keep_on(is_running.get() && is_visible.get() && !tv_has_it.get());
+    });
     on_cleanup(|| screen_lock::keep_on(false));
 
     Effect::new(move || {
@@ -68,6 +73,7 @@ pub fn BlindTimer(event: Memo<Elimination>, screen: ScreenHandle) -> impl IntoVi
         // hand changes the timer.
         if let Some((timer, level)) = before
             && timer_view(&levels, &timer, now).level > level
+            && !tv_has_it.get_untracked()
         {
             sound::level_up();
         }

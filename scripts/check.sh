@@ -7,13 +7,13 @@ cd "$(dirname "$0")/.."
 scripts/ci/test.sh
 cargo fmt --all --check
 
-# Host checks cover every crate except the app (no desktop webkit) and the UI
-# (wasm only). There may be none yet.
+# Host checks cover every crate except the app (no desktop webkit) and the two
+# pages (wasm only). There may be none yet.
 host=()
 members=$(cargo tree --workspace --depth 0 --prefix none | awk 'NF { print $1 }')
 for crate in $members; do
     case $crate in
-        poker-tracker | ui) ;;
+        poker-tracker | tv-page | ui) ;;
         *) host+=(-p "$crate") ;;
     esac
 done
@@ -22,9 +22,9 @@ if ((${#host[@]})); then
     cargo test "${host[@]}"
 fi
 
-cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
-# Its logic that needs no page is tested on the host.
-cargo test -p ui
+cargo clippy -p ui -p tv-page --target wasm32-unknown-unknown -- -D warnings
+# Their logic that needs no page is tested on the host.
+cargo test -p ui -p tv-page
 
 # The app crate is linted for Android, using the NDK compiler for C code.
 toolchain="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"

@@ -18,6 +18,10 @@ pub fn today() -> NaiveDate {
     .unwrap_or_default()
 }
 
+pub fn this_year() -> i32 {
+    today().year()
+}
+
 /// Milliseconds since 1970.
 pub fn now_ms() -> i64 {
     Date::now() as i64
@@ -25,7 +29,7 @@ pub fn now_ms() -> i64 {
 
 /// Such as `25 Dec`, with the year if it is not this one.
 pub fn day(date: NaiveDate) -> String {
-    text::day(date, today().year())
+    text::day(date, this_year())
 }
 
 /// Such as `21:05`, for a moment in milliseconds since 1970.

@@ -44,7 +44,9 @@ files=$("$tools/aapt2" dump resources "$apk" |
 [[ $shown ]] && grep -qxF "$shown" <<<"$files" || fail "its icon should be $icon"
 
 permissions=$("$tools/aapt2" dump permissions "$apk" | grep '^uses-permission' | sort || true)
-[[ $permissions == "uses-permission: name='android.permission.INTERNET'
+[[ $permissions == "uses-permission: name='android.permission.ACCESS_LOCAL_NETWORK'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+uses-permission: name='android.permission.INTERNET'
 uses-permission: name='$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'" ]] ||
     fail "it has other permissions: $permissions"
 manifest=$("$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml)
