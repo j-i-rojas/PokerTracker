@@ -23,6 +23,7 @@ mod players;
 mod restore;
 mod settings;
 mod shared;
+mod tourney_stats;
 mod tourneys;
 
 pub use cash_edit::EditCashGame;

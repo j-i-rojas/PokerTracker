@@ -21,6 +21,13 @@
   --cash-shadow: #000;
   --elimination-shadow: #000;
   --board-shadow: #000;
+  /* The lines of a chart, told apart also by the color-blind in this order. */
+  --line-0: #257de0;
+  --line-1: #f47230;
+  --line-2: #00b894;
+  --line-3: #f2a600;
+  --line-4: #ee7fac;
+  --line-5: #008a17;
 
   /* The same in both themes, always under black text. */
   --yellow: #ffd60a;
@@ -45,6 +52,12 @@
     --cash-shadow: #19b36b;
     --elimination-shadow: #ff6b3d;
     --board-shadow: #7cc4ff;
+    --line-0: #338ced;
+    --line-1: #e76624;
+    --line-2: #00a888;
+    --line-3: #d28e05;
+    --line-4: #e24d8b;
+    --line-5: #0aac23;
   }
 }
 :root[data-theme="dark"] {
@@ -60,6 +73,12 @@
   --cash-shadow: #19b36b;
   --elimination-shadow: #ff6b3d;
   --board-shadow: #7cc4ff;
+  --line-0: #338ced;
+  --line-1: #e76624;
+  --line-2: #00a888;
+  --line-3: #d28e05;
+  --line-4: #e24d8b;
+  --line-5: #0aac23;
 }
 
 .cash {
@@ -813,6 +832,136 @@ input::selection {
 .choices.colors input:focus-visible {
   outline-color: var(--focus);
   outline-offset: 4px;
+}
+
+.choices.tabs {
+  flex: none;
+  border: 3px solid var(--line);
+  background: var(--card);
+}
+
+/* Stats of a tourney ------------------------------------------------------ */
+
+.chart {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 4px 2px 0;
+}
+.chart text {
+  fill: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+.chart .axis {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.chart .axis.chosen {
+  font-weight: 900;
+}
+.chart .grid {
+  stroke: var(--dim);
+}
+.chart .grid.zero {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.chart .marker {
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.chart .lead {
+  stroke-width: 1.5;
+}
+.chart polyline {
+  fill: none;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart circle {
+  stroke: var(--card);
+  stroke-width: 1.5;
+}
+.chart .target {
+  fill: transparent;
+}
+
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.legend > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  background: var(--card);
+  box-shadow: none;
+  color: var(--fg);
+  font-size: 15px;
+  text-align: left;
+}
+.legend > button:active {
+  transform: none;
+}
+.legend > button[aria-pressed="false"] {
+  background: var(--dim);
+}
+.legend > button:disabled {
+  opacity: 0.6;
+}
+.steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-right: 2px;
+}
+.steps > h2 {
+  flex: 1;
+  min-width: 0;
+  text-wrap: balance;
+  text-align: center;
+}
+.steps > button {
+  flex: none;
+}
+
+.awards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 14px;
+  padding-right: 5px;
+}
+.award {
+  padding: 11px;
+}
+.award.wide {
+  grid-column: 1 / -1;
+}
+.award > b {
+  display: block;
+  margin: 4px 0;
+  font-size: 19px;
+  font-weight: 900;
+  font-stretch: 112%;
+  line-height: 1.1;
+}
+.award.wide > b {
+  font-size: 26px;
+}
+.whole {
+  display: inline-block;
 }
 
 /* Chips ------------------------------------------------------------------- */
